@@ -2,7 +2,7 @@
 
 - **Feature**: `F-001`
 - **Phase**: `P0`
-- **状态**: `ready`
+- **状态**: `done`
 
 ## 1. 目标
 搭建 Lyo 的完整 Monorepo 仓库骨架、Cargo Workspace + pnpm Workspace、单一来源 `packages/doc-schema`（TS + Rust 代码生成）、飞书对齐 `packages/design-tokens`（CSS + TS + Typst 变量生成）、`tauri-specta` IPC 绑定骨架、`justfile` 统一命令契约、`lefthook.yml` 本地 Git Hooks，以及全部静态守护脚本与其“必失败”自测夹具。

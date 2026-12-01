@@ -1,0 +1,114 @@
+{
+  "schema_version": 1,
+  "nodes": {
+    "doc": { "content": "block+" },
+    "paragraph": { "content": "inline*" },
+    "heading": {
+      "attrs": { "level": { "type": "integer", "minimum": 1, "maximum": 4 } },
+      "content": "inline*"
+    },
+    "bullet_list": { "content": "list_item+" },
+    "ordered_list": {
+      "attrs": { "order": { "type": "integer", "default": 1 } },
+      "content": "list_item+"
+    },
+    "list_item": { "content": "block+" },
+    "task_list": { "content": "task_item+" },
+    "task_item": {
+      "attrs": { "checked": { "type": "boolean", "default": false } },
+      "content": "block+"
+    },
+    "blockquote": { "content": "block+" },
+    "callout": {
+      "attrs": { "tone": { "$ref": "#/semantic_colors" } },
+      "content": "block+"
+    },
+    "toggle": {
+      "attrs": { "open": { "type": "boolean", "default": false } },
+      "content": "block+"
+    },
+    "horizontal_rule": {},
+    "code_block": {
+      "attrs": { "language": { "type": "string", "optional": true } },
+      "content": "text*"
+    },
+    "table": { "content": "table_row+" },
+    "table_row": { "content": "table_cell|table_header+" },
+    "table_header": {
+      "attrs": {
+        "colspan": { "type": "integer", "default": 1 },
+        "rowspan": { "type": "integer", "default": 1 }
+      },
+      "content": "block+"
+    },
+    "table_cell": {
+      "attrs": {
+        "colspan": { "type": "integer", "default": 1 },
+        "rowspan": { "type": "integer", "default": 1 },
+        "background": { "$ref": "#/semantic_colors" }
+      },
+      "content": "block+"
+    },
+    "image": {
+      "attrs": {
+        "src": { "type": "string" },
+        "alt": { "type": "string", "optional": true },
+        "width": { "type": "integer", "optional": true }
+      }
+    },
+    "file_attachment": {
+      "attrs": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "mime": { "type": "string" },
+        "size": { "type": "integer" }
+      }
+    },
+    "diagram": {
+      "attrs": {
+        "engine": { "type": "string" },
+        "source": { "type": "string" }
+      }
+    },
+    "math_block": { "attrs": { "source": { "type": "string" } } },
+    "unknown_block": {
+      "attrs": {
+        "original_type": { "type": "string" },
+        "raw": { "type": "string" }
+      }
+    },
+    "text": { "inline": true }
+  },
+  "marks": {
+    "bold": {},
+    "italic": {},
+    "underline": {},
+    "strike": {},
+    "code": {},
+    "link": {
+      "attrs": {
+        "href": { "type": "string" },
+        "title": { "type": "string", "optional": true }
+      }
+    },
+    "text_color": { "attrs": { "color": { "$ref": "#/semantic_colors" } } },
+    "bg_color": { "attrs": { "color": { "$ref": "#/semantic_colors" } } },
+    "math_inline": { "attrs": { "source": { "type": "string" } } },
+    "page_mention": {
+      "attrs": {
+        "page_id": { "type": "string" },
+        "label": { "type": "string", "optional": true }
+      }
+    }
+  },
+  "semantic_colors": [
+    "default",
+    "gray",
+    "red",
+    "orange",
+    "yellow",
+    "green",
+    "blue",
+    "purple"
+  ]
+}

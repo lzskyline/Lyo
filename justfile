@@ -1,0 +1,39 @@
+set shell := ["zsh", "-cu"]
+doctor:
+    @node scripts/harness/doctor.mjs
+status:
+    @node scripts/harness/status.mjs
+gen-schema:
+    @node packages/doc-schema/scripts/generate.mjs
+gen-tokens:
+    @node packages/design-tokens/scripts/generate.mjs
+gen-bindings:
+    @cargo run -p lyo-app --bin export-bindings
+check:
+    @node packages/doc-schema/scripts/generate.mjs --check
+    @node packages/design-tokens/scripts/generate.mjs --check
+    @node scripts/harness/check-tokens.mjs
+    @node scripts/harness/check-architecture.mjs
+    @node scripts/harness/check-doc-schema.mjs
+    @node scripts/harness/check-bindings.mjs
+    @node scripts/harness/check-specs.mjs
+    @node scripts/harness/check-deps.mjs
+    @node scripts/harness/check-offline.mjs
+    @node scripts/harness/check-startup-imports.mjs
+    @node scripts/harness/check-agents.mjs
+    @node node_modules/@biomejs/biome/bin/biome check packages/editor/src packages/ui/src packages/diagrams/src packages/host-bridge/src packages/bindings/src packages/doc-schema/src apps/lyo-app/src tests
+    @pnpm exec tsc --noEmit -p apps/lyo-app/tsconfig.json
+    @cargo fmt --all -- --check
+    @cargo clippy --workspace --all-targets -- -D warnings
+check-harness:
+    @node scripts/harness/check-harness.mjs
+test:
+    @node node_modules/vitest/vitest.mjs run
+    @cargo nextest run --workspace
+verify:
+    @just check
+    @just check-harness
+    @just test
+    @pnpm --filter @lyo/app build
+nightly:
+    @just verify

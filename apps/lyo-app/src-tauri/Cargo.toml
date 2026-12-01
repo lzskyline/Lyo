@@ -1,0 +1,26 @@
+[package]
+name = "lyo-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+autolib = false
+autobins = false
+[lib]
+name = "lyo_app_lib"
+path = "src/lib.rs"
+[[bin]]
+name = "lyo-app"
+path = "src/main.rs"
+[[bin]]
+name = "export-bindings"
+path = "src/bin/export-bindings.rs"
+[build-dependencies]
+tauri-build.workspace = true
+[dependencies]
+tauri.workspace = true
+tauri-specta.workspace = true
+specta.workspace = true
+specta-typescript.workspace = true
+serde.workspace = true
+[lints]
+workspace = true

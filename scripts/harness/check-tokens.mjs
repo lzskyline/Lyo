@@ -1,0 +1,11 @@
+import fs from "node:fs";
+import path from "node:path";
+import { targetArg, files, fail } from "./common.mjs";
+const root = targetArg();
+const candidates = ["editor", "ui", "diagrams"].flatMap((name) => files(path.join(root, "packages", name), [".css", ".scss", ".tsx", ".ts", ".jsx", ".js"]));
+const appsRoot = path.join(root, "apps");
+if (fs.existsSync(appsRoot)) for (const app of fs.readdirSync(appsRoot)) candidates.push(...files(path.join(appsRoot, app, "src"), [".css", ".scss", ".tsx", ".ts", ".jsx", ".js"]));
+const patterns = [/#(?:[0-9a-f]{3,8})\b/i, /\b(?:rgb|rgba|hsl|hsla)\s*\(/i, /\bfont-size\s*:\s*\d+(?:\.\d+)?px/i, /\bline-height\s*:\s*(?:\d+(?:\.\d+)?)(?![\w.-])/i, /\bfont-family\s*:\s*[^;]+/i];
+const bad = candidates.filter((file) => patterns.some((pattern) => pattern.test(fs.readFileSync(file, "utf8"))));
+if (bad.length) fail("Token violations:\n" + bad.join("\n"));
+console.log("check-tokens: ok");

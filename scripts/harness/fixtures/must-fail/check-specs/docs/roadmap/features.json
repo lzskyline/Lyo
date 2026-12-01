@@ -1,0 +1,1 @@
+{"schema_version":1,"features":[{"id":"F-001","title":"fixture","phase":"P0","spec":"docs/specs/001-bad.md","status":"done","depends_on":[],"acceptance":["AC-001-01"]}]}

@@ -1,0 +1,11 @@
+pre-commit:
+  parallel: true
+  commands:
+    check:
+      run: just check
+    feature-done:
+      run: git diff --cached --name-only | grep -q '^docs/roadmap/features.json$' && just verify || true
+commit-msg:
+  commands:
+    conventional:
+      run: node scripts/harness/check-commit-msg.mjs {1}

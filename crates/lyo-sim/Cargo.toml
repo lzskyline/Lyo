@@ -1,0 +1,9 @@
+[package]
+name = "lyo-sim"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+[dependencies]
+lyo-sync-proto = { path = "../lyo-sync-proto" }
+[lints]
+workspace = true

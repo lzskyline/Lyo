@@ -1,0 +1,14 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Lyo",
+  "version": "0.1.0",
+  "identifier": "com.lyo.app",
+  "build": { "frontendDist": "../dist" },
+  "app": {
+    "windows": [{ "title": "Lyo", "width": 1024, "height": 768 }],
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' https://sync.lyo.local https://koofr.eu; script-src 'self'; object-src 'none';"
+    }
+  },
+  "bundle": { "active": false, "icon": ["icons/icon.png", "icons/32x32.png", "icons/128x128.png"] }
+}

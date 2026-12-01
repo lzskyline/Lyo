@@ -1,0 +1,57 @@
+/* GENERATED FILE — DO NOT EDIT */
+:root {
+  --lyo-color-primary: #3370FF;
+  --lyo-color-text: #1F2329;
+  --lyo-color-text_secondary: #646A73;
+  --lyo-color-canvas: #FFFFFF;
+  --lyo-color-sidebar: #F5F6F7;
+  --lyo-color-border: #DEE0E3;
+  --lyo-grid: 4px;
+  --lyo-font-size-body: 15px;
+  --lyo-font-size-mobile-body: 16px;
+  --lyo-line-height-body: 1.7;
+  --lyo-paragraph-gap: 6px;
+  --lyo-heading-1: 26px;
+  --lyo-heading-2: 22px;
+  --lyo-heading-3: 18px;
+  --lyo-heading-4: 16px;
+  --lyo-content-width: 760px;
+  --lyo-font-macos: PingFang SC, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif;
+  --lyo-font-windows: Microsoft YaHei UI, Segoe UI, Roboto, sans-serif;
+  --lyo-font-android: Noto Sans CJK, Roboto, sans-serif;
+  --lyo-font-code: JetBrains Mono, SF Mono, Consolas, monospace;
+  --lyo-semantic-default-text: #1F2329;
+  --lyo-semantic-default-bg: #FFFFFF;
+  --lyo-semantic-gray-text: #646A73;
+  --lyo-semantic-gray-bg: #F5F6F7;
+  --lyo-semantic-red-text: #D83931;
+  --lyo-semantic-red-bg: #FDEBEC;
+  --lyo-semantic-orange-text: #D86212;
+  --lyo-semantic-orange-bg: #FFF2E8;
+  --lyo-semantic-yellow-text: #B86E00;
+  --lyo-semantic-yellow-bg: #FFF7D6;
+  --lyo-semantic-green-text: #248A3D;
+  --lyo-semantic-green-bg: #E8F7ED;
+  --lyo-semantic-blue-text: #3370FF;
+  --lyo-semantic-blue-bg: #E8F3FF;
+  --lyo-semantic-purple-text: #7A45D6;
+  --lyo-semantic-purple-bg: #F2EAFF;
+}
+[data-theme="dark"] {
+  --lyo-semantic-default-text: #FFFFFF;
+  --lyo-semantic-default-bg: #1F2329;
+  --lyo-semantic-gray-text: #B7BCC5;
+  --lyo-semantic-gray-bg: #34373C;
+  --lyo-semantic-red-text: #FF8F8A;
+  --lyo-semantic-red-bg: #4D2424;
+  --lyo-semantic-orange-text: #FFB77A;
+  --lyo-semantic-orange-bg: #4D321F;
+  --lyo-semantic-yellow-text: #FFD666;
+  --lyo-semantic-yellow-bg: #4D401A;
+  --lyo-semantic-green-text: #7DDC9A;
+  --lyo-semantic-green-bg: #1E3D29;
+  --lyo-semantic-blue-text: #85A5FF;
+  --lyo-semantic-blue-bg: #1E315B;
+  --lyo-semantic-purple-text: #C3A6FF;
+  --lyo-semantic-purple-bg: #35264D;
+}

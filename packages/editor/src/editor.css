@@ -1,0 +1,5 @@
+.editor {
+  color: var(--lyo-color-text);
+  font-size: var(--lyo-font-size-body);
+  line-height: var(--lyo-line-height-body);
+}
