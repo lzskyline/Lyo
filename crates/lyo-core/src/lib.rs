@@ -29,7 +29,10 @@ pub enum CoreError {
 pub type Result<T> = std::result::Result<T, CoreError>;
 
 pub use backup::restore_local_snapshot;
+pub use blobs::BlobMeta;
 pub use crdt::{new_random_peer_id, DocumentState, PageEntry, RevisionRecord};
+pub use projection::{BacklinkEntry, DocChunk, LinkEntry, OutlineItem};
+pub use search::PageSearchHit;
 pub use storage::VaultStorage;
 #[cfg(test)]
 mod tests {

@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use ulid::Ulid;
 
-pub(crate) const CURRENT_DB_SCHEMA_VERSION: i64 = 2;
+pub(crate) const CURRENT_DB_SCHEMA_VERSION: i64 = 3;
 const WORKSPACE_DOC_ID: &str = "workspace";
 const DEFAULT_PAGE_TITLE: &str = "Untitled";
 
@@ -134,6 +134,7 @@ impl VaultStorage {
             "TEXT NOT NULL DEFAULT ''",
         )?;
         ensure_column(&tx, "page_index", "opened_at", "INTEGER")?;
+        ensure_trigram_fts(&tx)?;
         tx.execute(
             "INSERT INTO meta(key, value) VALUES('db_schema_version', ?1)
              ON CONFLICT(key) DO UPDATE SET value=excluded.value",
@@ -909,13 +910,14 @@ impl VaultStorage {
         .map_err(map_sqlite)?;
         tx.execute("DELETE FROM links WHERE src=?1", params![doc_id])
             .map_err(map_sqlite)?;
-        for (dst, anchor) in extract_links(&plain_text) {
+        for (dst, anchor) in crate::storage::extract_links_from_doc(&doc, &plain_text) {
             tx.execute(
                 "INSERT OR IGNORE INTO links(src,dst,anchor) VALUES(?1,?2,?3)",
                 params![doc_id, dst, anchor],
             )
             .map_err(map_sqlite)?;
         }
+        crate::projection::insert_chunks_tx(tx, doc_id, &plain_text)?;
         tx.execute("DELETE FROM doc_fts WHERE doc_id=?1", params![doc_id])
             .map_err(map_sqlite)?;
         tx.execute(
@@ -1092,12 +1094,51 @@ fn create_schema(conn: &Connection) -> Result<()> {
            hash TEXT NOT NULL,
            embedding BLOB
          );
-         CREATE VIRTUAL TABLE IF NOT EXISTS doc_fts USING fts5(doc_id UNINDEXED, title, plain_text, content_hash);
+         CREATE VIRTUAL TABLE IF NOT EXISTS doc_fts USING fts5(doc_id UNINDEXED, title, plain_text, content_hash, tokenize='trigram');
          CREATE INDEX IF NOT EXISTS idx_doc_updates_doc ON doc_updates(doc_id, id);
          CREATE INDEX IF NOT EXISTS idx_page_index_parent ON page_index(parent_id);
          CREATE INDEX IF NOT EXISTS idx_revisions_doc_created ON revisions(doc_id, created_at);",
     )
     .map_err(map_sqlite)
+}
+
+fn ensure_trigram_fts(conn: &rusqlite::Transaction<'_>) -> Result<()> {
+    let definition = conn
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='doc_fts'",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(map_sqlite)?;
+    let has_trigram = definition
+        .as_deref()
+        .map(|sql| {
+            sql.chars()
+                .filter(|character| !character.is_ascii_whitespace())
+                .collect::<String>()
+                .to_ascii_lowercase()
+                .contains("tokenize='trigram'")
+        })
+        .unwrap_or(false);
+    if has_trigram {
+        return Ok(());
+    }
+    conn.execute_batch("DROP TABLE IF EXISTS doc_fts;")
+        .map_err(map_sqlite)?;
+    conn.execute_batch(
+        "CREATE VIRTUAL TABLE doc_fts USING fts5(
+           doc_id UNINDEXED, title, plain_text, content_hash, tokenize='trigram'
+         );",
+    )
+    .map_err(map_sqlite)?;
+    conn.execute(
+        "INSERT INTO doc_fts(doc_id,title,plain_text,content_hash)
+         SELECT doc_id,title,plain_text,content_hash FROM page_index",
+        [],
+    )
+    .map_err(map_sqlite)?;
+    Ok(())
 }
 
 fn ensure_column(
@@ -1386,14 +1427,79 @@ pub(crate) fn extract_links(text: &str) -> Vec<(String, String)> {
         let end = start.saturating_add(end_offset);
         let raw = text.get(start..end).unwrap_or_default();
         let mut parts = raw.splitn(2, '|');
-        let destination = parts.next().unwrap_or_default().trim();
-        let anchor = parts.next().unwrap_or(destination).trim();
+        let destination_part = parts.next().unwrap_or_default().trim();
+        let supplied_anchor = parts
+            .next()
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        let mut destination = destination_part;
+        let mut heading = "";
+        if let Some((base, fragment)) = destination_part.split_once('#') {
+            destination = base.trim();
+            heading = fragment.trim();
+        }
+        let fallback_anchor = if heading.is_empty() {
+            destination
+        } else {
+            heading
+        };
+        let anchor = supplied_anchor.unwrap_or(fallback_anchor);
         if !destination.is_empty() {
             links.push((destination.to_owned(), anchor.to_owned()));
         }
         cursor = end.saturating_add(2);
     }
     links
+}
+
+pub(crate) fn extract_links_from_doc(doc: &LoroDoc, text: &str) -> Vec<(String, String)> {
+    let mut links = extract_links(text);
+    let value = doc.get_deep_value().to_json_value();
+    collect_structured_links(&value, &mut links);
+    let mut unique = HashSet::new();
+    links.retain(|link| unique.insert(link.clone()));
+    links
+}
+
+fn collect_structured_links(value: &serde_json::Value, links: &mut Vec<(String, String)>) {
+    match value {
+        serde_json::Value::Array(values) => {
+            for child in values {
+                collect_structured_links(child, links);
+            }
+        }
+        serde_json::Value::Object(values) => {
+            let kind = values
+                .get("type")
+                .and_then(serde_json::Value::as_str)
+                .or_else(|| values.get("mark").and_then(serde_json::Value::as_str));
+            if kind == Some("page_mention") {
+                let attrs = values.get("attrs").and_then(serde_json::Value::as_object);
+                let destination = attrs
+                    .and_then(|map| map.get("page_id"))
+                    .and_then(serde_json::Value::as_str)
+                    .or_else(|| {
+                        attrs
+                            .and_then(|map| map.get("doc_id"))
+                            .and_then(serde_json::Value::as_str)
+                    })
+                    .or_else(|| values.get("page_id").and_then(serde_json::Value::as_str));
+                if let Some(destination) = destination.filter(|value| !value.is_empty()) {
+                    let anchor = attrs
+                        .and_then(|map| map.get("anchor").or_else(|| map.get("label")))
+                        .and_then(serde_json::Value::as_str)
+                        .or_else(|| values.get("anchor").and_then(serde_json::Value::as_str))
+                        .or_else(|| values.get("label").and_then(serde_json::Value::as_str))
+                        .unwrap_or(destination);
+                    links.push((destination.to_owned(), anchor.to_owned()));
+                }
+            }
+            for child in values.values() {
+                collect_structured_links(child, links);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn validate_text(value: &str) -> Result<()> {

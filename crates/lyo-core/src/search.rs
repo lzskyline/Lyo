@@ -12,6 +12,10 @@ use std::time::Instant;
 use jieba_rs::Jieba;
 use rusqlite::{params, Connection, OptionalExtension};
 
+use crate::storage::VaultStorage;
+use crate::CoreError;
+use crate::Result as CoreResult;
+
 /// The tokenizer strategy selected by the spike.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TokenizerMode {
@@ -26,6 +30,17 @@ pub struct SearchHit {
     pub id: i64,
     pub title: String,
     pub snippet: String,
+}
+
+/// A page returned by the vault search API.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PageSearchHit {
+    pub doc_id: String,
+    pub title: String,
+    pub snippet: String,
+    pub score: f64,
+    pub opened_at: Option<i64>,
+    pub deleted_at: Option<i64>,
 }
 
 /// Search errors returned by the reusable index primitive.
@@ -236,6 +251,203 @@ fn highlight_original(text: &str, query: &str) -> String {
         return format!("{prefix}<b>{matched}</b>{suffix}");
     }
     text.to_owned()
+}
+
+impl VaultStorage {
+    /// Search indexed pages while retaining exact substring recall for short
+    /// CJK queries and malformed FTS expressions.
+    pub fn search_pages(
+        &self,
+        query: &str,
+        limit: usize,
+        include_deleted: bool,
+    ) -> CoreResult<Vec<PageSearchHit>> {
+        if query.trim().is_empty() {
+            return Err(CoreError::InvalidInput(
+                "query must not be empty".to_owned(),
+            ));
+        }
+        if limit == 0 {
+            return Err(CoreError::InvalidInput(
+                "result limit must be greater than zero".to_owned(),
+            ));
+        }
+        let normalized = query.trim();
+        let mut candidates = HashSet::new();
+        if normalized.chars().count() >= 3 {
+            let fts_query = format!("\"{}\"", normalized.replace('"', " "));
+            if let Ok(mut statement) = self
+                .conn
+                .prepare("SELECT doc_id FROM doc_fts WHERE doc_fts MATCH ?1")
+            {
+                if let Ok(mut rows) = statement.query(params![fts_query]) {
+                    while let Ok(Some(row)) = rows.next() {
+                        if let Ok(doc_id) = row.get::<_, String>(0) {
+                            candidates.insert(doc_id);
+                        }
+                    }
+                }
+            }
+        }
+
+        let deleted_filter = if include_deleted {
+            ""
+        } else {
+            " AND deleted_at IS NULL"
+        };
+        let sql = format!(
+            "SELECT doc_id,title,plain_text,opened_at,deleted_at FROM page_index WHERE 1=1{deleted_filter}"
+        );
+        let mut statement = self.conn.prepare(&sql).map_err(map_search_sqlite)?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<i64>>(3)?,
+                    row.get::<_, Option<i64>>(4)?,
+                ))
+            })
+            .map_err(map_search_sqlite)?;
+        let mut hits = Vec::new();
+        for row in rows {
+            let (doc_id, title, body, opened_at, deleted_at) = row.map_err(map_search_sqlite)?;
+            let title_match = find_case_insensitive(&title, normalized).is_some();
+            let body_match = find_case_insensitive(&body, normalized).is_some();
+            if !title_match && !body_match {
+                continue;
+            }
+            let title_count = count_case_insensitive(&title, normalized);
+            let body_count = count_case_insensitive(&body, normalized);
+            let recency = opened_at.unwrap_or(0).max(0) as f64 / 1_000_000_000_000.0;
+            let indexed_bonus = if candidates.contains(&doc_id) {
+                0.001
+            } else {
+                0.0
+            };
+            let score = (title_count as f64 * 5.0) + body_count as f64 + recency + indexed_bonus;
+            let snippet = if body_match {
+                highlight_window(&body, normalized)
+            } else {
+                highlight_window(&title, normalized)
+            };
+            hits.push(PageSearchHit {
+                doc_id,
+                title,
+                snippet,
+                score,
+                opened_at,
+                deleted_at,
+            });
+        }
+        hits.sort_by(|left, right| {
+            right
+                .score
+                .total_cmp(&left.score)
+                .then_with(|| left.title.cmp(&right.title))
+                .then_with(|| left.doc_id.cmp(&right.doc_id))
+        });
+        hits.truncate(limit);
+        Ok(hits)
+    }
+}
+
+fn map_search_sqlite(error: rusqlite::Error) -> CoreError {
+    CoreError::Storage(error.to_string())
+}
+
+fn count_case_insensitive(text: &str, query: &str) -> usize {
+    let query_lower = query.to_lowercase();
+    if query_lower.is_empty() {
+        return 0;
+    }
+    let mut count = 0_usize;
+    let mut offset = 0_usize;
+    while let Some((start, end)) = find_case_insensitive_from(text, &query_lower, offset) {
+        count = count.saturating_add(1);
+        offset = end.max(start.saturating_add(1));
+        if offset >= text.len() {
+            break;
+        }
+    }
+    count
+}
+
+fn find_case_insensitive(text: &str, query: &str) -> Option<(usize, usize)> {
+    find_case_insensitive_from(text, &query.to_lowercase(), 0)
+}
+
+fn find_case_insensitive_from(
+    text: &str,
+    query_lower: &str,
+    offset: usize,
+) -> Option<(usize, usize)> {
+    if query_lower.is_empty() {
+        return None;
+    }
+    let start_offset = text
+        .char_indices()
+        .find_map(|(index, _)| (index >= offset).then_some(index))
+        .or_else(|| (offset == 0).then_some(0))?;
+    let suffix = text.get(start_offset..)?;
+    let mut lower_offset = 0_usize;
+    while lower_offset <= suffix.len() {
+        let candidate = suffix.get(lower_offset..)?;
+        if candidate.to_lowercase().starts_with(query_lower) {
+            let start = start_offset.saturating_add(lower_offset);
+            let query_chars = query_lower.chars().count();
+            let end = text
+                .get(start..)
+                .and_then(|value| value.char_indices().nth(query_chars))
+                .map(|(index, _)| start.saturating_add(index))
+                .unwrap_or_else(|| text.len());
+            return Some((start, end));
+        }
+        let next = suffix
+            .get(lower_offset..)
+            .and_then(|value| value.chars().next())
+            .map(|character| lower_offset.saturating_add(character.len_utf8()));
+        let Some(next) = next else {
+            break;
+        };
+        lower_offset = next;
+    }
+    None
+}
+
+fn highlight_window(text: &str, query: &str) -> String {
+    let Some((start, end)) = find_case_insensitive(text, query) else {
+        return text.chars().take(120).collect();
+    };
+    let prefix_has_more = text
+        .get(..start)
+        .map(|value| value.chars().count() > 60)
+        .unwrap_or(false);
+    let prefix = text
+        .get(..start)
+        .unwrap_or_default()
+        .chars()
+        .rev()
+        .take(60)
+        .collect::<String>()
+        .chars()
+        .rev()
+        .collect::<String>();
+    let suffix = text
+        .get(end..)
+        .unwrap_or_default()
+        .chars()
+        .take(60)
+        .collect::<String>();
+    let matched = text.get(start..end).unwrap_or_default();
+    let prefix_ellipsis = if prefix_has_more { "…" } else { "" };
+    let suffix_has_more = text
+        .get(end..)
+        .map(|value| value.chars().count() > 60)
+        .unwrap_or(false);
+    let suffix_ellipsis = if suffix_has_more { "…" } else { "" };
+    format!("{prefix_ellipsis}{prefix}<b>{matched}</b>{suffix}{suffix_ellipsis}")
 }
 
 #[cfg(test)]

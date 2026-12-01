@@ -2,7 +2,7 @@
 
 - **Feature**: `F-004`
 - **Phase**: `P1`
-- **状态**: `ready`
+- **状态**: `done`
 
 ## 1. 目标
 在 `crates/lyo-core` 中将 Spike ④ 结论（ADR-0009）升级为生产级全库检索，并补齐双链/反链与大纲提取、未来 AI 语义分块增量投影、SHA-256 内容寻址附件库（CAS）以及 SQLite 图表 SVG 持久化缓存，全量接入 `VaultStorage` 与 `rebuild_projections()`。

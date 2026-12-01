@@ -1,4 +1,292 @@
-//! Placeholder for the blobs subsystem.
+//! Local content-addressed blobs and diagram SVG cache helpers.
+
+use crate::storage::{map_io, now_ms, sha256_hex, VaultStorage};
+use crate::{CoreError, Result};
+use rusqlite::{params, OptionalExtension};
+use std::fs::{self, File, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlobMeta {
+    pub sha256: String,
+    pub mime: String,
+    pub size: u64,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub present: bool,
+    pub uploaded_vps: bool,
+    pub uploaded_koofr: bool,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct BlobStore {
+    root: PathBuf,
+}
+
+impl BlobStore {
+    pub fn new(blobs_root: PathBuf) -> Self {
+        Self { root: blobs_root }
+    }
+
+    pub fn path_for(&self, sha256: &str) -> Result<PathBuf> {
+        validate_sha256(sha256)?;
+        let prefix: String = sha256.chars().take(2).collect();
+        Ok(self.root.join(prefix).join(sha256))
+    }
+
+    pub fn write(&self, bytes: &[u8], sha256: &str) -> Result<PathBuf> {
+        let path = self.path_for(sha256)?;
+        if path.exists() {
+            let existing = fs::read(&path).map_err(map_io)?;
+            if sha256_hex(&existing) != sha256 {
+                return Err(CoreError::ChecksumMismatch);
+            }
+            return Ok(path);
+        }
+        let parent = path
+            .parent()
+            .ok_or_else(|| CoreError::InvalidInput("invalid blob root".to_owned()))?;
+        fs::create_dir_all(parent).map_err(map_io)?;
+        let tmp_path = parent.join(format!(".{sha256}.{}.tmp", std::process::id()));
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)
+            .map_err(map_io)?;
+        if let Err(error) = write_and_sync(&mut file, bytes) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(error);
+        }
+        drop(file);
+        if path.exists() {
+            let existing = fs::read(&path).map_err(map_io)?;
+            let _ = fs::remove_file(&tmp_path);
+            if sha256_hex(&existing) != sha256 {
+                return Err(CoreError::ChecksumMismatch);
+            }
+            return Ok(path);
+        }
+        fs::rename(&tmp_path, &path).map_err(map_io)?;
+        Ok(path)
+    }
+}
+
+impl VaultStorage {
+    pub fn put_blob(
+        &self,
+        blobs_root: &Path,
+        bytes: &[u8],
+        mime: &str,
+        width: Option<u32>,
+        height: Option<u32>,
+    ) -> Result<BlobMeta> {
+        if mime.contains('\0') || mime.trim().is_empty() {
+            return Err(CoreError::InvalidInput("invalid MIME type".to_owned()));
+        }
+        let sha256 = sha256_hex(bytes);
+        let path = BlobStore::new(blobs_root.to_path_buf()).write(bytes, &sha256)?;
+        let size = u64::try_from(bytes.len())
+            .map_err(|_| CoreError::InvalidInput("blob is too large".to_owned()))?;
+        let tx = self
+            .conn
+            .unchecked_transaction()
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        tx.execute(
+            "INSERT INTO blobs(sha256,mime,size,width,height,present,created_at)
+             VALUES(?1,?2,?3,?4,?5,1,?6)
+             ON CONFLICT(sha256) DO UPDATE SET present=1,mime=excluded.mime,size=excluded.size,
+               width=COALESCE(blobs.width,excluded.width),height=COALESCE(blobs.height,excluded.height)",
+            params![sha256, mime, i64::try_from(size).unwrap_or(i64::MAX), width, height, now_ms()],
+        )
+        .map_err(|error| CoreError::Storage(error.to_string()))?;
+        let meta = tx
+            .query_row(
+                "SELECT sha256,mime,size,width,height,present,uploaded_vps,uploaded_koofr,created_at FROM blobs WHERE sha256=?1",
+                params![sha256],
+                blob_from_row,
+            )
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        tx.commit()
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        if !path.exists() {
+            return Err(CoreError::Io("blob was not persisted".to_owned()));
+        }
+        Ok(meta)
+    }
+
+    pub fn get_blob(&self, blobs_root: &Path, sha256: &str) -> Result<Vec<u8>> {
+        validate_sha256(sha256)?;
+        let path = BlobStore::new(blobs_root.to_path_buf()).path_for(sha256)?;
+        let bytes = fs::read(path).map_err(map_io)?;
+        if sha256_hex(&bytes) != sha256 {
+            return Err(CoreError::ChecksumMismatch);
+        }
+        Ok(bytes)
+    }
+
+    pub fn list_pending_blob_uploads(&self, channel: &str) -> Result<Vec<BlobMeta>> {
+        let column = upload_column(channel)?;
+        let sql = format!("SELECT sha256,mime,size,width,height,present,uploaded_vps,uploaded_koofr,created_at FROM blobs WHERE present=1 AND {column}=0 ORDER BY created_at,sha256");
+        let mut statement = self
+            .conn
+            .prepare(&sql)
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        let rows = statement
+            .query_map([], blob_from_row)
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        let mut result = Vec::new();
+        for row in rows {
+            result.push(row.map_err(|error| CoreError::Storage(error.to_string()))?);
+        }
+        Ok(result)
+    }
+
+    pub fn mark_blob_uploaded(&self, sha256: &str, channel: &str) -> Result<()> {
+        validate_sha256(sha256)?;
+        let column = upload_column(channel)?;
+        let sql = format!("UPDATE blobs SET {column}=1 WHERE sha256=?1");
+        let tx = self
+            .conn
+            .unchecked_transaction()
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        tx.execute(&sql, params![sha256])
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        if tx.changes() == 0 {
+            return Err(CoreError::NotFound);
+        }
+        tx.commit()
+            .map_err(|error| CoreError::Storage(error.to_string()))
+    }
+
+    pub fn get_diagram_svg(&self, cache_key: &str) -> Result<Option<String>> {
+        validate_cache_key(cache_key)?;
+        let tx = self
+            .conn
+            .unchecked_transaction()
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        let svg = tx
+            .query_row(
+                "SELECT svg FROM diagram_cache WHERE cache_key=?1",
+                params![cache_key],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        if svg.is_some() {
+            tx.execute(
+                "UPDATE diagram_cache SET last_used_at=?1 WHERE cache_key=?2",
+                params![now_ms(), cache_key],
+            )
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        }
+        tx.commit()
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        Ok(svg)
+    }
+
+    pub fn put_diagram_svg(&self, cache_key: &str, engine: &str, svg: &str) -> Result<()> {
+        validate_cache_key(cache_key)?;
+        if engine.contains('\0') || svg.contains('\0') {
+            return Err(CoreError::InvalidInput(
+                "diagram cache contains NUL".to_owned(),
+            ));
+        }
+        let tx = self
+            .conn
+            .unchecked_transaction()
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        tx.execute(
+            "INSERT INTO diagram_cache(cache_key,engine,svg,last_used_at) VALUES(?1,?2,?3,?4)
+             ON CONFLICT(cache_key) DO UPDATE SET engine=excluded.engine,svg=excluded.svg,last_used_at=excluded.last_used_at",
+            params![cache_key, engine, svg, now_ms()],
+        )
+        .map_err(|error| CoreError::Storage(error.to_string()))?;
+        tx.commit()
+            .map_err(|error| CoreError::Storage(error.to_string()))
+    }
+
+    pub fn prune_diagram_cache(&self, max_entries: usize) -> Result<usize> {
+        let max_entries = i64::try_from(max_entries)
+            .map_err(|_| CoreError::InvalidInput("cache limit is too large".to_owned()))?;
+        let tx = self
+            .conn
+            .unchecked_transaction()
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        let mut statement = tx
+            .prepare("SELECT cache_key FROM diagram_cache ORDER BY last_used_at DESC,cache_key DESC LIMIT -1 OFFSET ?1")
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        let rows = statement
+            .query_map(params![max_entries], |row| row.get::<_, String>(0))
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        let mut keys = Vec::new();
+        for row in rows {
+            keys.push(row.map_err(|error| CoreError::Storage(error.to_string()))?);
+        }
+        drop(statement);
+        for key in &keys {
+            tx.execute("DELETE FROM diagram_cache WHERE cache_key=?1", params![key])
+                .map_err(|error| CoreError::Storage(error.to_string()))?;
+        }
+        tx.commit()
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        Ok(keys.len())
+    }
+}
+
+fn blob_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<BlobMeta> {
+    let size = row.get::<_, i64>(2)?;
+    Ok(BlobMeta {
+        sha256: row.get(0)?,
+        mime: row.get(1)?,
+        size: u64::try_from(size).unwrap_or(0),
+        width: row.get(3)?,
+        height: row.get(4)?,
+        present: row.get::<_, i64>(5)? != 0,
+        uploaded_vps: row.get::<_, i64>(6)? != 0,
+        uploaded_koofr: row.get::<_, i64>(7)? != 0,
+        created_at: row.get(8)?,
+    })
+}
+
+fn write_and_sync(file: &mut File, bytes: &[u8]) -> Result<()> {
+    file.write_all(bytes).map_err(map_io)?;
+    file.sync_all().map_err(map_io)
+}
+
+fn validate_sha256(value: &str) -> Result<()> {
+    let valid = value.len() == 64
+        && value
+            .chars()
+            .all(|character| character.is_ascii_hexdigit() && !character.is_ascii_uppercase());
+    if valid {
+        Ok(())
+    } else {
+        Err(CoreError::InvalidInput(
+            "invalid SHA-256 identifier".to_owned(),
+        ))
+    }
+}
+
+fn upload_column(channel: &str) -> Result<&'static str> {
+    match channel {
+        "vps" => Ok("uploaded_vps"),
+        "koofr" => Ok("uploaded_koofr"),
+        _ => Err(CoreError::InvalidInput("invalid blob channel".to_owned())),
+    }
+}
+
+fn validate_cache_key(value: &str) -> Result<()> {
+    if value.is_empty() || value.contains('\0') {
+        Err(CoreError::InvalidInput(
+            "invalid diagram cache key".to_owned(),
+        ))
+    } else {
+        Ok(())
+    }
+}
+
 pub fn health() -> bool {
     true
 }

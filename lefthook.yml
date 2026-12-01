@@ -4,7 +4,7 @@ pre-commit:
     check:
       run: just check
     feature-done:
-      run: git diff --cached --name-only | grep -q '^docs/roadmap/features.json$' && just verify || true
+      run: if git diff --cached --name-only | grep -q '^docs/roadmap/features.json$'; then just verify; fi
 commit-msg:
   commands:
     conventional:

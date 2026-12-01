@@ -89,7 +89,7 @@
       "title": "lyo-core 中文 FTS5 全文搜索、双链索引、AI 语义分块预留与 CAS 附件库",
       "phase": "P1",
       "spec": "docs/specs/004-search-links-blobs.md",
-      "status": "todo",
+      "status": "done",
       "depends_on": ["F-003"],
       "acceptance": [
         "AC-004-01",
@@ -97,7 +97,16 @@
         "AC-004-03",
         "AC-004-04"
       ],
-      "evidence": null,
+      "evidence": {
+        "executor": "codex/icodeproxy/gpt-6.2-sol",
+        "commands": [
+          "just verify",
+          "node scripts/harness/check-specs.mjs --verify-ac F-004",
+          "cargo test -p lyo-core --test f004_ac -- --nocapture"
+        ],
+        "summary": "21 Rust tests + 17 Vitest tests + 10/10 harness passed; 10k-doc CJK search P95 21.218ms, SVG cache hit 0.012ms, backlinks/outline/chunks/CAS integrity verified",
+        "date": "2026-12-02"
+      },
       "notes": ""
     },
     {
