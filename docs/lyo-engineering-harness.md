@@ -10,6 +10,7 @@
 4. **Harness 自身也要被测试**：每条规则都有一个必失败夹具；每个逃逸缺陷都要沉淀为测试或规则。
 5. **快门禁要快**：pre-commit ≤ 15 s，pre-push ≤ 3 min，否则一定会被绕过。
 6. **只存当前态**：仓库里只保留当前有效的规范、决策和状态。审查意见、复核过程、旧版本都不单独成文，由提交说明和 git 历史承载，避免过程记录占用 Agent 上下文。
+7. **设计与执行分离**：主控 Agent 负责方案设计、Spec/细节约束、委派任务书与最终验收；所有功能代码、测试与脚本实现委派给 GPT-6.2 Sol 执行，让“定标准的人”与“写代码的人”天然形成交叉校核。
 
 ---
 
@@ -69,7 +70,8 @@ Lyo 是 local-first 的个人多端笔记（Tauri v2 + Rust lyo-core + ProseMirr
 
 ## 会话协议（必须执行）
 开始：1) `just doctor` 2) 读 docs/PROGRESS.md 最后 3 条和 docs/roadmap/features.json 3) `just status` 取下一个任务 4) 读对应 spec 和相关子目录 AGENTS.md
-结束：1) 跑与改动匹配的门禁 2) 更新 features.json（状态和证据）3) 追加 PROGRESS.md 一条 4) 提交（commit 规范见下）
+执行：主控 Agent 细化 spec、接口契约与文件边界，通过 T3 `delegate_task` 委派 GPT-6.2 Sol（`codex` / `icodeproxy/gpt-6.2-sol`）落地代码与测试；主控独立审查 diff 并复跑门禁验收。
+结束：1) 主控跑与改动匹配的门禁并逐条核验 AC 2) 更新 features.json（状态和证据）3) 追加 PROGRESS.md 一条 4) 提交（commit 规范见下）
 一次会话只推进一个 feature。发现的新问题记到 features.json 的 backlog，不要顺手修。
 
 ## 红线（违反即视为失败）
@@ -79,7 +81,8 @@ Lyo 是 local-first 的个人多端笔记（Tauri v2 + Rust lyo-core + ProseMirr
 4. 固定美学：样式只能引用 design-tokens；禁止硬编码颜色、字号、行高、间距。
 5. 离线不变量：除同步域名和 Koofr 外，禁止任何网络请求；Mermaid、PlantUML、KaTeX、Typst 不得进入启动路径。
 6. 单一来源：IPC 类型来自 packages/bindings（生成）；序列化（MD/Typst/纯文本）只在 Rust 里实现。
-7. 证据先于完成：没有门禁输出就不算完成。
+7. 证据先于完成：没有主控亲自复跑通过的门禁输出就不算完成。
+8. 职责分离：主控 Agent 不直接编写功能代码、测试与脚本（仅可直接改文档/spec/features.json/PROGRESS.md 及极小的审查修补），代码执行统一委派 GPT-6.2 Sol；模型不可用时中止并告知用户，禁止静默换模型或主控代写。
 
 ## 命令
 just check（每次改动）· just test（提交前）· just verify（推送前）· just nightly（深度）· just status / just doctor
@@ -110,11 +113,11 @@ crates/lyo-core/AGENTS.md · packages/editor/AGENTS.md · crates/lyo-sync-server
   "status": "todo | in_progress | blocked | done",
   "depends_on": ["F-008"],
   "acceptance": ["AC-012-01", "AC-012-02", "AC-012-03"],
-  "evidence": { "commands": ["just test-editor"], "summary": "37 passed", "commit": "abc123", "date": "2026-12-10" },
+  "evidence": { "executor": "codex/icodeproxy/gpt-6.2-sol", "commands": ["just test-editor"], "summary": "37 passed", "commit": "abc123", "date": "2026-12-10" },
   "notes": ""
 }
 ```
-- **`docs/PROGRESS.md`**：每次会话追加一条，内容包括日期、Agent、处理的 feature、做了什么、门禁结果、下一步和遗留问题。只保留最近 20 条，更早的由 git 历史保存。
+- **`docs/PROGRESS.md`**：每次会话追加一条，内容包括日期、主控与执行模型、处理的 feature、做了什么、主控验收的门禁结果、下一步和遗留问题。只保留最近 20 条，更早的由 git 历史保存。
 - **`just status`**：输出当前阶段、正在进行的 feature，以及“依赖都已完成”的下一个候选。
 - **`just doctor`**：检查工具链版本、依赖安装、hooks 是否安装、软链是否完好、私有语料是否存在。
 
@@ -273,7 +276,8 @@ ADR 只记录当前有效的决策。决策变化时直接改写原 ADR，旧内
 ### 7.2 Git hooks（lefthook，`just doctor` 检查已安装）
 - **pre-commit**：对暂存文件执行 `just check` 的增量子集（fmt、lint、tokens、architecture、agents）。
 - **commit-msg**：
-  - 使用 Conventional Commits，并带 `Feature: F-xxx` trailer（纯文档提交可以写 `Feature: none`）；
+  - 使用 Conventional Commits，并带 `Feature: F-xxx`（纯文档提交可写 `Feature: none`）和 `Executor:` trailer；
+  - 改动代码/测试/脚本/构建配置（`crates/`、`packages/`、`apps/`、`tests/`、`scripts/`、`justfile`、`spikes/`）的提交必须写 `Executor: codex/icodeproxy/gpt-6.2-sol`（或经用户确认切换后的 GPT-6.2 Sol 标识）；纯文档或元信息提交写 `Executor: none`；
   - **改动高风险路径时必须带 `Risk-Review:` trailer**，见 §7.3。
 - **“完成”闸门（本地无 push，所以放在 commit 阶段执行）**：
   - 当本次提交把 `features.json` 中某个 feature 改为 `done` 时，pre-commit 会自动执行 `just verify`，不通过就拒绝提交；
@@ -282,7 +286,7 @@ ADR 只记录当前有效的决策。决策变化时直接改写原 ADR，旧内
 
 ### 7.3 高风险路径的第二道审查
 - **高风险路径**：`crates/lyo-core/src/{storage,sync,crdt}`、`crates/lyo-sync-*`、`packages/doc-schema`、迁移文件。
-- **要求**：改动这些路径的提交必须附带 `Risk-Review: <审查结论摘要>`。审查结论由**另一个独立的审查 Agent**（code-review 或 rubber-duck 类型）针对该 diff 给出，要点写进提交说明正文，不另存文档。
+- **要求**：代码由 GPT-6.2 Sol 实现后，提交前必须由**异构模型**完成独立 diff 审查（默认由主控 Agent 执行深度审查；涉及重大存储/同步协议变更时可额外新起 `delegate_task(role: "review")` 复核），并将审查结论摘要写入 `Risk-Review: <审查结论摘要>` trailer，要点写入提交说明正文，不另存文档。
 - `commit-msg` hook 检查 trailer 存在且非空。
 
 ### 7.4 Nightly 本地调度
@@ -296,27 +300,52 @@ ADR 只记录当前有效的决策。决策变化时直接改写原 ADR，旧内
 
 ---
 
-## 8. Agent 工作流（每个 feature 的生命周期）
+## 8. Agent 工作流（设计与执行分离）
+
+### 8.1 角色分工与模型路由
+所有开发与 Spike 任务均采用**主控（Orchestrator）+ 执行（Executor）**双角色协作，禁止混岗：
+
+| 角色 | 负责内容 | 边界与约束 |
+|---|---|---|
+| **主控 Agent（Orchestrator）** | 架构与方案设计、拆解 feature 与编写 `docs/specs/`（含接口契约、边界条件、AC 编号）、撰写委派任务书、审查 `git diff`、亲自复跑门禁与逐条验收 AC、维护 `features.json` / `PROGRESS.md` 并执行 `git commit` | **不直接编写功能代码、测试、脚本或构建配置**；仅可直接修改文档（`docs/`、`AGENTS.md`）、状态文件及验收审查中发现的极小修补（如 typo、单点 lint） |
+| **执行 Agent（Executor：GPT-6.2 Sol）** | 严格按 spec 与委派任务书编写代码、先写带 AC 编号的失败测试、完成实现与本地自测（`just check` / `just test`），回报改动清单与验证结果 | **不得修改 `docs/prd/`、`docs/adr/` 与 `features.json` 的完成状态**；不得跳过/放宽门禁；不得直接 `git commit`；不得擅自扩展非目标范围 |
+
+**委派机制与路由规则（T3 Code `delegate_task`）**：
+- **可用性确认**：每条主线程首次委派前调用一次 `orchestrator_capabilities` 核对目标可用。
+- **模型路由**：
+  - 首选：`providerInstanceId: "codex"`、`model: "icodeproxy/gpt-6.2-sol"`；
+  - 若首选通道不可用，必须立即向用户报告原因（如需切到同样提供 GPT-6.2 Sol 的 `acpRegistry_github_copilot` / `gpt-6.2-sol`，须由用户确认），**严禁静默降级为其他模型，也严禁由主控绕过委派直接代写代码**。
+- **推理档位（`target.options.reasoningEffort`）**：
+  - 常规代码实现、编辑器功能、UI 与测试：`high`；
+  - 高风险路径（`storage`、`sync`、`crdt`、`doc-schema`、迁移、`lyo-sim` Fuzz、复杂根因定位）：`xhigh`；
+  - 只读探索或轻量核对：`low` / `medium`。
+- **工作区隔离**：单任务串行修改使用 `isolation: "shared"`；仅当拆分为互不重叠目录的并行子任务时使用 `isolation: "worktree"`，完成后由主控逐个审查合并。
+- **委派任务书（Brief）必填项**：1) 对应 feature ID、spec 路径与全部 AC 编号；2) 精确的文件改动边界与接口/Schema 契约；3) 禁止触碰的路径与非目标项；4) 本地必跑命令及回报格式（改动文件列表、命令结果、遗留风险）。
+- **返工规则**：主控审查 diff 或复跑门禁发现未达标（非极小修补）时，整理具体失败项与期望行为，**发起新的 `delegate_task` 返工**（不向已完成的旧子线程续发消息），保持干净上下文。
+
+### 8.2 Feature 生命周期
 ```mermaid
 flowchart LR
-  A["just status 选择 F-xxx"] --> B["写/更新 spec（含 AC 编号）"]
-  B --> C["先写失败测试（带 AC 编号）"]
-  C --> D["实现"]
-  D --> E["just check / just test"]
-  E -->|高风险路径| R["独立审查 Agent（结论写入提交说明）"]
+  A["[主控] just status 选 F-xxx"] --> B["[主控] 写/细化 spec 与委派任务书"]
+  B --> C["[GPT-6.2 Sol] 先写失败测试（带 AC 编号）再实现"]
+  C --> D["[GPT-6.2 Sol] 本地自跑 just check / just test"]
+  D --> E["[主控] 审查 git diff 对照 spec 与红线"]
+  E -->|未达标| B2["[主控] 列出缺陷，新起 delegate_task 返工"]
+  B2 --> C
+  E -->|高风险路径| R["[主控/异构审查] 形成 Risk-Review 结论"]
   R --> F
-  E --> F["just verify"]
-  F --> G["更新 features.json 证据和 PROGRESS.md"]
-  G --> H["提交（Feature / Risk-Review trailer）"]
+  E -->|达标| F["[主控] 亲自复跑 just verify 验收全部 AC"]
+  F --> G["[主控] 更新 features.json 证据与 PROGRESS.md"]
+  G --> H["[主控] git commit（Feature / Executor / Risk-Review）"]
 ```
 - **Definition of Done**：
-  - 所有 AC 都有测试并通过；
-  - 门禁通过；
+  - 所有 AC 都有测试并由**主控亲自复跑**通过（不采信执行者单方面声明）；
+  - 门禁通过且 `git diff` 经主控按 spec 与红线逐项核验；
   - 文档同步更新（spec 状态、ARCHITECTURE 或 ADR，如有）；
   - 视觉相关改动附有截图，并由你签收；
-  - features.json 已写入证据。
-- **阶段复核**：每个 Phase 结束时，由独立 Agent 对照 PRD 做一次需求覆盖检查，差异直接写入 features.json 的 backlog，不单独产出复核文档。
-- **逃逸缺陷闭环**：你在使用中发现的每个缺陷，都按 `escaped-bug.md` 处理：先写复现测试，再修复，然后判断能否加一条守护规则，并在 PROGRESS 里记录。
+  - `features.json` 已写入包含 `executor` 字段的验证证据。
+- **阶段复核**：每个 Phase 结束时，由主控（或独立审查 Agent）对照 PRD 做一次需求覆盖检查，差异直接写入 `features.json` 的 backlog，不单独产出复核文档。
+- **逃逸缺陷闭环**：你在使用中发现的每个缺陷，都按 `escaped-bug.md` 处理：主控定位根因并给出修复规格 → 委派 GPT-6.2 Sol 先写复现测试再修复（并补守护规则与必失败夹具） → 主控复跑验收并在 `PROGRESS.md` 记录。
 
 ---
 
