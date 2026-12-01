@@ -13,8 +13,24 @@ pub mod sync;
 pub enum CoreError {
     #[error("invalid input: {0}")]
     InvalidInput(String),
+    #[error("storage operation failed")]
+    Storage(String),
+    #[error("Loro operation failed")]
+    Loro(String),
+    #[error("I/O operation failed")]
+    Io(String),
+    #[error("integrity check failed")]
+    Integrity(String),
+    #[error("snapshot checksum mismatch")]
+    ChecksumMismatch,
+    #[error("record not found")]
+    NotFound,
 }
 pub type Result<T> = std::result::Result<T, CoreError>;
+
+pub use backup::restore_local_snapshot;
+pub use crdt::{new_random_peer_id, DocumentState, PageEntry, RevisionRecord};
+pub use storage::VaultStorage;
 #[cfg(test)]
 mod tests {
     use serde::{de::DeserializeOwned, Serialize};

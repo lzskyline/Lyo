@@ -63,7 +63,7 @@
       "title": "lyo-core 本地 SQLite WAL 存储、LoroTree 页面树、版本历史、回收站与滚动快照",
       "phase": "P1",
       "spec": "docs/specs/003-core-storage-tree.md",
-      "status": "todo",
+      "status": "done",
       "depends_on": ["F-002"],
       "acceptance": [
         "AC-003-01",
@@ -72,7 +72,16 @@
         "AC-003-04",
         "AC-003-05"
       ],
-      "evidence": null,
+      "evidence": {
+        "executor": "codex/icodeproxy/gpt-6.2-sol",
+        "commands": [
+          "just verify",
+          "node scripts/harness/check-specs.mjs --verify-ac F-003",
+          "cargo nextest run -p lyo-core --test storage_ac"
+        ],
+        "summary": "16 Rust tests + 17 Vitest tests + 10/10 harness + Vite build passed; WAL/migration/v1 fixture/LoroTree convergence/schema gate/trash offline-edit/revisions prune & replica restore/projection rebuild/atomic zstd snapshots verified",
+        "date": "2026-12-02"
+      },
       "notes": ""
     },
     {

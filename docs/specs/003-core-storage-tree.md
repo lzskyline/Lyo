@@ -2,7 +2,7 @@
 
 - **Feature**: `F-003`
 - **Phase**: `P1`
-- **状态**: `ready`
+- **状态**: `done`
 
 ## 1. 目标
 在纯 Rust 核心库 `crates/lyo-core` 中实现完整的 Local-first 存储底座：SQLite WAL + 版本化安全迁移（含冻结样本库升级验证）、基于 `LoroTree` 的无限层级页面树与单一写者文档持久化、历史版本快照与前向恢复、回收站（含“删除后有修改”保护）、确定性投影重建，以及 `VACUUM INTO` + `zstd` 本地滚动快照与校验还原。

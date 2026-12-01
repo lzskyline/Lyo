@@ -1,4 +1,145 @@
-//! Placeholder for the backup subsystem.
-pub fn health() -> bool {
-    true
+//! Local rolling snapshots backed by SQLite VACUUM INTO and zstd.
+
+use crate::storage::{map_io, now_ms, sha256_hex, VaultStorage};
+use crate::{CoreError, Result};
+use rusqlite::Connection;
+use std::collections::HashSet;
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+impl VaultStorage {
+    pub fn create_local_snapshot(
+        &self,
+        snapshots_dir: &Path,
+        timestamp_ms: i64,
+    ) -> Result<PathBuf> {
+        if timestamp_ms < 0 {
+            return Err(CoreError::InvalidInput(
+                "invalid snapshot timestamp".to_owned(),
+            ));
+        }
+        fs::create_dir_all(snapshots_dir).map_err(map_io)?;
+        let temporary = snapshots_dir.join(format!(".lyo-{timestamp_ms}.sqlite.tmp"));
+        let _ = fs::remove_file(&temporary);
+        let escaped = temporary
+            .to_str()
+            .map(|value| value.replace('\'', "''"))
+            .ok_or_else(|| {
+                CoreError::InvalidInput("snapshot path is not valid UTF-8".to_owned())
+            })?;
+        self.conn
+            .execute_batch(&format!("VACUUM INTO '{escaped}'"))
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        let verify =
+            Connection::open(&temporary).map_err(|error| CoreError::Storage(error.to_string()))?;
+        let integrity: String = verify
+            .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        if !integrity.eq_ignore_ascii_case("ok") {
+            let _ = fs::remove_file(&temporary);
+            return Err(CoreError::Integrity(
+                "snapshot integrity check failed".to_owned(),
+            ));
+        }
+        let mut input = fs::File::open(&temporary).map_err(map_io)?;
+        let mut database = Vec::new();
+        input.read_to_end(&mut database).map_err(map_io)?;
+        let compressed = zstd::stream::encode_all(database.as_slice(), 3).map_err(map_io)?;
+        let snapshot_path = snapshots_dir.join(format!("lyo-{timestamp_ms}.db.zst"));
+        let checksum_path = checksum_path(&snapshot_path);
+        let temporary_snapshot = snapshot_path.with_extension("db.zst.tmp");
+        let temporary_checksum = checksum_path.with_extension("sha256.tmp");
+        let checksum = sha256_hex(&compressed);
+        fs::write(&temporary_snapshot, &compressed).map_err(map_io)?;
+        fs::rename(&temporary_snapshot, &snapshot_path).map_err(map_io)?;
+        fs::write(&temporary_checksum, format!("{checksum}\n")).map_err(map_io)?;
+        fs::rename(&temporary_checksum, &checksum_path).map_err(map_io)?;
+        fs::remove_file(&temporary).map_err(map_io)?;
+        cleanup_snapshots(snapshots_dir)?;
+        Ok(snapshot_path)
+    }
+
+    pub fn restore_local_snapshot(snapshot_path: &Path, target_db: &Path) -> Result<()> {
+        restore_local_snapshot(snapshot_path, target_db)
+    }
+}
+
+pub fn restore_local_snapshot(snapshot_path: &Path, target_db: &Path) -> Result<()> {
+    let compressed = fs::read(snapshot_path).map_err(map_io)?;
+    let expected = fs::read_to_string(checksum_path(snapshot_path)).map_err(map_io)?;
+    let expected = expected.trim();
+    if expected != sha256_hex(&compressed) {
+        return Err(CoreError::ChecksumMismatch);
+    }
+    let database = zstd::stream::decode_all(compressed.as_slice()).map_err(map_io)?;
+    let temporary = target_db.with_extension("restore.tmp");
+    fs::write(&temporary, database).map_err(map_io)?;
+    let verify =
+        Connection::open(&temporary).map_err(|error| CoreError::Storage(error.to_string()))?;
+    let integrity: String = verify
+        .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+        .map_err(|error| CoreError::Storage(error.to_string()))?;
+    if !integrity.eq_ignore_ascii_case("ok") {
+        let _ = fs::remove_file(&temporary);
+        return Err(CoreError::Integrity(
+            "restored snapshot integrity check failed".to_owned(),
+        ));
+    }
+    drop(verify);
+    if target_db.exists() {
+        fs::remove_file(target_db).map_err(map_io)?;
+    }
+    fs::rename(&temporary, target_db).map_err(map_io)
+}
+
+fn checksum_path(snapshot_path: &Path) -> PathBuf {
+    snapshot_path.with_extension("sha256")
+}
+
+fn cleanup_snapshots(snapshots_dir: &Path) -> Result<()> {
+    let mut candidates = Vec::new();
+    for entry in fs::read_dir(snapshots_dir).map_err(map_io)? {
+        let path = entry.map_err(map_io)?.path();
+        if path.extension().and_then(|value| value.to_str()) != Some("zst") {
+            continue;
+        }
+        if let Some(timestamp) = snapshot_timestamp(&path) {
+            candidates.push((timestamp, path));
+        }
+    }
+    candidates.sort_by_key(|left| std::cmp::Reverse(left.0));
+    let mut keep = HashSet::new();
+    for (_, path) in candidates.iter().take(48) {
+        keep.insert(path.clone());
+    }
+    let mut days = HashSet::new();
+    for (timestamp, path) in &candidates {
+        if keep.contains(path) {
+            continue;
+        }
+        let day = timestamp / 86_400_000;
+        if days.len() < 14 && days.insert(day) {
+            keep.insert(path.clone());
+        }
+    }
+    for (_, path) in candidates {
+        if keep.contains(&path) {
+            continue;
+        }
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(checksum_path(&path));
+    }
+    Ok(())
+}
+
+fn snapshot_timestamp(path: &Path) -> Option<i64> {
+    let name = path.file_name()?.to_str()?;
+    let value = name.strip_prefix("lyo-")?.strip_suffix(".db.zst")?;
+    value.parse().ok()
+}
+
+#[allow(dead_code)]
+fn _now_for_backup() -> i64 {
+    now_ms()
 }
