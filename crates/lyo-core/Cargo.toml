@@ -8,5 +8,12 @@ loro.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+jieba-rs = "=0.11.0"
+rusqlite = { version = "=0.43.0", features = ["bundled", "modern_sqlite", "functions"] }
+typst = "=0.15.1"
+typst-assets = { version = "=0.15.1", features = ["fonts"] }
+typst-kit = { version = "=0.15.1", features = ["scan-fonts", "embedded-fonts"] }
+typst-layout = "=0.15.1"
+typst-pdf = "=0.15.1"
 [lints]
 workspace = true

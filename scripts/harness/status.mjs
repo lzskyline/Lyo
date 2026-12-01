@@ -9,6 +9,7 @@ const active = features.filter((feature) => feature.status === "in_progress");
 const ready = features.filter((feature) => feature.status === "todo" && (feature.depends_on ?? []).every((dependency) => features.find((candidate) => candidate.id === dependency)?.status === "done"));
 console.log(`phase: ${phases[0] ?? "unknown"}`);
 console.log(`completed: ${done.length}/${features.length}`);
+console.log(`completed_ids: ${done.length ? done.map((feature) => feature.id).join(", ") : "none"}`);
 console.log(`in_progress: ${active.length ? active.map((feature) => feature.id).join(", ") : "none"}`);
 console.log(`ready: ${ready.length ? ready.map((feature) => `${feature.id} ${feature.title}`).join(" | ") : "none"}`);
 const nightly = path.join(root, ".lyo-tmp/nightly");

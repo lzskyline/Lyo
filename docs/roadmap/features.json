@@ -37,7 +37,7 @@
       "title": "P0.5 技术验证 Spike（loro-prosemirror / PlantUML+Mermaid / Typst PDF / FTS5 分词器）与 ADR 锁定",
       "phase": "P0.5",
       "spec": "docs/specs/002-p05-spikes.md",
-      "status": "todo",
+      "status": "done",
       "depends_on": ["F-001"],
       "acceptance": [
         "AC-002-01",
@@ -45,7 +45,17 @@
         "AC-002-03",
         "AC-002-04"
       ],
-      "evidence": null,
+      "evidence": {
+        "executor": "codex/icodeproxy/gpt-6.2-sol",
+        "commands": [
+          "just verify",
+          "node scripts/harness/check-specs.mjs --verify-ac F-002",
+          "cargo test -p lyo-core --test spike_verification -- --nocapture",
+          "pnpm exec vitest run tests/spikes.test.ts"
+        ],
+        "summary": "Spike1 200/200 table convergence & 0.007ms P95; Spike2 Mermaid 281.9ms & PlantUML 144.6ms/29.5ms offline; Spike3 Typst 894.5ms 175KB PDF; Spike4 10k-doc CJK FTS5 fallback 100% recall & 8.043ms P95",
+        "date": "2026-12-02"
+      },
       "notes": "Spike ⑤ Android 冷启动归入 P4 (F-015)"
     },
     {

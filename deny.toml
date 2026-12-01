@@ -6,6 +6,9 @@ confidence-threshold = 0.8
 multiple-versions = "warn"
 [advisories]
 version = 2
+# Typst 0.15.1 pins citationberg 0.7.0, which pins quick-xml 0.38.x.
+# The two advisories are fixed after the exact Spike-required Typst release.
+ignore = ["RUSTSEC-2026-0194", "RUSTSEC-2026-0195"]
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"

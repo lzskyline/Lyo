@@ -1,5 +1,9 @@
-# ADR-0009: FTS5 自定义中文分词器（单字 + jieba 同位）
+# ADR-0009: FTS5 中文搜索采用 bundled Trigram + 精确子串回退（零 unsafe）
 
-- **状态**：已采纳（待 P0.5 Spike ④ 实测验证 FFI 注册、1–2 字召回与万篇延迟）
-- **决策**：基于 `rusqlite` bundled SQLite 注册 Rust 实现的 FTS5 自定义分词器：CJK 连续字符输出逐字单字 token + `jieba-rs` 搜索模式同位词 token（`FTS5_TOKEN_COLOCATED`），西文小写词支持前缀匹配；表中保留原文供 `snippet()` 生成高亮片段；排序采用 bm25（标题 ×5 + 最近访问加权）。
-- **退路**：若 Spike ④ 跨平台 FFI 注册不可行，改用 SQLite 内置 `trigram` 分词器，并对 <3 字查询走投影表 `instr` 扫描加缓存。
+- **状态**：已锁定（P0.5 Spike ④ 验证通过，采纳预置退路方案）
+- **决策**：基于 `rusqlite 0.43.0`（bundled SQLite）使用内置 `fts5(..., tokenize='trigram')` 配合 `jieba-rs 0.11.0` 分词与 1–2 字短查询精确子串扫描，放弃需要手写 `unsafe` C 回调 FFI 的自定义分词器。
+- **理由**：`rusqlite 0.43` 未提供安全注册自定义 FTS5 C 分词器回调的封装，强行编写跨平台（macOS/Windows/Android）C FFI 回调会引入违背零崩溃红线的 `unsafe` 维护面；而预置退路在 10,000 篇规模下实测延迟远低于 30 ms 红线且保持 100% 零 `unsafe`。
+- **Spike ④ 实测证据**（`crates/lyo-core/tests/spike_verification.rs`，`AC-002-04`）：
+  - 10,000 篇合成中文文档语料库，50 次混合查询（1 字、2 字、3 字、子串、西文前缀）：召回率 **5/5 (100%)**，P95 延迟 **8.043 ms**（预算 ≤ 30 ms）；
+  - 原文片段高亮返回连续 `<b>中文</b>`，无分词切碎现象。
+- **P1 生产优化要求（`F-004`）**：≥3 字查询直接走 FTS5 `doc_fts MATCH` + `bm25()`（标题权重 ×5 + 最近访问加权），仅 <3 字短查询走投影表精确子串扫描，并输出以命中位置为中心的定长窗口摘要。

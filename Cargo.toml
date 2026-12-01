@@ -15,6 +15,13 @@ license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
 loro = "=1.19.1"
+rusqlite = { version = "=0.43.0", features = ["bundled", "modern_sqlite", "functions"] }
+jieba-rs = "=0.11.0"
+typst = "=0.15.1"
+typst-assets = { version = "=0.15.1", features = ["fonts"] }
+typst-kit = { version = "=0.15.1", features = ["scan-fonts", "embedded-fonts"] }
+typst-layout = "=0.15.1"
+typst-pdf = "=0.15.1"
 tauri = "2.13.0"
 tauri-build = "2.8.0"
 tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }

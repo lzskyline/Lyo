@@ -1,5 +1,13 @@
 {
   "name": "@lyo/diagrams",
   "version": "0.1.0",
-  "type": "module"
+  "type": "module",
+  "dependencies": {
+    "@plantuml/core": "1.2026.10",
+    "dompurify": "3.2.6",
+    "mermaid": "12.4.0"
+  },
+  "devDependencies": {
+    "jsdom": "26.1.0"
+  }
 }
