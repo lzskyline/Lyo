@@ -1,6 +1,6 @@
 # Lyo — 工程 Harness
 
-> 配套：[PRD 与架构](lyo-prd-architecture.md)
+> 配套：[PRD](prd/PRD.md) · [系统架构](arch/ARCHITECTURE.md)
 > 前提：只用本地 git，暂不接 CI。所有门禁都通过 `just` 和 git hooks 在本机执行，以后接入 CI 时直接复用同一组命令。
 
 ## 1. 原则
@@ -357,7 +357,7 @@ flowchart LR
 | ② | PlantUML 与 Mermaid | 主帧 CSP 不含 `unsafe-eval` 时仍可渲染；WasmGC 和 JS 回退在 Chromium 与 WebKit 上都可用；首次预热 ≤ 3 s，热渲染 ≤ 300 ms；零外部请求 | PlantUML 改用 module Worker；主应用只放开 `wasm-unsafe-eval` |
 | ③ | Typst PDF | 中文、合并表格、SVG、书签、目录都正确；15 KB 文档渲染 ≤ 1.5 s；能交叉编译到 Android；能防注入 | 分平台 WebView 打印（降级：无书签） |
 | ④ | FTS5 分词器 | 1–2 字和子串召回率 100%；1 万篇 P95 ≤ 30 ms；片段为原文；用 bundled SQLite 在三端都能编译 | trigram 加短查询扫描 |
-| ⑤ | Tauri Android | 空壳加编辑器在中端机上冷启动 ≤ 1.5 s；`visibilitychange` 时 flush 可靠 | 优化首屏（静态 HTML）、延迟挂载编辑器 |
+| ⑤ | Tauri Android（P4 执行） | 空壳加编辑器在中端机上冷启动 ≤ 1.5 s；`visibilitychange` 时 flush 可靠 | 优化首屏（静态 HTML）、延迟挂载编辑器 |
 
 ---
 

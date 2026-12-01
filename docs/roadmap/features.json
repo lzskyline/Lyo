@@ -1,0 +1,243 @@
+{
+  "schema_version": 1,
+  "project": "Lyo",
+  "scope": "macos-first-plus-cli-server",
+  "features": [
+    {
+      "id": "F-001",
+      "title": "P0 工程底座、单源 Schema/Tokens 与全套静态门禁",
+      "phase": "P0",
+      "spec": "docs/specs/001-p0-foundation-harness.md",
+      "status": "todo",
+      "depends_on": [],
+      "acceptance": [
+        "AC-001-01",
+        "AC-001-02",
+        "AC-001-03",
+        "AC-001-04",
+        "AC-001-05",
+        "AC-001-06",
+        "AC-001-07"
+      ],
+      "evidence": null,
+      "notes": ""
+    },
+    {
+      "id": "F-002",
+      "title": "P0.5 技术验证 Spike（loro-prosemirror / PlantUML+Mermaid / Typst PDF / FTS5 分词器）与 ADR 锁定",
+      "phase": "P0.5",
+      "spec": "docs/specs/002-p05-spikes.md",
+      "status": "todo",
+      "depends_on": ["F-001"],
+      "acceptance": [
+        "AC-002-01",
+        "AC-002-02",
+        "AC-002-03",
+        "AC-002-04"
+      ],
+      "evidence": null,
+      "notes": "Spike ⑤ Android 冷启动归入 P4 (F-015)"
+    },
+    {
+      "id": "F-003",
+      "title": "lyo-core 本地 SQLite WAL 存储、LoroTree 页面树、版本历史、回收站与滚动快照",
+      "phase": "P1",
+      "spec": "docs/specs/003-core-storage-tree.md",
+      "status": "todo",
+      "depends_on": ["F-002"],
+      "acceptance": [
+        "AC-003-01",
+        "AC-003-02",
+        "AC-003-03",
+        "AC-003-04",
+        "AC-003-05"
+      ],
+      "evidence": null,
+      "notes": ""
+    },
+    {
+      "id": "F-004",
+      "title": "lyo-core 中文 FTS5 全文搜索、双链索引、AI 语义分块预留与 CAS 附件库",
+      "phase": "P1",
+      "spec": "docs/specs/004-search-links-blobs.md",
+      "status": "todo",
+      "depends_on": ["F-003"],
+      "acceptance": [
+        "AC-004-01",
+        "AC-004-02",
+        "AC-004-03",
+        "AC-004-04"
+      ],
+      "evidence": null,
+      "notes": ""
+    },
+    {
+      "id": "F-005",
+      "title": "飞书级受约束块编辑器、Markdown 唤出、斜杠菜单、块手柄、浮动工具栏与 IME/按键矩阵",
+      "phase": "P1",
+      "spec": "docs/specs/005-editor-core-ux.md",
+      "status": "todo",
+      "depends_on": ["F-002"],
+      "acceptance": [
+        "AC-005-01",
+        "AC-005-02",
+        "AC-005-03",
+        "AC-005-04",
+        "AC-005-05"
+      ],
+      "evidence": null,
+      "notes": ""
+    },
+    {
+      "id": "F-006",
+      "title": "轻量富表格（合并/拆分单元格）与 Excel/WPS/飞书/网页粘贴保真清洗器",
+      "phase": "P1",
+      "spec": "docs/specs/006-tables-clipboard.md",
+      "status": "todo",
+      "depends_on": ["F-005"],
+      "acceptance": [
+        "AC-006-01",
+        "AC-006-02",
+        "AC-006-03"
+      ],
+      "evidence": null,
+      "notes": ""
+    },
+    {
+      "id": "F-007",
+      "title": "macOS Tauri v2 桌面端集成（三栏知识库、Cmd+K 搜索、大纲反链、历史 Diff、回收站、状态栏与 Koofr 快照）",
+      "phase": "P1",
+      "spec": "docs/specs/007-macos-app-shell.md",
+      "status": "todo",
+      "depends_on": ["F-004", "F-006"],
+      "acceptance": [
+        "AC-007-01",
+        "AC-007-02",
+        "AC-007-03",
+        "AC-007-04",
+        "AC-007-05"
+      ],
+      "evidence": null,
+      "notes": ""
+    },
+    {
+      "id": "F-008",
+      "title": "100% 离线 Mermaid 与 PlantUML 渲染管线、DOMPurify 清洗与 SQLite SVG 缓存",
+      "phase": "P2",
+      "spec": "docs/specs/008-offline-diagrams.md",
+      "status": "todo",
+      "depends_on": ["F-007"],
+      "acceptance": [
+        "AC-008-01",
+        "AC-008-02",
+        "AC-008-03",
+        "AC-008-04"
+      ],
+      "evidence": null,
+      "notes": ""
+    },
+    {
+      "id": "F-009",
+      "title": "Rust 唯一实现的 Markdown 导出/导入与 Typst 中文 PDF 导出",
+      "phase": "P2",
+      "spec": "docs/specs/009-export-import-pdf-md.md",
+      "status": "todo",
+      "depends_on": ["F-008"],
+      "acceptance": [
+        "AC-009-01",
+        "AC-009-02",
+        "AC-009-03",
+        "AC-009-04"
+      ],
+      "evidence": null,
+      "notes": ""
+    },
+    {
+      "id": "F-010",
+      "title": "wolai 逆向分析与幂等迁移导入器",
+      "phase": "P2",
+      "spec": "docs/specs/010-wolai-migration.md",
+      "status": "todo",
+      "depends_on": ["F-009"],
+      "acceptance": [
+        "AC-010-01",
+        "AC-010-02",
+        "AC-010-03"
+      ],
+      "evidence": null,
+      "notes": ""
+    },
+    {
+      "id": "F-011",
+      "title": "lyo-sync-proto 与 lyo-sync-server（纯 CLI 账号注册与设备管理、无 Web 后台、Docker Compose 部署）",
+      "phase": "P3",
+      "spec": "docs/specs/011-sync-server-cli.md",
+      "status": "todo",
+      "depends_on": ["F-009"],
+      "acceptance": [
+        "AC-011-01",
+        "AC-011-02",
+        "AC-011-03",
+        "AC-011-04"
+      ],
+      "evidence": null,
+      "notes": ""
+    },
+    {
+      "id": "F-012",
+      "title": "双通道同步引擎（VPS + Koofr 追加日志）、Schema 闸门、大批量删除保护与 lyo-sim 多端 Fuzzing",
+      "phase": "P3",
+      "spec": "docs/specs/012-dual-sync-fuzz.md",
+      "status": "todo",
+      "depends_on": ["F-011"],
+      "acceptance": [
+        "AC-012-01",
+        "AC-012-02",
+        "AC-012-03",
+        "AC-012-04",
+        "AC-012-05"
+      ],
+      "evidence": null,
+      "notes": ""
+    },
+    {
+      "id": "F-013",
+      "title": "容灾备份闭环（restic/rclone 镜像、心跳告警、verify-recovery 演练、客户端同步与健康页、macOS 打包验收）",
+      "phase": "P3",
+      "spec": "docs/specs/013-backup-recovery-e2e.md",
+      "status": "todo",
+      "depends_on": ["F-012"],
+      "acceptance": [
+        "AC-013-01",
+        "AC-013-02",
+        "AC-013-03",
+        "AC-013-04"
+      ],
+      "evidence": null,
+      "notes": ""
+    },
+    {
+      "id": "F-014",
+      "title": "Windows 交叉构建、tauri-driver 桌面冒烟与签名发布",
+      "phase": "P4",
+      "spec": "docs/specs/014-windows-release.md",
+      "status": "deferred",
+      "depends_on": ["F-013"],
+      "acceptance": [],
+      "evidence": null,
+      "notes": "本期仅保持架构与接口兼容，下一期实现"
+    },
+    {
+      "id": "F-015",
+      "title": "Android Tauri v2 构建（Spike ⑤、阅读与速记 UI、Share Intent、IME 矩阵）",
+      "phase": "P4",
+      "spec": "docs/specs/015-android-release.md",
+      "status": "deferred",
+      "depends_on": ["F-013"],
+      "acceptance": [],
+      "evidence": null,
+      "notes": "本期仅保持架构与接口兼容，下一期实现"
+    }
+  ],
+  "backlog": []
+}
