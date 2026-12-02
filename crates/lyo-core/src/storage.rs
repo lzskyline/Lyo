@@ -1661,11 +1661,12 @@ fn diff_blocks(old: &[String], new: &[String]) -> Vec<DiffBlock> {
 }
 
 impl VaultStorage {
-    pub(crate) fn persist_markdown_import(
+    pub(crate) fn persist_import(
         &self,
         tx: &rusqlite::Transaction<'_>,
         parent: Option<&str>,
         pages: &[crate::importer::ImportPage],
+        update_tree: bool,
     ) -> Result<()> {
         let workspace = self.load_loro(WORKSPACE_DOC_ID)?;
         let start = workspace.oplog_vv();
@@ -1699,7 +1700,7 @@ impl VaultStorage {
                 node
             };
             nodes.insert(page.id.as_str(), node);
-            if page.existing && page.document.is_none() {
+            if page.existing && page.document.is_none() && !update_tree {
                 continue;
             }
             let document = if page.existing {
@@ -1736,7 +1737,21 @@ impl VaultStorage {
                 ],
             )
             .map_err(map_sqlite)?;
-            if !page.existing {
+            if page.existing && update_tree {
+                let parent = self.find_node(&tree, page.parent.as_deref())?;
+                if tree.parent(node).and_then(parent_to_node) != parent {
+                    tree.mov(node, parent).map_err(map_loro)?;
+                }
+                let meta = tree.get_meta(node).map_err(map_loro)?;
+                if map_i64(&meta, "deleted_at").is_some_and(|value| value > 0) {
+                    insert_meta(&meta, "deleted_at", 0_i64)?;
+                    insert_meta(&meta, "edited_after_delete", false)?;
+                }
+                if map_string(&meta, "title").as_deref() != Some(page.title.as_str()) {
+                    insert_meta(&meta, "title", page.title.as_str())?;
+                }
+            }
+            if !page.existing || update_tree {
                 insert_page_index_tx(tx, &workspace, node, timestamp)?;
             }
             insert_import_update(tx, &page.id, &document, &before, timestamp)?;

@@ -18,6 +18,7 @@ if (root === process.cwd()) {
     "export_markdown",
     "export_pdf",
     "import_markdown",
+    "import_wolai",
     "health_ping",
     "list_pages",
     "list_trash",

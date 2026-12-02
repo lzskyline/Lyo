@@ -685,6 +685,34 @@ async fn import_markdown(
 }
 
 #[tauri::command]
+#[specta]
+async fn import_wolai(
+    app: AppHandle,
+    source_path: String,
+    parent_id: Option<String>,
+) -> CommandResult<ImportSummary> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        state.with_vault(|vault| {
+            let report = vault.import_wolai_path(
+                PathBuf::from(&source_path).as_path(),
+                parent_id.as_deref(),
+                &state.paths.blobs,
+            )?;
+            Ok(ImportSummary {
+                imported_pages: report.imported_pages as u32,
+                created_doc_ids: report.created_doc_ids,
+                imported_blobs: report.imported_blobs as u32,
+                skipped_files: report.skipped_files,
+                warnings: report.warnings,
+            })
+        })
+    })
+    .await
+    .map_err(|_| String::from("wolai 导入任务中断"))?
+}
+
+#[tauri::command]
 fn load_document_snapshot_bytes(
     state: State<'_, AppState>,
     doc_id: String,
@@ -724,6 +752,7 @@ pub fn typed_commands() -> Commands<tauri::Wry> {
             export_markdown,
             export_pdf,
             import_markdown,
+            import_wolai,
             health_ping,
             list_pages,
             list_trash,
@@ -762,6 +791,7 @@ pub fn typed_commands() -> Commands<tauri::Wry> {
                 export_markdown,
                 export_pdf,
                 import_markdown,
+                import_wolai,
                 health_ping,
                 list_pages,
                 list_trash,

@@ -10,6 +10,7 @@ export const commands = {
 	exportMarkdown: (docId: string | null, outputDir: string, includeChildren: boolean, options?: InvokeOptions) => __TAURI_INVOKE<MarkdownExportSummary>("export_markdown", { docId, outputDir, includeChildren }, options),
 	exportPdf: (docId: string, outputPath: string, theme: string, options?: InvokeOptions) => __TAURI_INVOKE<PdfExportSummary>("export_pdf", { docId, outputPath, theme }, options),
 	importMarkdown: (sourcePath: string, parentId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<ImportSummary>("import_markdown", { sourcePath, parentId }, options),
+	importWolai: (sourcePath: string, parentId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<ImportSummary>("import_wolai", { sourcePath, parentId }, options),
 	healthPing: (options?: InvokeOptions) => __TAURI_INVOKE<HealthResponse>("health_ping", undefined, options),
 	listPages: (options?: InvokeOptions) => __TAURI_INVOKE<PageEntry_Serialize[]>("list_pages", undefined, options),
 	listTrash: (options?: InvokeOptions) => __TAURI_INVOKE<PageEntry_Serialize[]>("list_trash", undefined, options),

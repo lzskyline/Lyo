@@ -1,0 +1,422 @@
+{
+  "blocks": [
+    {
+      "id": "synthetic-root",
+      "parent_id": "synthetic-workspace",
+      "parent_type": "workspace",
+      "page_id": "synthetic-root",
+      "workspace_id": "synthetic-workspace",
+      "type": "page",
+      "attributes": {
+        "title": "合成空间"
+      },
+      "sub_nodes": [
+        "intro",
+        "heading",
+        "bullets",
+        "ordered",
+        "task",
+        "toggle",
+        "quote",
+        "callout",
+        "code",
+        "flow",
+        "sequence",
+        "rule",
+        "picture",
+        "attachment",
+        "table",
+        "equation",
+        "columns",
+        "database",
+        "synthetic-child"
+      ]
+    },
+    {
+      "id": "synthetic-child",
+      "parent_id": "synthetic-root",
+      "parent_type": "block",
+      "page_id": "synthetic-child",
+      "workspace_id": "synthetic-workspace",
+      "type": "page",
+      "attributes": {
+        "title": [
+          [
+            "合成子页",
+            []
+          ]
+        ]
+      },
+      "sub_nodes": [
+        "child-text"
+      ]
+    },
+    {
+      "id": "intro",
+      "parent_id": "synthetic-root",
+      "parent_type": "page",
+      "page_id": "synthetic-root",
+      "workspace_id": "synthetic-workspace",
+      "type": "text",
+      "attributes": {
+        "text": [
+          [
+            "排版",
+            [
+              [
+                "b"
+              ],
+              [
+                "i"
+              ],
+              [
+                "u"
+              ],
+              [
+                "s"
+              ],
+              [
+                "c"
+              ]
+            ]
+          ],
+          [
+            "链接",
+            [
+              [
+                "a",
+                "mailto:synth@example.invalid"
+              ]
+            ]
+          ],
+          [
+            "颜色",
+            [
+              [
+                "fc",
+                "#d50"
+              ],
+              [
+                "bc",
+                "green"
+              ]
+            ]
+          ],
+          [
+            "公式",
+            [
+              [
+                "e",
+                "x^2"
+              ]
+            ]
+          ],
+          [
+            "子页",
+            [
+              [
+                "bi",
+                "synthetic-child"
+              ]
+            ]
+          ],
+          [
+            "下级正文",
+            [
+              [
+                "bi",
+                "child-text"
+              ]
+            ]
+          ]
+        ]
+      },
+      "sub_nodes": []
+    },
+    {
+      "id": "heading",
+      "parent_id": "synthetic-root",
+      "parent_type": "page",
+      "page_id": "synthetic-root",
+      "workspace_id": "synthetic-workspace",
+      "type": "heading",
+      "attributes": {
+        "level": 4,
+        "text": "合成纲要"
+      },
+      "sub_nodes": []
+    },
+    {
+      "id": "bullets",
+      "parent_id": "synthetic-root",
+      "parent_type": "page",
+      "page_id": "synthetic-root",
+      "workspace_id": "synthetic-workspace",
+      "type": "bull_list",
+      "attributes": {
+        "text": "无序条目"
+      },
+      "sub_nodes": []
+    },
+    {
+      "id": "ordered",
+      "parent_id": "synthetic-root",
+      "parent_type": "page",
+      "page_id": "synthetic-root",
+      "workspace_id": "synthetic-workspace",
+      "type": "enum_list",
+      "attributes": {
+        "text": "有序条目",
+        "start": 3
+      },
+      "sub_nodes": []
+    },
+    {
+      "id": "task",
+      "parent_id": "synthetic-root",
+      "parent_type": "page",
+      "page_id": "synthetic-root",
+      "workspace_id": "synthetic-workspace",
+      "type": "todo_list",
+      "attributes": {
+        "text": "完成条目",
+        "checked": true
+      },
+      "sub_nodes": []
+    },
+    {
+      "id": "toggle",
+      "parent_id": "synthetic-root",
+      "parent_type": "page",
+      "page_id": "synthetic-root",
+      "workspace_id": "synthetic-workspace",
+      "type": "toggle_list",
+      "attributes": {
+        "summary": "合成折叠",
+        "open": true
+      },
+      "sub_nodes": [
+        "inside"
+      ]
+    },
+    {
+      "id": "quote",
+      "parent_id": "synthetic-root",
+      "parent_type": "page",
+      "page_id": "synthetic-root",
+      "workspace_id": "synthetic-workspace",
+      "type": "quote",
+      "attributes": {
+        "text": "合成引用"
+      },
+      "sub_nodes": []
+    },
+    {
+      "id": "callout",
+      "parent_id": "synthetic-root",
+      "parent_type": "page",
+      "page_id": "synthetic-root",
+      "workspace_id": "synthetic-workspace",
+      "type": "callout",
+      "attributes": {
+        "text": "合成提醒",
+        "background": "#3c7dd7"
+      },
+      "sub_nodes": []
+    },
+    {
+      "id": "code",
+      "parent_id": "synthetic-root",
+      "parent_type": "page",
+      "page_id": "synthetic-root",
+      "workspace_id": "synthetic-workspace",
+      "type": "code",
+      "attributes": {
+        "language": "rust",
+        "source": "let n = 1;"
+      },
+      "sub_nodes": []
+    },
+    {
+      "id": "flow",
+      "parent_id": "synthetic-root",
+      "parent_type": "page",
+      "page_id": "synthetic-root",
+      "workspace_id": "synthetic-workspace",
+      "type": "code",
+      "attributes": {
+        "language": "mermaid",
+        "source": "graph TD; A-->B"
+      },
+      "sub_nodes": []
+    },
+    {
+      "id": "sequence",
+      "parent_id": "synthetic-root",
+      "parent_type": "page",
+      "page_id": "synthetic-root",
+      "workspace_id": "synthetic-workspace",
+      "type": "plantuml",
+      "attributes": {
+        "source": "@startuml\nA -> B\n@enduml"
+      },
+      "sub_nodes": []
+    },
+    {
+      "id": "rule",
+      "parent_id": "synthetic-root",
+      "parent_type": "page",
+      "page_id": "synthetic-root",
+      "workspace_id": "synthetic-workspace",
+      "type": "divider",
+      "attributes": {},
+      "sub_nodes": []
+    },
+    {
+      "id": "picture",
+      "parent_id": "synthetic-root",
+      "parent_type": "page",
+      "page_id": "synthetic-root",
+      "workspace_id": "synthetic-workspace",
+      "type": "image",
+      "attributes": {
+        "src": "media/sample.svg",
+        "alt": "合成图"
+      },
+      "sub_nodes": []
+    },
+    {
+      "id": "attachment",
+      "parent_id": "synthetic-root",
+      "parent_type": "page",
+      "page_id": "synthetic-root",
+      "workspace_id": "synthetic-workspace",
+      "type": "file",
+      "attributes": {
+        "src": "media/sample.txt",
+        "name": "示例附件"
+      },
+      "sub_nodes": []
+    },
+    {
+      "id": "table",
+      "parent_id": "synthetic-root",
+      "parent_type": "page",
+      "page_id": "synthetic-root",
+      "workspace_id": "synthetic-workspace",
+      "type": "simple_table",
+      "attributes": {
+        "rows": [
+          [
+            {
+              "text": "联合表头",
+              "colspan": 2,
+              "header": true
+            }
+          ],
+          [
+            {
+              "text": "合并格",
+              "rowspan": 2,
+              "background": "green"
+            },
+            "第二列"
+          ],
+          [
+            "下一行"
+          ]
+        ]
+      },
+      "sub_nodes": []
+    },
+    {
+      "id": "equation",
+      "parent_id": "synthetic-root",
+      "parent_type": "page",
+      "page_id": "synthetic-root",
+      "workspace_id": "synthetic-workspace",
+      "type": "block_equation",
+      "attributes": {
+        "latex": "x^2+y^2"
+      },
+      "sub_nodes": []
+    },
+    {
+      "id": "columns",
+      "parent_id": "synthetic-root",
+      "parent_type": "page",
+      "page_id": "synthetic-root",
+      "workspace_id": "synthetic-workspace",
+      "type": "column_list",
+      "attributes": {},
+      "sub_nodes": [
+        "column"
+      ]
+    },
+    {
+      "id": "database",
+      "parent_id": "synthetic-root",
+      "parent_type": "page",
+      "page_id": "synthetic-root",
+      "workspace_id": "synthetic-workspace",
+      "type": "database",
+      "attributes": {
+        "filters": [
+          {
+            "column": "合成字段",
+            "value": 42
+          }
+        ]
+      },
+      "sub_nodes": []
+    },
+    {
+      "id": "inside",
+      "parent_id": "toggle",
+      "parent_type": "block",
+      "page_id": "synthetic-root",
+      "workspace_id": "synthetic-workspace",
+      "type": "text",
+      "attributes": {
+        "text": "折叠正文"
+      },
+      "sub_nodes": []
+    },
+    {
+      "id": "column",
+      "parent_id": "columns",
+      "parent_type": "block",
+      "page_id": "synthetic-root",
+      "workspace_id": "synthetic-workspace",
+      "type": "column",
+      "attributes": {},
+      "sub_nodes": [
+        "column-text"
+      ]
+    },
+    {
+      "id": "column-text",
+      "parent_id": "column",
+      "parent_type": "block",
+      "page_id": "synthetic-root",
+      "workspace_id": "synthetic-workspace",
+      "type": "text",
+      "attributes": {
+        "text": "分栏正文"
+      },
+      "sub_nodes": []
+    },
+    {
+      "id": "child-text",
+      "parent_id": "synthetic-child",
+      "parent_type": "page",
+      "page_id": "synthetic-child",
+      "workspace_id": "synthetic-workspace",
+      "type": "text",
+      "attributes": {
+        "text": "迁移检索示例"
+      },
+      "sub_nodes": []
+    }
+  ]
+}

@@ -1,10 +1,16 @@
+import { createRequire } from "node:module";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { JSDOM } from "jsdom";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, createElement } from "../apps/lyo-app/node_modules/react";
+import { build } from "../apps/lyo-app/node_modules/vite";
 import type { commands } from "../packages/bindings/src";
 import { createLoroSession } from "../packages/editor/src";
 import {
   InMemoryHostBridge,
   TauriHostBridge,
 } from "../packages/host-bridge/src";
+import type { LyoWorkspaceApp } from "../packages/ui/src";
 import { DocumentSave } from "../packages/ui/src/document-save";
 
 const newReplica = () => createLoroSession().doc;
@@ -169,5 +175,142 @@ describe("F-007 app shell", () => {
       last_snapshot_at: expect.any(Number),
       last_backup_at: expect.any(Number),
     });
+  });
+});
+
+describe("F-010 wolai migration", () => {
+  it("AC-010-03 forwards typed IPC and opens the first imported page", async () => {
+    const bridge = memory();
+    const original = await bridge.createPage(null, "既有页面");
+    const loadDocument = vi.spyOn(bridge, "loadDocumentSnapshotBytes");
+    const listPages = vi.spyOn(bridge, "listPages");
+    const importCommand = vi.spyOn(bridge, "importWolai");
+    const blankSummary = await bridge.importWolai("test.zip", null);
+    importCommand.mockClear();
+    let imported = "";
+    importCommand.mockImplementation(async () => {
+      if (!imported) imported = await bridge.createPage(null, "迁入页面");
+      return {
+        ...blankSummary,
+        imported_pages: 1,
+        created_doc_ids: [imported],
+      };
+    });
+
+    const binding = vi.fn().mockResolvedValue(blankSummary);
+    const tauri = new TauriHostBridge(
+      { importWolai: binding } as unknown as typeof commands,
+      vi.fn(),
+    );
+    expect(await tauri.importWolai("test.zip", "parent")).toEqual(blankSummary);
+    expect(binding).toHaveBeenCalledExactlyOnceWith("test.zip", "parent");
+
+    const appRequire = createRequire(
+      new URL("../apps/lyo-app/package.json", import.meta.url),
+    );
+    const bundle = await build({
+      configFile: false,
+      logLevel: "silent",
+      build: {
+        ssr: fileURLToPath(
+          new URL("../packages/ui/src/index.tsx", import.meta.url),
+        ),
+        write: false,
+        rollupOptions: {
+          external: (id) => id.startsWith("@lyo/diagrams/"),
+        },
+      },
+      plugins: [
+        {
+          name: "app-react",
+          enforce: "pre",
+          resolveId(id) {
+            if (id === "react" || id.startsWith("react/")) {
+              return {
+                id: pathToFileURL(appRequire.resolve(id)).href,
+                external: true,
+              };
+            }
+          },
+        },
+      ],
+    });
+    if (!("output" in bundle)) throw new Error("missing workspace bundle");
+    const chunk = bundle.output.find(
+      (file) => file.type === "chunk" && file.isEntry,
+    );
+    if (chunk?.type !== "chunk") throw new Error("missing workspace entry");
+    const entry =
+      "data:text/javascript;base64," +
+      Buffer.from(chunk.code).toString("base64");
+    const { window } = new JSDOM("<!doctype html><body></body>");
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem: vi.fn() });
+    for (const key of [
+      "document",
+      "Event",
+      "HTMLElement",
+      "HTMLInputElement",
+    ] as const)
+      vi.stubGlobal(key, window[key]);
+    vi.stubGlobal("window", window);
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const host = window.document.createElement("div");
+    window.document.body.append(host);
+    const { createRoot } = await import(
+      "../apps/lyo-app/node_modules/react-dom/client"
+    );
+    const root = createRoot(host);
+    const button = (name: string) =>
+      [...host.querySelectorAll("button")].find(
+        (item) => item.textContent?.trim() === name,
+      );
+    try {
+      const { LyoWorkspaceApp: Workspace } = (await import(
+        /* @vite-ignore */ entry
+      )) as { LyoWorkspaceApp: typeof LyoWorkspaceApp };
+      await act(async () => {
+        root.render(
+          createElement(Workspace, {
+            bridge,
+            Editor: ({ docId }) => createElement("div", { "data-page": docId }),
+          }),
+        );
+      });
+      expect(host.querySelector("[data-page]")?.getAttribute("data-page")).toBe(
+        original,
+      );
+      await act(async () => button("导入/导出")?.click());
+      const input = host.querySelector<HTMLInputElement>(
+        'input[aria-label="wolai 导出路径"]',
+      );
+      expect(input).not.toBeNull();
+      expect(button("导入 wolai")?.disabled).toBe(true);
+      await act(async () => {
+        if (!input) throw new Error("missing wolai input");
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )?.set?.call(input, "  合成导出.zip  ");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      listPages.mockClear();
+      await act(async () => button("导入 wolai")?.click());
+      expect(importCommand).toHaveBeenCalledExactlyOnceWith(
+        "合成导出.zip",
+        null,
+      );
+      expect(listPages).toHaveBeenCalled();
+      expect(host.querySelector("[data-page]")?.getAttribute("data-page")).toBe(
+        imported,
+      );
+      loadDocument.mockClear();
+      await act(async () => button("导入 wolai")?.click());
+      expect(loadDocument).toHaveBeenCalledWith(imported);
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      vi.unstubAllGlobals();
+      window.close();
+    }
   });
 });

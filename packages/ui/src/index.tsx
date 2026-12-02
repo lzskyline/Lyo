@@ -156,6 +156,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
   const [busy, setBusy] = useState(false);
   const [transferPath, setTransferPath] = useState("");
   const [importPath, setImportPath] = useState("");
+  const [wolaiPath, setWolaiPath] = useState("");
   const [transferResult, setTransferResult] = useState<TransferResult | null>(
     null,
   );
@@ -508,6 +509,27 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
     await refresh();
     const importedId = summary.created_doc_ids[0];
     if (importedId) await openPage(importedId);
+  }
+
+  async function importWolai() {
+    const path = wolaiPath.trim();
+    if (!path) return;
+    const previous = active.current;
+    await saves.current?.queue.flush();
+    ++transition.current;
+    active.current = null;
+    saves.current = null;
+    setDoc(null);
+    setCache(null);
+    let next = previous;
+    try {
+      const summary = await bridge.importWolai(path, null);
+      setTransferResult({ kind: "import", summary });
+      next = summary.created_doc_ids[0] ?? previous;
+      await refresh();
+    } finally {
+      if (next) await openPage(next);
+    }
   }
 
   async function restoreRevision() {
@@ -1066,6 +1088,23 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
               onClick={() => safely(importMarkdown())}
             >
               导入 Markdown
+            </button>
+            <label className="lyo-transfer-field">
+              wolai 导出路径
+              <input
+                aria-label="wolai 导出路径"
+                value={wolaiPath}
+                placeholder="输入目录、.zip 或 .json 路径"
+                onChange={(event) => setWolaiPath(event.target.value)}
+              />
+            </label>
+            <button
+              type="button"
+              className="lyo-primary"
+              disabled={busy || !wolaiPath.trim()}
+              onClick={() => confirm(importWolai)}
+            >
+              导入 wolai
             </button>
           </section>
           {transferResult && <TransferSummary result={transferResult} />}

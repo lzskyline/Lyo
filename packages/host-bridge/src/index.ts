@@ -47,6 +47,10 @@ export interface LyoHostBridge {
     sourcePath: string,
     parentId: string | null,
   ): Promise<ImportSummary>;
+  importWolai(
+    sourcePath: string,
+    parentId: string | null,
+  ): Promise<ImportSummary>;
   healthPing(): Promise<HealthResponse>;
   listPages(): Promise<PageEntry[]>;
   listTrash(): Promise<PageEntry[]>;
@@ -127,6 +131,9 @@ export class TauriHostBridge implements LyoHostBridge {
   }
   importMarkdown(sourcePath: string, parentId: string | null) {
     return this.bindings.importMarkdown(sourcePath, parentId);
+  }
+  importWolai(sourcePath: string, parentId: string | null) {
+    return this.bindings.importWolai(sourcePath, parentId);
   }
   healthPing() {
     return this.bindings.healthPing();

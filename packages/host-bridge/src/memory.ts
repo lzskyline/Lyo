@@ -124,6 +124,10 @@ export class InMemoryHostBridge implements LyoHostBridge {
     };
   }
 
+  async importWolai(sourcePath: string, parentId: string | null) {
+    return this.importMarkdown(sourcePath, parentId);
+  }
+
   async healthPing() {
     return { ok: true };
   }

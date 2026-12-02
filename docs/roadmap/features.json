@@ -244,15 +244,26 @@
       "title": "wolai 逆向分析与幂等迁移导入器",
       "phase": "P2",
       "spec": "docs/specs/010-wolai-migration.md",
-      "status": "todo",
+      "status": "done",
       "depends_on": ["F-009"],
       "acceptance": [
         "AC-010-01",
         "AC-010-02",
         "AC-010-03"
       ],
-      "evidence": null,
-      "notes": ""
+      "evidence": {
+        "executor": "codex/icodeproxy/gpt-6.2-sol",
+        "commands": [
+          "just verify",
+          "cargo deny check",
+          "pnpm --filter @lyo/app build",
+          "cargo build -p lyo-app",
+          "node scripts/harness/check-specs.mjs --verify-ac F-010"
+        ],
+        "summary": "Offline wolai dual-format importer (structured wolai.block JSON + official Markdown/HTML dir & ZIP) with sanitized fixtures/import/wolai/, CAS assets, unknown_block raw JSON preservation, zero-network spy-socket test, ZIP Slip/encoded traversal/symlink/64MB rollback guards, idempotent wolai_block_id mapping in meta with pre_import revisions & trash recovery, 100 synthetic pages imported in 93ms, zero-drift import_wolai IPC + UI entry; 90 Vitest + 41 Rust + 10/10 harness passed",
+        "date": "2026-12-02"
+      },
+      "notes": "P2 里程碑闭环达成"
     },
     {
       "id": "F-011",
