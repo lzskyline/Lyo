@@ -2,6 +2,12 @@
 
 > 仅滚动保留最近 20 条，更早记录留在 git 历史。
 
+- **2026-12-02** | 主控：Gemini 4 Neon | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-005
+  - 完成飞书级受约束块编辑器 `packages/editor`：全量单源 Schema `toDOM`/`parseDOM`、块级与行内 Markdown InputRules、数据驱动 24 组 `fixtures/editor/keymatrix.yaml` 按键确定性测试、拼音首字母斜杠菜单、`@`/`[[` 双链、块手柄、选区浮动工具栏与 Loro/IME 护栏；样式 100% 走 `--lyo-*` Token。
+  - 首轮审查拦截缺少 `toDOM`、no-op 按键与空 UI 壳并打回返工；二轮复核补修 3 处 TS 导入/类型谓词细节。
+  - 主控复跑门禁：`just verify`、`check-specs --verify-ac F-005`、`editor.test.ts` 全绿。
+  - 下一步：编写 Spec 006 并推进 `F-006`（合并单元格表格 + Excel/WPS/飞书粘贴保真清洗器 + 全包 TS 类型门禁加固）。
+
 - **2026-12-02** | 主控：Gemini 4 Neon | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-004
   - 完成 `lyo-core` 生产检索与索引扩展：SQLite v3 trigram FTS5 迁移与 10,000 篇中文搜索（P95 21.218ms，标题 ×5 + 最近访问加权 + 窗口原文高亮）、双链/反链（`[[doc#heading|anchor]]` + `page_mention`）与 H1–H4 大纲提取、增量 AI 语义分块、SHA-256 CAS 附件库（原子写入 + 防穿越 + 篡改拦截）与 SVG 缓存 LRU（命中 0.012ms）；同步加固 `lefthook.yml` 与 `check-harness.mjs`。
   - 主控复跑门禁：`just verify`、`check-specs --verify-ac F-004`、`f004_ac` 全绿。

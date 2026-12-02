@@ -267,6 +267,15 @@ importers:
       prosemirror-transform:
         specifier: 1.12.7
         version: 1.12.7
+      prosemirror-view:
+        specifier: 1.44.0
+        version: 1.44.0
+      react:
+        specifier: ^19.1.0
+        version: 19.1.0
+      react-dom:
+        specifier: ^19.1.0
+        version: 19.1.0(react@19.1.0)
 
   packages/host-bridge: {}
 

@@ -411,3 +411,14 @@ export function measureKeyTransactionP95(iterations = 100): number {
   );
   return samples[position] ?? 0;
 }
+
+export { EditorState, TextSelection } from "prosemirror-state";
+export * from "./blockActions";
+export * from "./inputRules";
+export * from "./keymap";
+export type { EditorWidthMode, LyoEditorProps, PageQuery } from "./LyoEditor";
+export { LyoEditor } from "./LyoEditor";
+export * from "./markdownPaste";
+export * from "./mentions";
+export * from "./schema";
+export * from "./slashMenu";

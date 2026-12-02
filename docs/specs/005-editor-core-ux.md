@@ -2,7 +2,7 @@
 
 - **Feature**: `F-005`
 - **Phase**: `P1`
-- **状态**: `ready`
+- **状态**: `done`
 
 ## 1. 目标
 在 `packages/editor` 落地完整可用的飞书级受约束 ProseMirror + Loro 块编辑器（React `<LyoEditor>`），严格由 `@lyo/doc-schema` 与 `@lyo/design-tokens` 驱动，实现 Markdown 单向唤出、拼音首字母斜杠菜单、悬停块手柄、选区浮动工具栏、`@`/`[[` 页面引用、Loro 本机 Undo、中文 IME 护栏，以及数据驱动的按键确定性矩阵测试。

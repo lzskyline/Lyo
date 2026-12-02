@@ -1,0 +1,121 @@
+# AC-005-03 deterministic editor key matrix. `expected` is consumed by readKeyMatrix.
+- id: paragraph-enter
+  key: Enter
+  block: paragraph
+  position: end
+  expected: {block: paragraph, nextBlock: paragraph}
+- id: paragraph-soft-break
+  key: Shift-Enter
+  block: paragraph
+  position: middle
+  expected: {block: paragraph, contains: [hard_break]}
+- id: paragraph-backspace
+  key: Backspace
+  block: paragraph
+  position: start
+  expected: {block: paragraph}
+- id: paragraph-tab
+  key: Tab
+  block: paragraph
+  position: middle
+  expected: {block: paragraph, contains: [text]}
+- id: heading-enter
+  key: Enter
+  block: heading
+  position: end
+  expected: {block: heading, nextBlock: paragraph}
+- id: heading-backspace
+  key: Backspace
+  block: heading
+  position: start
+  expected: {block: paragraph}
+- id: heading-tab
+  key: Tab
+  block: heading
+  position: middle
+  expected: {block: heading}
+- id: bullet-enter
+  key: Enter
+  block: bullet_list
+  position: end
+  expected: {block: bullet_list, contains: [list_item]}
+- id: bullet-empty-enter
+  key: Enter
+  block: bullet_list
+  position: empty
+  expected: {block: paragraph, listExit: true}
+- id: bullet-tab
+  key: Tab
+  block: bullet_list
+  position: middle
+  expected: {block: bullet_list, indent: 1}
+- id: bullet-shift-tab
+  key: Shift-Tab
+  block: bullet_list
+  position: middle
+  expected: {block: bullet_list, indent: 0}
+- id: ordered-enter
+  key: Enter
+  block: ordered_list
+  position: end
+  expected: {block: ordered_list, contains: [list_item]}
+- id: ordered-backspace
+  key: Backspace
+  block: ordered_list
+  position: start
+  expected: {block: paragraph, listExit: true}
+- id: task-enter
+  key: Enter
+  block: task_list
+  position: end
+  expected: {block: task_list, contains: [task_item]}
+- id: task-empty-enter
+  key: Enter
+  block: task_list
+  position: empty
+  expected: {block: paragraph, listExit: true}
+- id: task-tab
+  key: Tab
+  block: task_list
+  position: middle
+  expected: {block: task_list, indent: 1}
+- id: blockquote-enter
+  key: Enter
+  block: blockquote
+  position: end
+  expected: {block: blockquote, nextBlock: paragraph}
+- id: blockquote-backspace
+  key: Backspace
+  block: blockquote
+  position: start
+  expected: {block: paragraph, listExit: true}
+- id: callout-enter
+  key: Enter
+  block: callout
+  position: end
+  expected: {block: callout, nextBlock: paragraph}
+- id: callout-backspace
+  key: Backspace
+  block: callout
+  position: start
+  expected: {block: paragraph, listExit: true}
+- id: toggle-enter
+  key: Enter
+  block: toggle
+  position: end
+  expected: {block: toggle, nextBlock: paragraph}
+- id: code-enter
+  key: Enter
+  block: code_block
+  position: middle
+  expected: {block: code_block, contains: [newline]}
+- id: code-tab
+  key: Tab
+  block: code_block
+  position: middle
+  expected: {block: code_block, contains: [indent-2]}
+- id: code-shift-tab
+  key: Shift-Tab
+  block: code_block
+  position: middle
+  expected: {block: code_block, contains: [indent-removed]}

@@ -3,3 +3,141 @@
   font-size: var(--lyo-font-size-body);
   line-height: var(--lyo-line-height-body);
 }
+
+.lyo-editor {
+  width: var(--lyo-content-width);
+  max-width: 100%;
+  min-height: var(--lyo-content-width);
+  padding: var(--lyo-grid);
+  background: var(--lyo-color-canvas);
+  color: var(--lyo-color-text);
+  font-size: var(--lyo-font-size-body);
+  line-height: var(--lyo-line-height-body);
+}
+
+.lyo-editor--wide {
+  width: calc(var(--lyo-content-width) * 1.25);
+}
+.lyo-editor [contenteditable="false"] {
+  cursor: default;
+}
+.lyo-editor .ProseMirror {
+  outline: none;
+}
+.lyo-editor .ProseMirror p {
+  margin: 0 0 var(--lyo-paragraph-gap);
+}
+.lyo-editor .ProseMirror h1 {
+  font-size: var(--lyo-heading-1);
+}
+.lyo-editor .ProseMirror h2 {
+  font-size: var(--lyo-heading-2);
+}
+.lyo-editor .ProseMirror h3 {
+  font-size: var(--lyo-heading-3);
+}
+.lyo-editor .ProseMirror h4 {
+  font-size: var(--lyo-heading-4);
+}
+.lyo-editor .ProseMirror code {
+  background: var(--lyo-semantic-gray-bg);
+}
+.lyo-editor .ProseMirror a {
+  color: var(--lyo-color-primary);
+}
+.lyo-editor .ProseMirror [data-text-color="default"] {
+  color: var(--lyo-semantic-default-text);
+}
+.lyo-editor .ProseMirror [data-text-color="gray"] {
+  color: var(--lyo-semantic-gray-text);
+}
+.lyo-editor .ProseMirror [data-text-color="red"] {
+  color: var(--lyo-semantic-red-text);
+}
+.lyo-editor .ProseMirror [data-text-color="orange"] {
+  color: var(--lyo-semantic-orange-text);
+}
+.lyo-editor .ProseMirror [data-text-color="yellow"] {
+  color: var(--lyo-semantic-yellow-text);
+}
+.lyo-editor .ProseMirror [data-text-color="green"] {
+  color: var(--lyo-semantic-green-text);
+}
+.lyo-editor .ProseMirror [data-text-color="blue"] {
+  color: var(--lyo-semantic-blue-text);
+}
+.lyo-editor .ProseMirror [data-text-color="purple"] {
+  color: var(--lyo-semantic-purple-text);
+}
+.lyo-editor .ProseMirror [data-bg-color="default"] {
+  background: var(--lyo-semantic-default-bg);
+}
+.lyo-editor .ProseMirror [data-bg-color="gray"] {
+  background: var(--lyo-semantic-gray-bg);
+}
+.lyo-editor .ProseMirror [data-bg-color="red"] {
+  background: var(--lyo-semantic-red-bg);
+}
+.lyo-editor .ProseMirror [data-bg-color="orange"] {
+  background: var(--lyo-semantic-orange-bg);
+}
+.lyo-editor .ProseMirror [data-bg-color="yellow"] {
+  background: var(--lyo-semantic-yellow-bg);
+}
+.lyo-editor .ProseMirror [data-bg-color="green"] {
+  background: var(--lyo-semantic-green-bg);
+}
+.lyo-editor .ProseMirror [data-bg-color="blue"] {
+  background: var(--lyo-semantic-blue-bg);
+}
+.lyo-editor .ProseMirror [data-bg-color="purple"] {
+  background: var(--lyo-semantic-purple-bg);
+}
+.lyo-editor .ProseMirror [data-tone="default"] {
+  border-inline-start: var(--lyo-grid) solid var(--lyo-semantic-default-text);
+}
+.lyo-editor .ProseMirror [data-tone="gray"] {
+  border-inline-start: var(--lyo-grid) solid var(--lyo-semantic-gray-text);
+}
+.lyo-editor .ProseMirror [data-tone="red"] {
+  border-inline-start: var(--lyo-grid) solid var(--lyo-semantic-red-text);
+}
+.lyo-editor .ProseMirror [data-tone="orange"] {
+  border-inline-start: var(--lyo-grid) solid var(--lyo-semantic-orange-text);
+}
+.lyo-editor .ProseMirror [data-tone="yellow"] {
+  border-inline-start: var(--lyo-grid) solid var(--lyo-semantic-yellow-text);
+}
+.lyo-editor .ProseMirror [data-tone="green"] {
+  border-inline-start: var(--lyo-grid) solid var(--lyo-semantic-green-text);
+}
+.lyo-editor .ProseMirror [data-tone="blue"] {
+  border-inline-start: var(--lyo-grid) solid var(--lyo-semantic-blue-text);
+}
+.lyo-editor .ProseMirror [data-tone="purple"] {
+  border-inline-start: var(--lyo-grid) solid var(--lyo-semantic-purple-text);
+}
+.lyo-editor__toolbar,
+.lyo-editor__menu,
+.lyo-editor__block-menu {
+  display: flex;
+  gap: var(--lyo-grid);
+  padding: var(--lyo-grid);
+  background: var(--lyo-color-canvas);
+  border: var(--lyo-border-width) solid var(--lyo-color-border);
+  color: var(--lyo-color-text);
+}
+.lyo-editor__toolbar button,
+.lyo-editor__menu button,
+.lyo-editor__block-menu button {
+  color: var(--lyo-color-text);
+  background: var(--lyo-color-canvas);
+  border: var(--lyo-border-width) solid var(--lyo-color-border);
+}
+.lyo-editor__menu,
+.lyo-editor__block-menu {
+  position: absolute;
+}
+.lyo-editor__shell {
+  position: relative;
+}
