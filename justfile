@@ -22,6 +22,13 @@ check:
     @node scripts/harness/check-startup-imports.mjs
     @node scripts/harness/check-agents.mjs
     @node node_modules/@biomejs/biome/bin/biome check packages/editor/src packages/ui/src packages/diagrams/src packages/host-bridge/src packages/bindings/src packages/doc-schema/src apps/lyo-app/src tests
+    @pnpm exec tsc --noEmit -p packages/editor/tsconfig.json
+    @pnpm exec tsc --noEmit -p packages/diagrams/tsconfig.json
+    @pnpm exec tsc --noEmit -p packages/ui/tsconfig.json
+    @pnpm exec tsc --noEmit -p packages/host-bridge/tsconfig.json
+    @pnpm exec tsc --noEmit -p packages/bindings/tsconfig.json
+    @pnpm exec tsc --noEmit -p packages/doc-schema/tsconfig.json
+    @pnpm exec tsc --noEmit -p packages/design-tokens/tsconfig.json
     @pnpm exec tsc --noEmit -p apps/lyo-app/tsconfig.json
     @cargo fmt --all -- --check
     @cargo clippy --workspace --all-targets -- -D warnings

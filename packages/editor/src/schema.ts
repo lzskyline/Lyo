@@ -21,6 +21,11 @@ export function normalizeSemanticColor(value: unknown): SemanticColor {
 
 const optionalString = { default: null } as const;
 
+function positiveSpan(value: string | null): number {
+  const parsed = Number(value ?? 1);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : 1;
+}
+
 const nodeSpecs: Record<string, NodeSpec> = {
   doc: { content: "block+" },
   paragraph: {
@@ -177,21 +182,46 @@ const nodeSpecs: Record<string, NodeSpec> = {
   table: {
     content: "table_row+",
     group: "block",
+    tableRole: "table",
     parseDOM: [{ tag: "table" }],
     toDOM: () => ["table", ["tbody", 0]],
   },
   table_row: {
     content: "(table_cell | table_header)+",
+    tableRole: "row",
     parseDOM: [{ tag: "tr" }],
     toDOM: () => ["tr", 0],
   },
   table_header: {
-    attrs: { colspan: { default: 1 }, rowspan: { default: 1 } },
+    attrs: {
+      colspan: { default: 1 },
+      rowspan: { default: 1 },
+      colwidth: { default: null },
+      background: { default: "default" },
+    },
+    tableRole: "header_cell",
     content: "block+",
-    parseDOM: [{ tag: "th" }],
+    parseDOM: [
+      {
+        tag: "th",
+        getAttrs: (dom) => {
+          const element = dom as HTMLElement;
+          return {
+            colspan: positiveSpan(element.getAttribute("colspan")),
+            rowspan: positiveSpan(element.getAttribute("rowspan")),
+            colwidth: null,
+            background: normalizeSemanticColor(element.dataset.background),
+          };
+        },
+      },
+    ],
     toDOM: (node) => [
       "th",
-      { colspan: node.attrs.colspan, rowspan: node.attrs.rowspan },
+      {
+        colspan: node.attrs.colspan,
+        rowspan: node.attrs.rowspan,
+        "data-background": normalizeSemanticColor(node.attrs.background),
+      },
       0,
     ],
   },
@@ -199,10 +229,25 @@ const nodeSpecs: Record<string, NodeSpec> = {
     attrs: {
       colspan: { default: 1 },
       rowspan: { default: 1 },
+      colwidth: { default: null },
       background: { default: "default" },
     },
+    tableRole: "cell",
     content: "block+",
-    parseDOM: [{ tag: "td" }],
+    parseDOM: [
+      {
+        tag: "td",
+        getAttrs: (dom) => {
+          const element = dom as HTMLElement;
+          return {
+            colspan: positiveSpan(element.getAttribute("colspan")),
+            rowspan: positiveSpan(element.getAttribute("rowspan")),
+            colwidth: null,
+            background: normalizeSemanticColor(element.dataset.background),
+          };
+        },
+      },
+    ],
     toDOM: (node) => [
       "td",
       {

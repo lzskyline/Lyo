@@ -13,6 +13,9 @@ import {
 } from "prosemirror-state";
 import { fixTables, tableEditing, tableNodes } from "prosemirror-tables";
 
+export * from "./clipboardNormalizer";
+export * from "./tables";
+
 export const editorPackage = "lyo-editor";
 export type EditorOptions = { bridge: HostBridge };
 
@@ -418,7 +421,15 @@ export * from "./inputRules";
 export * from "./keymap";
 export type { EditorWidthMode, LyoEditorProps, PageQuery } from "./LyoEditor";
 export { LyoEditor } from "./LyoEditor";
-export * from "./markdownPaste";
+export {
+  expandStyleClass,
+  normalizeClipboard,
+  normalizeMarkdownPaste,
+  parseMarkdownPaste,
+  parseMarkdownToSlice,
+  pasteMarkdown,
+  preserveTableSpans,
+} from "./markdownPaste";
 export * from "./mentions";
 export * from "./schema";
 export * from "./slashMenu";

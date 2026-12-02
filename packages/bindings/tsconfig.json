@@ -1,0 +1,9 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "paths": {
+      "@tauri-apps/api/*": ["../../apps/lyo-app/node_modules/@tauri-apps/api/*"]
+    }
+  },
+  "include": ["src"]
+}

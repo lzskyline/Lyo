@@ -140,14 +140,23 @@
       "title": "轻量富表格（合并/拆分单元格）与 Excel/WPS/飞书/网页粘贴保真清洗器",
       "phase": "P1",
       "spec": "docs/specs/006-tables-clipboard.md",
-      "status": "todo",
+      "status": "done",
       "depends_on": ["F-005"],
       "acceptance": [
         "AC-006-01",
         "AC-006-02",
         "AC-006-03"
       ],
-      "evidence": null,
+      "evidence": {
+        "executor": "codex/icodeproxy/gpt-6.2-sol",
+        "commands": [
+          "just verify",
+          "node scripts/harness/check-specs.mjs --verify-ac F-006",
+          "pnpm exec vitest run tests/tables-clipboard.test.ts"
+        ],
+        "summary": "41 Vitest tests (incl. 8 golden paste fixtures, TSV fallback, 100-row Excel in 16ms, merged cell TableMap/fixTables) + 21 Rust tests + full 8-workspace tsc --noEmit + 10/10 harness passed",
+        "date": "2026-12-02"
+      },
       "notes": ""
     },
     {

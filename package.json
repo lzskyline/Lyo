@@ -3,6 +3,11 @@
   "private": true,
   "version": "0.1.0",
   "packageManager": "pnpm@12.5.1",
+  "pnpm": {
+    "overrides": {
+      "prosemirror-model": "1.25.13"
+    }
+  },
   "scripts": {
     "test": "vitest run",
     "check": "biome check ."

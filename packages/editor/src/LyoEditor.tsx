@@ -1,8 +1,11 @@
 import type { Node as ProseMirrorNode } from "prosemirror-model";
 import { EditorState } from "prosemirror-state";
+import { isInTable } from "prosemirror-tables";
 import { EditorView } from "prosemirror-view";
 import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
+import { deleteBlock, duplicateBlock } from "./blockActions";
+import { normalizeClipboardPayload } from "./clipboardNormalizer";
 import {
   createLoroPlugins,
   createLoroSession,
@@ -21,6 +24,19 @@ import {
   executeSlashCommand,
   type SlashMenuItem,
 } from "./slashMenu";
+import {
+  addColumnAfter,
+  addColumnBefore,
+  addRowAfter,
+  addRowBefore,
+  deleteColumn,
+  deleteRow,
+  mergeSelectedCells,
+  setCellBackground,
+  splitSelectedCell,
+  toggleHeaderColumn,
+  toggleHeaderRow,
+} from "./tables";
 import "./editor.css";
 
 export type EditorWidthMode = "standard" | "wide";
@@ -109,6 +125,7 @@ export function LyoEditor({
   const viewRef = useRef<EditorView | null>(null);
   const queueRef = useRef<ImeRemoteUpdateQueue | null>(null);
   const [selectionActive, setSelectionActive] = useState(false);
+  const [tableActive, setTableActive] = useState(false);
   const [slash, setSlash] = useState<{
     query: string;
     items: SlashMenuItem[];
@@ -147,6 +164,20 @@ export function LyoEditor({
     view = new EditorView(host, {
       state,
       editable: () => !readOnly,
+      handlePaste(view, event) {
+        if (readOnly) return false;
+        const clipboard = event.clipboardData;
+        if (!clipboard) return false;
+        const result = normalizeClipboardPayload(
+          {
+            html: clipboard.getData("text/html"),
+            text: clipboard.getData("text/plain"),
+          },
+          schema,
+        );
+        view.dispatch(view.state.tr.replaceSelection(result.slice));
+        return true;
+      },
       nodeViews: {
         diagram(node) {
           const dom = document.createElement("div");
@@ -165,6 +196,7 @@ export function LyoEditor({
         const next = view.state.apply(transaction);
         view.updateState(next);
         setSelectionActive(!next.selection.empty);
+        setTableActive(isInTable(next));
         if (transaction.docChanged) {
           onOutlineChange?.(outlineOf(next.doc));
           if (!readOnly)
@@ -175,6 +207,7 @@ export function LyoEditor({
     viewRef.current = view;
     if (remoteUpdate) queue.receive(remoteUpdate);
     onOutlineChange?.(outlineOf(state.doc));
+    setTableActive(isInTable(state));
     const onCompositionStart = () => queue.compositionStart();
     const onCompositionEnd = () => {
       queue.compositionEnd();
@@ -207,6 +240,33 @@ export function LyoEditor({
   const queryPages = async () => {
     const result = await onQueryPages?.(slash?.query ?? "");
     if (!result) return;
+  };
+  const runTableCommand = (
+    command: (
+      state: EditorState,
+      dispatch?: (transaction: import("prosemirror-state").Transaction) => void,
+    ) => boolean,
+  ) => {
+    const view = viewRef.current;
+    if (!view || readOnly) return;
+    command(view.state, (transaction) => view.dispatch(transaction));
+  };
+  const selectedBlockIndex = (state: EditorState): number => {
+    let offset = 0;
+    for (let index = 0; index < state.doc.childCount; index += 1) {
+      const node = state.doc.child(index);
+      if (state.selection.from <= offset + node.nodeSize) return index;
+      offset += node.nodeSize;
+    }
+    return Math.max(0, state.doc.childCount - 1);
+  };
+  const runBlockAction = (
+    action: typeof duplicateBlock | typeof deleteBlock,
+  ) => {
+    const view = viewRef.current;
+    if (!view || readOnly) return;
+    view.updateState(action(view.state, selectedBlockIndex(view.state)));
+    setMenu(false);
   };
   return (
     <div className="lyo-editor__shell">
@@ -277,6 +337,83 @@ export function LyoEditor({
           ))}
         </div>
       )}
+      {tableActive && !readOnly && (
+        <div
+          className="lyo-editor__toolbar lyo-editor__table-toolbar"
+          role="toolbar"
+          aria-label="表格操作"
+        >
+          <button
+            type="button"
+            onClick={() => runTableCommand(mergeSelectedCells)}
+          >
+            合并
+          </button>
+          <button
+            type="button"
+            onClick={() => runTableCommand(splitSelectedCell)}
+          >
+            拆分
+          </button>
+          <button type="button" onClick={() => runTableCommand(addRowBefore)}>
+            前插行
+          </button>
+          <button type="button" onClick={() => runTableCommand(addRowAfter)}>
+            后插行
+          </button>
+          <button type="button" onClick={() => runTableCommand(deleteRow)}>
+            删行
+          </button>
+          <button
+            type="button"
+            onClick={() => runTableCommand(addColumnBefore)}
+          >
+            前插列
+          </button>
+          <button type="button" onClick={() => runTableCommand(addColumnAfter)}>
+            后插列
+          </button>
+          <button type="button" onClick={() => runTableCommand(deleteColumn)}>
+            删列
+          </button>
+          <button
+            type="button"
+            onClick={() => runTableCommand(toggleHeaderRow)}
+          >
+            表头行
+          </button>
+          <button
+            type="button"
+            onClick={() => runTableCommand(toggleHeaderColumn)}
+          >
+            表头列
+          </button>
+          {(
+            [
+              "default",
+              "gray",
+              "red",
+              "orange",
+              "yellow",
+              "green",
+              "blue",
+              "purple",
+            ] as const
+          ).map((color) => (
+            <button
+              key={`cell-${color}`}
+              type="button"
+              onClick={() =>
+                runTableCommand((state, dispatch) =>
+                  setCellBackground(state, dispatch, color),
+                )
+              }
+            >
+              {color}
+            </button>
+          ))}
+        </div>
+      )}
       {slash && (
         <div className="lyo-editor__menu" role="menu">
           {slash.items.map((item) => (
@@ -330,10 +467,22 @@ export function LyoEditor({
       </button>
       {menu && (
         <div className="lyo-editor__block-menu" role="menu">
-          <button type="button" onClick={() => setMenu(false)}>
+          <button
+            type="button"
+            onClick={() => {
+              const view = viewRef.current;
+              if (view) runBlockAction(duplicateBlock);
+            }}
+          >
             复制
           </button>
-          <button type="button" onClick={() => setMenu(false)}>
+          <button
+            type="button"
+            onClick={() => {
+              const view = viewRef.current;
+              if (view) runBlockAction(deleteBlock);
+            }}
+          >
             删除
           </button>
         </div>

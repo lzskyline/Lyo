@@ -2,6 +2,11 @@
 
 > 仅滚动保留最近 20 条，更早记录留在 git 历史。
 
+- **2026-12-02** | 主控：Gemini 4 Neon | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-006
+  - 完成轻量富表格与剪贴板保真清洗器：全套合并/拆分/表头/语义底色表格命令与 `<LyoEditor>` 工具条集成；纯函数 `ClipboardNormalizer` 支持 `<style>` 类展开、CIELAB ΔE 语义色映射、`rowspan`/`colspan` 修复与 TSV 回退，落地 8 类脱敏黄金语料（100 行 Excel 清洗 16ms）；`just check` 补全全部 8 个 TS 工作区 `tsc --noEmit`。
+  - 主控复跑门禁：`just verify`（41 Vitest + 21 Rust + 10/10 harness + Vite build）、`check-specs --verify-ac F-006` 全绿。
+  - 下一步：编写 Spec 007 并推进 P1 收官特性 `F-007`（macOS Tauri v2 桌面端完整集成）。
+
 - **2026-12-02** | 主控：Gemini 4 Neon | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-005
   - 完成飞书级受约束块编辑器 `packages/editor`：全量单源 Schema `toDOM`/`parseDOM`、块级与行内 Markdown InputRules、数据驱动 24 组 `fixtures/editor/keymatrix.yaml` 按键确定性测试、拼音首字母斜杠菜单、`@`/`[[` 双链、块手柄、选区浮动工具栏与 Loro/IME 护栏；样式 100% 走 `--lyo-*` Token。
   - 首轮审查拦截缺少 `toDOM`、no-op 按键与空 UI 壳并打回返工；二轮复核补修 3 处 TS 导入/类型谓词细节。

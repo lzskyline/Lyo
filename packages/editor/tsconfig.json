@@ -1,0 +1,14 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "noUncheckedIndexedAccess": false,
+    "exactOptionalPropertyTypes": false,
+    "typeRoots": ["../../node_modules/@types"],
+    "paths": {
+      "@lyo/host-bridge": ["../host-bridge/src/index.ts"],
+      "@lyo/doc-schema/*": ["../doc-schema/src/*"]
+    }
+  },
+  "include": ["src"]
+}

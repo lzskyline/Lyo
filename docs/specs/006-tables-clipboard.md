@@ -2,7 +2,7 @@
 
 - **Feature**: `F-006`
 - **Phase**: `P1`
-- **状态**: `ready`
+- **状态**: `done`
 
 ## 1. 目标
 在 `packages/editor` 落地飞书风格的轻量富表格编辑能力（合并/拆分单元格、表头行/列切换、行列增删、单元格 7 档语义底色、合法 `TableMap` 规范化）与纯函数 `ClipboardNormalizer`（支持 Excel Windows `<style>` 类展开、Excel Mac、WPS、飞书表格/文档、wolai、Chrome、微信公众号及 TSV 回退，保留 `rowspan`/`colspan` 与 CIELAB ΔE 语义色吸附，剥离一切非法字体/字号/行高/MSO 脏样式），并挂载到 `<LyoEditor>` 的 `handlePaste` 管线；同时将 `just check` 的 `tsc --noEmit` 扩展覆盖全量 `packages/*`。

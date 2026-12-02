@@ -256,8 +256,8 @@ importers:
         specifier: 0.4.4
         version: 0.4.4(loro-crdt@1.19.1)
       prosemirror-model:
-        specifier: 1.25.1
-        version: 1.25.1
+        specifier: 1.25.13
+        version: 1.25.13
       prosemirror-state:
         specifier: 1.4.3
         version: 1.4.3
@@ -276,6 +276,13 @@ importers:
       react-dom:
         specifier: ^19.1.0
         version: 19.1.0(react@19.1.0)
+    devDependencies:
+      '@types/react':
+        specifier: 19.3.3
+        version: 19.3.3
+      '@types/react-dom':
+        specifier: 19.3.0
+        version: 19.3.0(@types/react@19.3.3)
 
   packages/host-bridge: {}
 
@@ -1449,9 +1456,6 @@ packages:
 
   prosemirror-keymap@1.2.3:
     resolution: {integrity: sha512-4HucRlpiLd1IPQQXNqeo81BGtkY8Ai5smHhKW9jjPKRc2wQIxksg7Hl1tTI2IfT2B/LgX6bfYvXxEpJl7aKYKw==}
-
-  prosemirror-model@1.25.1:
-    resolution: {integrity: sha512-AUvbm7qqmpZa5d9fPKMvH1Q5bqYQvAZWOGRvxsB6iFLyycvC9MwNemNVjHVrWgjaoxAfY8XVg7DbvQ/qxvI9Eg==}
 
   prosemirror-model@1.25.13:
     resolution: {integrity: sha512-MlDMWGjYXaYOeCiO17jcybntCOzPnN+97U0809ke2QsgPtxW3n5/sD6ZKyJONUgMw1iP93ohZTjeKjnRJ7L6kQ==}
@@ -2753,7 +2757,7 @@ snapshots:
     dependencies:
       lib0: 0.2.120
       loro-crdt: 1.19.1
-      prosemirror-model: 1.25.1
+      prosemirror-model: 1.25.13
       prosemirror-state: 1.4.3
       prosemirror-view: 1.44.0
 
@@ -2840,31 +2844,27 @@ snapshots:
       prosemirror-state: 1.4.3
       w3c-keyname: 2.2.8
 
-  prosemirror-model@1.25.1:
-    dependencies:
-      orderedmap: 2.1.1
-
   prosemirror-model@1.25.13:
     dependencies:
       orderedmap: 2.1.1
 
   prosemirror-state@1.4.3:
     dependencies:
-      prosemirror-model: 1.25.1
+      prosemirror-model: 1.25.13
       prosemirror-transform: 1.12.7
       prosemirror-view: 1.44.0
 
   prosemirror-tables@1.8.1:
     dependencies:
       prosemirror-keymap: 1.2.3
-      prosemirror-model: 1.25.1
+      prosemirror-model: 1.25.13
       prosemirror-state: 1.4.3
       prosemirror-transform: 1.12.7
       prosemirror-view: 1.44.0
 
   prosemirror-transform@1.12.7:
     dependencies:
-      prosemirror-model: 1.25.1
+      prosemirror-model: 1.25.13
 
   prosemirror-view@1.44.0:
     dependencies:
