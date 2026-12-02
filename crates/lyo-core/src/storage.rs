@@ -295,8 +295,21 @@ impl VaultStorage {
     }
 
     pub fn create_page(&self, parent_id: Option<&str>, title: &str) -> Result<String> {
-        validate_text(title)?;
         let doc_id = Ulid::new().to_string();
+        self.create_page_with_id(parent_id, title, &doc_id)
+    }
+
+    /// Creates a page with a caller-provided stable document identifier.
+    /// This is used by import and server mirror paths that already have a doc id.
+    pub fn create_page_with_id(
+        &self,
+        parent_id: Option<&str>,
+        title: &str,
+        requested_doc_id: &str,
+    ) -> Result<String> {
+        validate_text(title)?;
+        validate_id(requested_doc_id)?;
+        let doc_id = requested_doc_id.to_owned();
         let workspace = self.load_loro(WORKSPACE_DOC_ID)?;
         let before_vv = workspace.oplog_vv();
         let tree = workspace.get_tree("pages");
@@ -356,6 +369,46 @@ impl VaultStorage {
         insert_page_index_tx(&tx, &workspace, node, now_ms())?;
         tx.commit().map_err(map_sqlite)?;
         Ok(doc_id)
+    }
+
+    /// Ensures that a page document exists without changing the workspace tree.
+    /// Sync mirror reconstruction uses this after applying the authoritative
+    /// workspace updates so page metadata remains solely owned by that tree.
+    pub fn ensure_page_document(&self, requested_doc_id: &str) -> Result<()> {
+        validate_id(requested_doc_id)?;
+        if requested_doc_id == WORKSPACE_DOC_ID {
+            return Err(CoreError::InvalidInput(String::from(
+                "workspace is not a page document",
+            )));
+        }
+        let exists = self
+            .conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM docs WHERE doc_id=?1)",
+                params![requested_doc_id],
+                |row| row.get::<_, bool>(0),
+            )
+            .map_err(map_sqlite)?;
+        if exists {
+            return Ok(());
+        }
+        let page_doc = LoroDoc::new();
+        let snapshot = page_doc.export(ExportMode::Snapshot).map_err(map_loro)?;
+        let version_vector = serde_json::to_vec(&page_doc.oplog_vv()).map_err(map_json)?;
+        let tx = self.conn.unchecked_transaction().map_err(map_sqlite)?;
+        tx.execute(
+            "INSERT INTO docs(doc_id,kind,snapshot,snapshot_vv,schema_version,updated_at)
+             VALUES(?1,'page',?2,?3,?4,?5)",
+            params![
+                requested_doc_id,
+                snapshot,
+                version_vector,
+                crate::schema_gen::SCHEMA_VERSION,
+                now_ms()
+            ],
+        )
+        .map_err(map_sqlite)?;
+        tx.commit().map_err(map_sqlite)
     }
 
     pub fn rename_page(&self, doc_id: &str, title: &str) -> Result<()> {

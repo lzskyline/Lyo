@@ -8,5 +8,27 @@ name = "lyo-sync-server"
 path = "src/main.rs"
 [dependencies]
 clap.workspace = true
+lyo-core = { path = "../lyo-core" }
+lyo-sync-proto = { path = "../lyo-sync-proto" }
+axum.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_bytes.workspace = true
+rusqlite.workspace = true
+argon2.workspace = true
+rand.workspace = true
+base64.workspace = true
+sha2.workspace = true
+ulid.workspace = true
+futures-util.workspace = true
+http.workspace = true
+thiserror.workspace = true
 [lints]
 workspace = true
+
+[dev-dependencies]
+tower.workspace = true
+tokio-tungstenite = "0.29"
+loro.workspace = true
+rusqlite.workspace = true

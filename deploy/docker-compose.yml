@@ -1,0 +1,48 @@
+services:
+  lyo-sync-server:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    environment:
+      LYO_SERVER_DATA_DIR: /var/lib/lyo/data
+      LYO_MIN_CLIENT_VERSION: ${LYO_MIN_CLIENT_VERSION:-0.1.0}
+    volumes:
+      - lyo-data:/var/lib/lyo/data
+      - ./updates-manifest.json:/etc/lyo/updates-manifest.json:ro
+    command: ["serve", "--bind", "0.0.0.0:8080", "--updates-manifest", "/etc/lyo/updates-manifest.json"]
+    expose:
+      - "8080"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/lyo-sync-server", "health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    networks:
+      - lyo
+
+  caddy:
+    image: caddy:2.9-alpine
+    restart: unless-stopped
+    depends_on:
+      lyo-sync-server:
+        condition: service_healthy
+    environment:
+      LYO_SYNC_DOMAIN: ${LYO_SYNC_DOMAIN:?set LYO_SYNC_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      - lyo
+
+volumes:
+  lyo-data:
+  caddy-data:
+  caddy-config:
+
+networks:
+  lyo:

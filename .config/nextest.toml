@@ -1,0 +1,6 @@
+[profile.default]
+failure-output = "immediate-final"
+
+[[profile.default.overrides]]
+filter = "test(=ac_004_01_search_10k_pages_p95_under_budget) | test(=ac_004_04_cas_integrity_upload_and_svg_lru) | test(=ac_002_03_typst_json_pdf_export_is_safe_and_fast)"
+threads-required = "num-cpus"

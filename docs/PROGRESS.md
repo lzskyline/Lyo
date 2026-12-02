@@ -2,6 +2,12 @@
 
 > 仅滚动保留最近 20 条，更早记录留在 git 历史。
 
+- **2026-12-02** | 主控：Gemini 4 Neon | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-011
+  - 完成 `lyo-sync-proto` 与纯 CLI 同步服务端 `lyo-sync-server`（无 Web 后台）及 `deploy/` Docker Compose + Caddy 部署清单：实现 `account register`、`device add/list/revoke`、`serve`、`backup-mirror`（复用 `lyo-core` 无损重建工作区与 Markdown 镜像）与 `health`；SQLite WAL + 不可变 `updates` 触发器 + `batch_id` 幂等单调 `seq` + `min_client_version` 写闸门（HTTP `426` / WS `read_only`）；全量 HTTP/WebSocket 同步与 CAS 原子落盘。
+  - 高风险安全审查拦截并返工修复 5 项隐患：配对码/Token 升级为 `OsRng` 256-bit 真随机熵、封堵 `blob_refs` 路径穿越探测、补齐 WS 在线实时吊销断开、`put_blob` `spawn_blocking`+`sync_all`、`backup-mirror` 临时内存库重建，并补全真实 TCP 双设备 WebSocket 集成测试。
+  - 主控复跑门禁：`just verify`（90 Vitest + 49 Rust + 10/10 harness）、`cargo deny check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo build -p lyo-sync-server`、`check-specs --verify-ac F-011` 全绿；已更新 `ADR-0005` 登记依赖。
+  - 下一步：编写 Spec 012 并以 `xhigh` 委派 `F-012`（双通道同步引擎 VPS + Koofr `.lseg` 追加日志、Schema 闸门、大批量删除保护与 `lyo-sim` 多端 Proptest Fuzzing）。
+
 - **2026-12-02** | 主控：Gemini 4 Neon | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-010
   - 完成 P2 收官里程碑 `F-010`（wolai 逆向分析与幂等迁移导入器）：基于对本机 wolai `wolai.block` 结构的只读分析，在 `lyo-core` 实现结构化 JSON 与官方 Markdown/HTML 目录及 ZIP 双格式离线导入器，落盘完全脱敏的合成夹具 `fixtures/import/wolai/`；支持全量块/行内格式/合并表格/Mermaid/`bi` 跨页引用、`media/` 入 CAS、`database` 未知块原样保留为 `unknown_block`、远程图片零外网（本地监听套接字实测）、路径穿越/符号链接/64MB 超限回滚；以 `meta` `import:wolai:<id>` 持久化映射实现按 `wolai_block_id` 原地幂等更新、覆盖前自动打 `pre_import` 版本与回收站恢复；100 页合成导入耗时 **93 ms**；补齐 `import_wolai` 零漂移 IPC 与桌面端导入入口。
   - 主控复跑门禁：`just verify`（90 Vitest + 41 Rust + 10/10 harness + Vite 245.07 kB / gzip 76.09 kB）、`cargo deny check`、`cargo build -p lyo-app`、`check-specs --verify-ac F-010` 全绿。

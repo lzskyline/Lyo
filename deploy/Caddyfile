@@ -1,0 +1,3 @@
+{$LYO_SYNC_DOMAIN} {
+    reverse_proxy lyo-sync-server:8080
+}

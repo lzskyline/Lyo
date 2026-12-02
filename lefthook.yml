@@ -1,10 +1,8 @@
 pre-commit:
-  parallel: true
+  parallel: false
   commands:
     check:
-      run: just check
-    feature-done:
-      run: if git diff --cached --name-only | grep -q '^docs/roadmap/features.json$'; then just verify; fi
+      run: if git diff --cached --name-only | grep -q '^docs/roadmap/features.json$'; then just verify; else just check; fi
 commit-msg:
   commands:
     conventional:

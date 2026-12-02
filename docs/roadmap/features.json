@@ -270,7 +270,7 @@
       "title": "lyo-sync-proto 与 lyo-sync-server（纯 CLI 账号注册与设备管理、无 Web 后台、Docker Compose 部署）",
       "phase": "P3",
       "spec": "docs/specs/011-sync-server-cli.md",
-      "status": "todo",
+      "status": "done",
       "depends_on": ["F-009"],
       "acceptance": [
         "AC-011-01",
@@ -278,7 +278,18 @@
         "AC-011-03",
         "AC-011-04"
       ],
-      "evidence": null,
+      "evidence": {
+        "executor": "codex/icodeproxy/gpt-6.2-sol",
+        "commands": [
+          "just verify",
+          "cargo deny check",
+          "cargo clippy --workspace --all-targets -- -D warnings",
+          "cargo build -p lyo-sync-server",
+          "node scripts/harness/check-specs.mjs --verify-ac F-011"
+        ],
+        "summary": "Shared lyo-sync-proto + pure-CLI lyo-sync-server (account register, device add/list/revoke, serve, backup-mirror via lyo-core, health; zero Web admin UI) + Argon2id hashed 256-bit OsRng secrets/tokens + SQLite WAL immutable updates triggers + HTTP/WS sync with real dual-device broadcast, min_client_version write gate (426/read_only), live WS revocation cutoff, atomic sync_all blob writes & SHA-256 traversal validation + Docker Compose/Caddy deploy assets; 90 Vitest + 49 Rust + 10/10 harness passed",
+        "date": "2026-12-02"
+      },
       "notes": ""
     },
     {
