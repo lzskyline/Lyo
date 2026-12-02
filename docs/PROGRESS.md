@@ -2,6 +2,12 @@
 
 > 仅滚动保留最近 20 条，更早记录留在 git 历史。
 
+- **2026-12-02** | 主控：Gemini 4 Neon | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-007
+  - 完成 P1 收官里程碑 `F-007`（macOS Tauri v2 桌面端集成）：26 条 `tauri-specta` 强类型命令 + 2 条二进制原始字节 Loro IPC 通道（零漂移）、`TauriHostBridge`/`InMemoryHostBridge`、三栏知识库工作区、`Cmd+K` 中文检索、实时大纲与反链、历史版本块级 Diff 与前向恢复、回收站、`300ms` 防抖/失焦 flush、静态首屏缓存与 Koofr WebDAV 原子 `.tmp -> MOVE` 快照上传。
+  - 结合实机截图审查并委派修复 7 项编辑器实时交互隐患：实时 Markdown 跨段/偏移/macOS 智能破折号/中文 IME 提交、段首 Backspace 合并与全选删除、多标题 Enter 拆分、`page_mention`/`math_inline` `toDOM` 内容洞、Slash/Mention 选区跟随与关闭、以及 `LoroSyncPlugin` 水合/远端导入零脏写。
+  - 主控复跑门禁：`just verify`（82 Vitest + 26 Rust + 10/10 harness + Vite 237.54 kB / gzip 74.26 kB）、`cargo build -p lyo-app`、`check-specs --verify-ac F-007` 全绿。
+  - 下一步：进入 P2，编写 Spec 008 并委派 `F-008`（100% 离线 Mermaid 与 PlantUML 渲染管线、DOMPurify 清洗与 SQLite SVG 缓存）。
+
 - **2026-12-02** | 主控：Gemini 4 Neon | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-006
   - 完成轻量富表格与剪贴板保真清洗器：全套合并/拆分/表头/语义底色表格命令与 `<LyoEditor>` 工具条集成；纯函数 `ClipboardNormalizer` 支持 `<style>` 类展开、CIELAB ΔE 语义色映射、`rowspan`/`colspan` 修复与 TSV 回退，落地 8 类脱敏黄金语料（100 行 Excel 清洗 16ms）；`just check` 补全全部 8 个 TS 工作区 `tsc --noEmit`。
   - 主控复跑门禁：`just verify`（41 Vitest + 21 Rust + 10/10 harness + Vite build）、`check-specs --verify-ac F-006` 全绿。

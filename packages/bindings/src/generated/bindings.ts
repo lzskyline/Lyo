@@ -7,9 +7,32 @@ import type { InvokeOptions } from "@tauri-apps/api/core";
 /** Commands */
 export const commands = {
 	healthPing: (options?: InvokeOptions) => __TAURI_INVOKE<HealthResponse>("health_ping", undefined, options),
+	listPages: (options?: InvokeOptions) => __TAURI_INVOKE<PageEntry_Serialize[]>("list_pages", undefined, options),
+	listTrash: (options?: InvokeOptions) => __TAURI_INVOKE<PageEntry_Serialize[]>("list_trash", undefined, options),
+	listRecent: (limit: number, options?: InvokeOptions) => __TAURI_INVOKE<PageEntry_Serialize[]>("list_recent", { limit }, options),
+	createPage: (parentId: string | null, title: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("create_page", { parentId, title }, options),
+	renamePage: (docId: string, title: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("rename_page", { docId, title }, options),
+	setPageIcon: (docId: string, icon: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("set_page_icon", { docId, icon }, options),
+	movePage: (docId: string, parentId: string | null, index: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("move_page", { docId, parentId, index }, options),
+	togglePin: (docId: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("toggle_pin", { docId }, options),
+	recordPageOpened: (docId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("record_page_opened", { docId }, options),
+	softDeletePage: (docId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("soft_delete_page", { docId }, options),
+	restorePage: (docId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("restore_page", { docId }, options),
+	purgeExpiredTrash: (retentionDays: number, options?: InvokeOptions) => __TAURI_INVOKE<string[]>("purge_expired_trash", { retentionDays }, options),
+	getDocumentMeta: (docId: string, options?: InvokeOptions) => __TAURI_INVOKE<DocumentMeta_Serialize>("get_document_meta", { docId }, options),
+	searchPages: (query: string, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<SearchHit_Serialize[]>("search_pages", { query, limit }, options),
+	listBacklinks: (docId: string, options?: InvokeOptions) => __TAURI_INVOKE<Backlink[]>("list_backlinks", { docId }, options),
+	extractOutline: (docId: string, options?: InvokeOptions) => __TAURI_INVOKE<OutlineItem[]>("extract_outline", { docId }, options),
+	listRevisions: (docId: string, options?: InvokeOptions) => __TAURI_INVOKE<Revision[]>("list_revisions", { docId }, options),
+	createRevision: (docId: string, reason: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("create_revision", { docId, reason }, options),
+	restoreRevision: (docId: string, revId: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("restore_revision", { docId, revId }, options),
+	diffRevision: (docId: string, revId: string, options?: InvokeOptions) => __TAURI_INVOKE<DiffBlock[]>("diff_revision", { docId, revId }, options),
+	createLocalSnapshot: (options?: InvokeOptions) => __TAURI_INVOKE<null>("create_local_snapshot", undefined, options),
+	getVaultStatus: (options?: InvokeOptions) => __TAURI_INVOKE<VaultStatus_Serialize>("get_vault_status", undefined, options),
+	uploadSnapshotToKoofr: (credentials: KoofrCredentials, options?: InvokeOptions) => __TAURI_INVOKE<null>("upload_snapshot_to_koofr", { credentials }, options),
+	saveFirstPaintCache: (cache: FirstPaintCache, options?: InvokeOptions) => __TAURI_INVOKE<null>("save_first_paint_cache", { cache }, options),
+	loadFirstPaintCache: (options?: InvokeOptions) => __TAURI_INVOKE<FirstPaintCache | null>("load_first_paint_cache", undefined, options),
 };
 
-/* Types */
-export type HealthResponse = {
-	ok: boolean,
-};
+import type { Backlink, DiffBlock, DiffKind, DocumentMeta, DocumentMeta_Deserialize, DocumentMeta_Serialize, FirstPaintCache, HealthResponse, KoofrCredentials, OutlineItem, PageEntry, PageEntry_Deserialize, PageEntry_Serialize, Revision, SearchHit, SearchHit_Deserialize, SearchHit_Serialize, VaultStatus, VaultStatus_Deserialize, VaultStatus_Serialize } from "./types";
+export type * from "./types";

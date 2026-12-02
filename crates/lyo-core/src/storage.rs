@@ -1,7 +1,7 @@
 //! SQLite WAL storage and the workspace LoroTree.
 
 use crate::crdt::{DocumentState, PageEntry, RevisionRecord};
-use crate::{CoreError, Result};
+use crate::{CoreError, DiffBlock, DiffKind, Result, VaultStatus};
 use loro::{ExportMode, LoroDoc, LoroValue, ToJson, TreeID, TreeParentId, VersionVector};
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{params, Connection, OptionalExtension, Row};
@@ -31,6 +31,72 @@ impl std::fmt::Debug for VaultStorage {
 }
 
 impl VaultStorage {
+    pub fn vault_status(&self) -> Result<VaultStatus> {
+        let (pending_outbox, last_sync_at) = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FILTER (WHERE acked_at IS NULL), MAX(acked_at) FROM outbox",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .map_err(map_sqlite)?;
+        let (page_count, trash_count) = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*), COUNT(deleted_at) FROM page_index",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .map_err(map_sqlite)?;
+        let meta = |key: &str| -> Result<Option<String>> {
+            self.conn
+                .query_row(
+                    "SELECT CAST(value AS TEXT) FROM meta WHERE key=?1",
+                    params![key],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(map_sqlite)
+        };
+        let timestamp = |key: &str| -> Result<Option<i64>> {
+            meta(key)?
+                .map(|value| {
+                    value
+                        .parse()
+                        .map_err(|_| CoreError::Integrity(String::from("invalid vault timestamp")))
+                })
+                .transpose()
+        };
+        Ok(VaultStatus {
+            sync_state: String::from(if pending_outbox == 0 {
+                "synced"
+            } else {
+                "pending"
+            }),
+            pending_outbox,
+            last_sync_at,
+            last_snapshot_at: timestamp("last_snapshot_at")?,
+            last_backup_at: timestamp("last_backup_at")?,
+            vps_healthy: false,
+            koofr_healthy: timestamp("last_backup_at")?.is_some(),
+            device_id: meta("device_id")?.ok_or(CoreError::NotFound)?,
+            page_count,
+            trash_count,
+        })
+    }
+
+    pub fn document_plain_text(&self, doc_id: &str) -> Result<String> {
+        self.conn
+            .query_row(
+                "SELECT plain_text FROM page_index WHERE doc_id=?1",
+                params![doc_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(map_sqlite)?
+            .ok_or(CoreError::NotFound)
+    }
+
     pub fn open(path: &Path) -> Result<Self> {
         let conn = Connection::open(path).map_err(map_sqlite)?;
         let mut storage = Self {
@@ -139,6 +205,11 @@ impl VaultStorage {
             "INSERT INTO meta(key, value) VALUES('db_schema_version', ?1)
              ON CONFLICT(key) DO UPDATE SET value=excluded.value",
             params![CURRENT_DB_SCHEMA_VERSION.to_string().into_bytes()],
+        )
+        .map_err(map_sqlite)?;
+        tx.execute(
+            "INSERT OR IGNORE INTO meta(key,value) VALUES('device_id',?1)",
+            params![Ulid::new().to_string()],
         )
         .map_err(map_sqlite)?;
         tx.commit().map_err(map_sqlite)?;
@@ -465,10 +536,29 @@ impl VaultStorage {
 
     pub fn list_recent(&self, limit: usize) -> Result<Vec<PageEntry>> {
         let mut entries = self.list_tree()?;
-        entries.retain(|entry| entry.deleted_at.is_none());
+        entries.retain(|entry| entry.opened_at.is_some());
         entries.sort_by_key(|entry| std::cmp::Reverse(entry.opened_at));
         entries.truncate(limit);
         Ok(entries)
+    }
+
+    pub fn diff_revision(&self, doc_id: &str, rev_id: &str) -> Result<Vec<DiffBlock>> {
+        let snapshot = self
+            .conn
+            .query_row(
+                "SELECT snapshot FROM revisions WHERE rev_id=?1 AND doc_id=?2",
+                params![rev_id, doc_id],
+                |row| row.get::<_, Option<Vec<u8>>>(0),
+            )
+            .optional()
+            .map_err(map_sqlite)?
+            .ok_or(CoreError::NotFound)?
+            .ok_or_else(|| CoreError::Integrity(String::from("revision has no snapshot")))?;
+        let previous = LoroDoc::from_snapshot(&snapshot).map_err(map_loro)?;
+        let current = self.load_loro(doc_id)?;
+        let old = crate::projection::document_blocks(&previous);
+        let new = crate::projection::document_blocks(&current);
+        Ok(diff_blocks(&old, &new))
     }
 
     pub fn apply_document_update(
@@ -482,6 +572,17 @@ impl VaultStorage {
         validate_id(batch_id)?;
         if !matches!(origin, "local" | "vps" | "koofr" | "import" | "restore") {
             return Err(CoreError::InvalidInput("invalid update origin".to_owned()));
+        }
+        let exists = self
+            .conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM doc_updates WHERE doc_id=?1 AND batch_id=?2)",
+                params![doc_id, batch_id],
+                |row| row.get::<_, bool>(0),
+            )
+            .map_err(map_sqlite)?;
+        if exists {
+            return Ok(());
         }
         let schema_version = self
             .conn
@@ -635,6 +736,11 @@ impl VaultStorage {
     }
 
     pub fn restore_revision(&self, doc_id: &str, rev_id: &str) -> Result<String> {
+        if self.load_document_state(doc_id)?.read_only {
+            return Err(CoreError::InvalidInput(String::from(
+                "document schema is newer than this client",
+            )));
+        }
         let revision = self
             .conn
             .query_row(
@@ -648,13 +754,13 @@ impl VaultStorage {
         let target = revision
             .snapshot
             .ok_or(CoreError::Integrity("revision has no snapshot".to_owned()))?;
-        self.create_revision(doc_id, "pre_restore")?;
         let target_doc = LoroDoc::from_snapshot(&target).map_err(map_loro)?;
         let current = self.load_loro(doc_id)?;
         let before_vv = current.oplog_vv();
-        restore_named_container(&current, &target_doc, "content")?;
-        restore_named_container(&current, &target_doc, "text")?;
-        restore_named_container(&current, &target_doc, "doc")?;
+        current
+            .revert_to(&target_doc.state_frontiers())
+            .map_err(map_loro)?;
+        self.create_revision(doc_id, "pre_restore")?;
         current.commit();
         let update = current
             .export(ExportMode::updates(&before_vv))
@@ -1281,117 +1387,18 @@ fn is_descendant(tree: &loro::LoroTree, possible_descendant: TreeID, ancestor: T
 }
 
 pub(crate) fn extract_primary_text(doc: &LoroDoc) -> String {
-    if let Some(text) = doc.try_get_text("content") {
-        return text.to_string();
-    }
-    if let Some(text) = doc.try_get_text("text") {
-        return text.to_string();
+    if let Some(blocks) = crate::projection::editor_blocks(doc) {
+        return blocks.join("\n");
     }
     let value = doc.get_deep_value().to_json_value();
+    for key in ["content", "text"] {
+        if let Some(text) = value.get(key).and_then(serde_json::Value::as_str) {
+            return String::from(text);
+        }
+    }
     let mut output = String::new();
     collect_strings(&value, &mut output);
     output
-}
-
-fn restore_named_container(current: &LoroDoc, target: &LoroDoc, name: &str) -> Result<()> {
-    let target_value = target.get_deep_value().get_by_key(name).cloned();
-    if let Some(LoroValue::String(_)) = target_value {
-        let target_text = target.get_text(name);
-        let current_text = current
-            .try_get_text(name)
-            .unwrap_or_else(|| current.get_text(name));
-        let current_len = current_text.len_unicode();
-        if current_len > 0 {
-            current_text.delete(0, current_len).map_err(map_loro)?;
-        }
-        let value = target_text.to_string();
-        if !value.is_empty() {
-            current_text.insert(0, &value).map_err(map_loro)?;
-        }
-        return Ok(());
-    }
-    if name == "doc" && matches!(target_value, Some(LoroValue::List(_))) {
-        let target_tree = target.get_tree(name);
-        let current_tree = current
-            .try_get_tree(name)
-            .unwrap_or_else(|| current.get_tree(name));
-        restore_tree_container(&current_tree, &target_tree)?;
-        return Ok(());
-    }
-    if matches!(target_value, Some(LoroValue::Map(_))) {
-        let target_map = target.get_map(name);
-        let current_map = current
-            .try_get_map(name)
-            .unwrap_or_else(|| current.get_map(name));
-        current_map.clear().map_err(map_loro)?;
-        if let LoroValue::Map(values) = target_map.get_deep_value() {
-            for (key, value) in values.iter() {
-                current_map.insert(key, value.clone()).map_err(map_loro)?;
-            }
-        }
-        return Ok(());
-    }
-    if matches!(target_value, Some(LoroValue::List(_))) {
-        let target_list = target.get_list(name);
-        let current_list = current
-            .try_get_list(name)
-            .unwrap_or_else(|| current.get_list(name));
-        current_list.clear().map_err(map_loro)?;
-        if let LoroValue::List(values) = target_list.get_deep_value() {
-            for value in values.iter() {
-                current_list.push(value.clone()).map_err(map_loro)?;
-            }
-        }
-        return Ok(());
-    }
-    if let Some(current_text) = current.try_get_text(name) {
-        let current_len = current_text.len_unicode();
-        if current_len > 0 {
-            current_text.delete(0, current_len).map_err(map_loro)?;
-        }
-    } else if let Some(current_map) = current.try_get_map(name) {
-        current_map.clear().map_err(map_loro)?;
-    } else if let Some(current_list) = current.try_get_list(name) {
-        current_list.clear().map_err(map_loro)?;
-    }
-    Ok(())
-}
-
-fn restore_tree_container(current: &loro::LoroTree, target: &loro::LoroTree) -> Result<()> {
-    current.enable_fractional_index(0);
-    let current_roots = current
-        .get_nodes(false)
-        .into_iter()
-        .filter(|node| matches!(node.parent, TreeParentId::Root))
-        .map(|node| node.id)
-        .collect::<Vec<_>>();
-    for node in current_roots {
-        current.delete(node).map_err(map_loro)?;
-    }
-
-    let mut ids = HashMap::new();
-    for node in target.get_nodes(false) {
-        let parent = match node.parent {
-            TreeParentId::Node(parent) => TreeParentId::Node(
-                ids.get(&parent)
-                    .copied()
-                    .ok_or_else(|| CoreError::Integrity("tree parent missing".to_owned()))?,
-            ),
-            TreeParentId::Root => TreeParentId::Root,
-            _ => return Err(CoreError::Integrity("invalid tree parent".to_owned())),
-        };
-        let new_node = current.create_at(parent, node.index).map_err(map_loro)?;
-        let source = target.get_meta(node.id).map_err(map_loro)?;
-        let destination = current.get_meta(new_node).map_err(map_loro)?;
-        destination.clear().map_err(map_loro)?;
-        if let LoroValue::Map(values) = source.get_deep_value() {
-            for (key, value) in values.iter() {
-                destination.insert(key, value.clone()).map_err(map_loro)?;
-            }
-        }
-        ids.insert(node.id, new_node);
-    }
-    Ok(())
 }
 
 fn collect_strings(value: &serde_json::Value, output: &mut String) {
@@ -1456,9 +1463,53 @@ pub(crate) fn extract_links_from_doc(doc: &LoroDoc, text: &str) -> Vec<(String, 
     let mut links = extract_links(text);
     let value = doc.get_deep_value().to_json_value();
     collect_structured_links(&value, &mut links);
+    if let Some(container) = doc.try_get_map("doc") {
+        collect_editor_links(loro::Container::Map(container), &mut links);
+    }
     let mut unique = HashSet::new();
     links.retain(|link| unique.insert(link.clone()));
     links
+}
+
+fn collect_editor_links(container: loro::Container, links: &mut Vec<(String, String)>) {
+    let mut visit = |value| {
+        if let loro::ValueOrContainer::Container(child) = value {
+            collect_editor_links(child, links);
+        }
+    };
+    match container {
+        loro::Container::Map(map) => {
+            if let Some(children) = map.get("children") {
+                visit(children);
+            }
+        }
+        loro::Container::List(list) => list.for_each(visit),
+        loro::Container::Text(text) => {
+            for delta in text.to_delta() {
+                let loro::TextDelta::Insert {
+                    attributes: Some(attrs),
+                    ..
+                } = delta
+                else {
+                    continue;
+                };
+                let Some(LoroValue::Map(mention)) = attrs.get("page_mention") else {
+                    continue;
+                };
+                let Some(LoroValue::String(id)) = mention.get("page_id") else {
+                    continue;
+                };
+                let anchor = match mention.get("anchor").or_else(|| mention.get("label")) {
+                    Some(LoroValue::String(value)) if !value.is_empty() => value.as_str(),
+                    _ => id.as_str(),
+                };
+                if !id.is_empty() {
+                    links.push((String::from(id.as_str()), String::from(anchor)));
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 fn collect_structured_links(value: &serde_json::Value, links: &mut Vec<(String, String)>) {
@@ -1563,4 +1614,48 @@ fn map_json(error: serde_json::Error) -> CoreError {
 
 pub(crate) fn map_io(error: std::io::Error) -> CoreError {
     CoreError::Io(error.to_string())
+}
+
+// Match equal blocks in document order while retaining repeated occurrences.
+fn diff_blocks(old: &[String], new: &[String]) -> Vec<DiffBlock> {
+    let mut positions = HashMap::<&str, Vec<usize>>::new();
+    for (index, text) in old.iter().enumerate() {
+        positions.entry(text).or_default().push(index);
+    }
+    let mut result = Vec::new();
+    let mut remaining = old.iter();
+    let mut consumed = 0;
+    for text in new {
+        let matched = positions.get(text.as_str()).and_then(|indices| {
+            indices
+                .get(indices.partition_point(|index| *index < consumed))
+                .copied()
+        });
+        if let Some(index) = matched {
+            result.extend(
+                remaining
+                    .by_ref()
+                    .take(index - consumed)
+                    .map(|text| DiffBlock {
+                        kind: DiffKind::Removed,
+                        text: text.clone(),
+                    }),
+            );
+            remaining.next();
+            consumed = index + 1;
+        }
+        result.push(DiffBlock {
+            kind: if matched.is_some() {
+                DiffKind::Unchanged
+            } else {
+                DiffKind::Added
+            },
+            text: text.clone(),
+        });
+    }
+    result.extend(remaining.map(|text| DiffBlock {
+        kind: DiffKind::Removed,
+        text: text.clone(),
+    }));
+    result
 }

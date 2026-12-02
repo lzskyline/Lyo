@@ -1,14 +1,193 @@
+import type {
+  Backlink,
+  DiffBlock,
+  DocumentMeta_Serialize,
+  FirstPaintCache,
+  HealthResponse,
+  KoofrCredentials,
+  OutlineItem,
+  PageEntry_Serialize,
+  Revision,
+  SearchHit_Serialize,
+  VaultStatus_Serialize,
+} from "../../bindings/src/generated/types";
+
+export type PageEntry = PageEntry_Serialize;
+export type DocumentMeta = DocumentMeta_Serialize;
+export type SearchHit = SearchHit_Serialize;
+export type VaultStatus = VaultStatus_Serialize;
+export type {
+  Backlink,
+  DiffBlock,
+  FirstPaintCache,
+  KoofrCredentials,
+  OutlineItem,
+  Revision,
+};
+
 export interface HostBridge {
   invoke<T>(command: string, payload?: unknown): Promise<T>;
 }
-export class InMemoryHostBridge implements HostBridge {
-  private readonly handlers = new Map<string, (payload: unknown) => unknown>();
-  register(command: string, handler: (payload: unknown) => unknown): void {
-    this.handlers.set(command, handler);
+
+export type UpdateOrigin = "local" | "vps" | "koofr" | "import" | "restore";
+
+export interface LyoHostBridge {
+  healthPing(): Promise<HealthResponse>;
+  listPages(): Promise<PageEntry[]>;
+  listTrash(): Promise<PageEntry[]>;
+  listRecent(limit: number): Promise<PageEntry[]>;
+  createPage(parentId: string | null, title: string): Promise<string>;
+  renamePage(docId: string, title: string): Promise<void>;
+  setPageIcon(docId: string, icon: string | null): Promise<void>;
+  movePage(
+    docId: string,
+    parentId: string | null,
+    index: number,
+  ): Promise<void>;
+  togglePin(docId: string): Promise<boolean>;
+  recordPageOpened(docId: string): Promise<void>;
+  softDeletePage(docId: string): Promise<void>;
+  restorePage(docId: string): Promise<void>;
+  purgeExpiredTrash(retentionDays: number): Promise<string[]>;
+  getDocumentMeta(docId: string): Promise<DocumentMeta>;
+  loadDocumentSnapshotBytes(docId: string): Promise<Uint8Array>;
+  applyDocumentUpdateBytes(
+    docId: string,
+    bytes: Uint8Array,
+    batchId: string,
+    origin: UpdateOrigin,
+  ): Promise<void>;
+  searchPages(query: string, limit: number): Promise<SearchHit[]>;
+  listBacklinks(docId: string): Promise<Backlink[]>;
+  extractOutline(docId: string): Promise<OutlineItem[]>;
+  listRevisions(docId: string): Promise<Revision[]>;
+  createRevision(docId: string, reason: string): Promise<string>;
+  restoreRevision(docId: string, revisionId: string): Promise<string>;
+  diffRevision(docId: string, revisionId: string): Promise<DiffBlock[]>;
+  createLocalSnapshot(): Promise<void>;
+  getVaultStatus(): Promise<VaultStatus>;
+  uploadSnapshotToKoofr(credentials: KoofrCredentials): Promise<void>;
+  saveFirstPaintCache(cache: FirstPaintCache): Promise<void>;
+  loadFirstPaintCache(): Promise<FirstPaintCache | null>;
+}
+
+type StructuredCommand = Exclude<
+  keyof LyoHostBridge,
+  "loadDocumentSnapshotBytes" | "applyDocumentUpdateBytes"
+>;
+type CommandBindings = {
+  [Name in StructuredCommand]: (
+    ...args: Parameters<LyoHostBridge[Name]>
+  ) => ReturnType<LyoHostBridge[Name]> extends Promise<void>
+    ? Promise<null>
+    : ReturnType<LyoHostBridge[Name]>;
+};
+
+type RawInvoke = <T>(
+  name: string,
+  args: Record<string, unknown> | Uint8Array,
+  options?: { headers: Record<string, string> },
+) => Promise<T>;
+
+export class TauriHostBridge implements LyoHostBridge {
+  constructor(
+    private readonly bindings: CommandBindings,
+    private readonly invoke: RawInvoke,
+  ) {}
+  healthPing() {
+    return this.bindings.healthPing();
   }
-  async invoke<T>(command: string, payload?: unknown): Promise<T> {
-    const handler = this.handlers.get(command);
-    if (!handler) throw new Error(`Unknown host command: ${command}`);
-    return handler(payload) as T;
+  listPages() {
+    return this.bindings.listPages();
+  }
+  listTrash() {
+    return this.bindings.listTrash();
+  }
+  listRecent(limit: number) {
+    return this.bindings.listRecent(limit);
+  }
+  createPage(parentId: string | null, title: string) {
+    return this.bindings.createPage(parentId, title);
+  }
+  async renamePage(docId: string, title: string) {
+    await this.bindings.renamePage(docId, title);
+  }
+  async setPageIcon(docId: string, icon: string | null) {
+    await this.bindings.setPageIcon(docId, icon);
+  }
+  async movePage(docId: string, parentId: string | null, index: number) {
+    await this.bindings.movePage(docId, parentId, index);
+  }
+  togglePin(docId: string) {
+    return this.bindings.togglePin(docId);
+  }
+  async recordPageOpened(docId: string) {
+    await this.bindings.recordPageOpened(docId);
+  }
+  async softDeletePage(docId: string) {
+    await this.bindings.softDeletePage(docId);
+  }
+  async restorePage(docId: string) {
+    await this.bindings.restorePage(docId);
+  }
+  purgeExpiredTrash(retentionDays: number) {
+    return this.bindings.purgeExpiredTrash(retentionDays);
+  }
+  getDocumentMeta(docId: string) {
+    return this.bindings.getDocumentMeta(docId);
+  }
+  searchPages(query: string, limit: number) {
+    return this.bindings.searchPages(query, limit);
+  }
+  listBacklinks(docId: string) {
+    return this.bindings.listBacklinks(docId);
+  }
+  extractOutline(docId: string) {
+    return this.bindings.extractOutline(docId);
+  }
+  listRevisions(docId: string) {
+    return this.bindings.listRevisions(docId);
+  }
+  createRevision(docId: string, reason: string) {
+    return this.bindings.createRevision(docId, reason);
+  }
+  restoreRevision(docId: string, revisionId: string) {
+    return this.bindings.restoreRevision(docId, revisionId);
+  }
+  diffRevision(docId: string, revisionId: string) {
+    return this.bindings.diffRevision(docId, revisionId);
+  }
+  async createLocalSnapshot() {
+    await this.bindings.createLocalSnapshot();
+  }
+  getVaultStatus() {
+    return this.bindings.getVaultStatus();
+  }
+  async uploadSnapshotToKoofr(credentials: KoofrCredentials) {
+    await this.bindings.uploadSnapshotToKoofr(credentials);
+  }
+  async saveFirstPaintCache(cache: FirstPaintCache) {
+    await this.bindings.saveFirstPaintCache(cache);
+  }
+  loadFirstPaintCache() {
+    return this.bindings.loadFirstPaintCache();
+  }
+  async loadDocumentSnapshotBytes(docId: string) {
+    const bytes = await this.invoke<ArrayBuffer>(
+      "load_document_snapshot_bytes",
+      { docId },
+    );
+    return new Uint8Array(bytes);
+  }
+  async applyDocumentUpdateBytes(
+    docId: string,
+    bytes: Uint8Array,
+    batchId: string,
+    origin: UpdateOrigin,
+  ) {
+    await this.invoke<void>("apply_document_update_bytes", bytes, {
+      headers: { "x-doc-id": docId, "x-batch-id": batchId, "x-origin": origin },
+    });
   }
 }
+export { InMemoryHostBridge } from "./memory";

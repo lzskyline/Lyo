@@ -1,10 +1,18 @@
+import {
+  type LoroDocType,
+  loroSyncPluginKey,
+  updateLoroToPmState,
+} from "loro-prosemirror";
 import type { Node as ProseMirrorNode } from "prosemirror-model";
 import { EditorState } from "prosemirror-state";
 import { isInTable } from "prosemirror-tables";
-import { EditorView } from "prosemirror-view";
+import { EditorView, type NodeView } from "prosemirror-view";
 import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
-import { deleteBlock, duplicateBlock } from "./blockActions";
+import {
+  deleteBlockTransaction,
+  duplicateBlockTransaction,
+} from "./blockActions";
 import { normalizeClipboardPayload } from "./clipboardNormalizer";
 import {
   createLoroPlugins,
@@ -13,7 +21,7 @@ import {
 } from "./index";
 import { createMarkdownInputRulesPlugin } from "./inputRules";
 import { createEditorKeymap } from "./keymap";
-import { insertPageMention } from "./mentions";
+import { insertPageMention, type PageResult } from "./mentions";
 import {
   createEditorSchema,
   createEmptyDocument,
@@ -21,8 +29,10 @@ import {
 } from "./schema";
 import {
   createSlashMenuPlugin,
+  editorMenuTrigger,
   executeSlashCommand,
-  type SlashMenuItem,
+  filterSlashMenu,
+  type MenuTrigger,
 } from "./slashMenu";
 import {
   addColumnAfter,
@@ -43,7 +53,8 @@ export type EditorWidthMode = "standard" | "wide";
 export type PageQuery = (
   query: string,
   heading?: string,
-) => Promise<unknown> | unknown;
+) => Promise<PageResult[]> | PageResult[];
+export type EditorHeading = { level: number; text: string; position: number };
 export type LyoEditorProps = {
   docId: string;
   initialSnapshot?: unknown;
@@ -52,9 +63,7 @@ export type LyoEditorProps = {
   widthMode?: EditorWidthMode;
   onLocalUpdate?: (update: Uint8Array) => void;
   onQueryPages?: PageQuery;
-  onOutlineChange?: (
-    outline: Array<{ level: number; text: string; position: number }>,
-  ) => void;
+  onOutlineChange?: (outline: EditorHeading[]) => void;
   renderDiagramSlot?: (node: ProseMirrorNode) => ReactNode;
 };
 
@@ -76,21 +85,65 @@ function initialDocument(
   return createEmptyDocument(schema);
 }
 
-function outlineOf(
-  doc: ProseMirrorNode,
-): Array<{ level: number; text: string; position: number }> {
-  const outline: Array<{ level: number; text: string; position: number }> = [];
-  let position = 0;
-  doc.forEach((node) => {
-    if (node.type.name === "heading")
-      outline.push({
-        level: Number(node.attrs.level ?? 1),
-        text: node.textContent,
-        position,
-      });
-    position += node.nodeSize;
+function outlineOf(doc: ProseMirrorNode): EditorHeading[] {
+  const outline: EditorHeading[] = [];
+  doc.descendants((node, position) => {
+    const level = Number(node.attrs.level);
+    if (
+      node.type.name === "heading" &&
+      level >= 1 &&
+      level <= 4 &&
+      node.textContent
+    )
+      outline.push({ level, text: node.textContent, position });
   });
   return outline;
+}
+
+function taskItemView(
+  node: ProseMirrorNode,
+  view: EditorView,
+  getPos: () => number | undefined,
+): NodeView {
+  const dom = document.createElement("li");
+  dom.dataset.type = "task-item";
+  const checkbox = document.createElement("input");
+  checkbox.type = "checkbox";
+  checkbox.disabled = !view.editable;
+  checkbox.contentEditable = "false";
+  checkbox.setAttribute("aria-label", "切换待办状态");
+  const contentDOM = document.createElement("div");
+  dom.append(checkbox, contentDOM);
+
+  const updateChecked = (item: ProseMirrorNode) => {
+    checkbox.checked = Boolean(item.attrs.checked);
+    dom.dataset.checked = String(checkbox.checked);
+  };
+  const change = () => {
+    const position = getPos();
+    if (!view.editable || position === undefined) return;
+    const current = view.state.doc.nodeAt(position);
+    if (current?.type === node.type)
+      view.dispatch(
+        view.state.tr.setNodeMarkup(position, undefined, {
+          ...current.attrs,
+          checked: checkbox.checked,
+        }),
+      );
+  };
+  updateChecked(node);
+  checkbox.addEventListener("change", change);
+  return {
+    dom,
+    contentDOM,
+    update(item) {
+      if (item.type !== node.type) return false;
+      updateChecked(item);
+      return true;
+    },
+    stopEvent: (event) => event.target === checkbox,
+    destroy: () => checkbox.removeEventListener("change", change),
+  };
 }
 
 function toggleMark(
@@ -110,6 +163,16 @@ function toggleMark(
   );
 }
 
+function runMention(view: EditorView, page: PageResult): boolean {
+  const current = editorMenuTrigger(view.state);
+  if (!view.editable || current?.kind !== "mention") return false;
+  view.dispatch(
+    insertPageMention(view.state.tr, current.from, page, current.to),
+  );
+  view.focus();
+  return true;
+}
+
 export function LyoEditor({
   docId,
   initialSnapshot,
@@ -124,48 +187,103 @@ export function LyoEditor({
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const queueRef = useRef<ImeRemoteUpdateQueue | null>(null);
+  const callbacks = useRef({
+    onLocalUpdate,
+    onOutlineChange,
+    onQueryPages,
+    renderDiagramSlot,
+    readOnly,
+  });
+  callbacks.current = {
+    onLocalUpdate,
+    onOutlineChange,
+    onQueryPages,
+    renderDiagramSlot,
+    readOnly,
+  };
   const [selectionActive, setSelectionActive] = useState(false);
   const [tableActive, setTableActive] = useState(false);
-  const [slash, setSlash] = useState<{
-    query: string;
-    items: SlashMenuItem[];
-  } | null>(null);
   const [menu, setMenu] = useState(false);
-  const [mention, setMention] = useState<{
-    query: string;
-    heading?: string;
-  } | null>(null);
+  const [trigger, setTrigger] = useState<{
+    value: MenuTrigger;
+    top: number;
+    left: number;
+  }>();
+  const results = useRef<
+    { trigger: MenuTrigger; pages: PageResult[] } | undefined
+  >(undefined);
+  const [pages, setPages] = useState<PageResult[]>([]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: A new page owns a new local peer even if its snapshot is unchanged.
   useEffect(() => {
     const host = hostRef.current;
-    if (!host) return undefined;
+    if (!host) return;
     const schema = createEditorSchema();
     const session = createLoroSession();
     if (initialSnapshot instanceof Uint8Array)
       session.doc.import(initialSnapshot);
     const queue = new ImeRemoteUpdateQueue(session.doc);
     queueRef.current = queue;
+    setTrigger(undefined);
+    results.current = undefined;
     const state = EditorState.create({
       schema,
       doc: initialDocument(initialSnapshot, schema),
       plugins: [
-        ...createLoroPlugins(session),
-        createEditorKeymap(),
-        createMarkdownInputRulesPlugin(schema),
         createSlashMenuPlugin(
-          (query, items) => setSlash({ query, items }),
-          (query, heading) => {
-            setMention({ query, heading });
-            void onQueryPages?.(query, heading);
+          (value) => {
+            results.current = undefined;
+            setPages([]);
+            if (!value) {
+              setTrigger(undefined);
+              return;
+            }
+            const bounds = (host.parentElement ?? host).getBoundingClientRect();
+            const caret = view.coordsAtPos(value.from);
+            setTrigger({
+              value,
+              top: caret.bottom - bounds.top,
+              left: caret.left - bounds.left,
+            });
+          },
+          (value) => {
+            if (value.kind === "mention") {
+              const page =
+                results.current?.trigger === value
+                  ? results.current.pages[0]
+                  : undefined;
+              return page ? runMention(view, page) : false;
+            }
+            const item = filterSlashMenu(value.query)[0];
+            return item
+              ? executeSlashCommand(
+                  view.state,
+                  (tr) => view.dispatch(tr),
+                  item.label,
+                )
+              : false;
           },
         ),
+        createEditorKeymap(),
+        createMarkdownInputRulesPlugin(schema),
+        ...createLoroPlugins(session),
       ],
     });
-    let view: EditorView;
-    view = new EditorView(host, {
+    if (initialSnapshot && !(initialSnapshot instanceof Uint8Array))
+      updateLoroToPmState(session.doc as LoroDocType, new Map(), state);
+
+    function peerVersion() {
+      const version = session.doc.oplogVersion();
+      const counter = version.get(session.peerId);
+      version.free();
+      return counter;
+    }
+
+    const view = new EditorView(host, {
       state,
-      editable: () => !readOnly,
+      editable: () => !callbacks.current.readOnly,
       handlePaste(view, event) {
-        if (readOnly) return false;
+        if (!view.editable) return false;
         const clipboard = event.clipboardData;
         if (!clipboard) return false;
         const result = normalizeClipboardPayload(
@@ -179,11 +297,12 @@ export function LyoEditor({
         return true;
       },
       nodeViews: {
+        task_item: taskItemView,
         diagram(node) {
           const dom = document.createElement("div");
           dom.dataset.type = "diagram-slot";
           dom.dataset.engine = String(node.attrs.engine ?? "mermaid");
-          const rendered = renderDiagramSlot?.(node);
+          const rendered = callbacks.current.renderDiagramSlot?.(node);
           dom.textContent =
             typeof rendered === "string"
               ? rendered
@@ -192,55 +311,95 @@ export function LyoEditor({
         },
       },
       dispatchTransaction(transaction) {
-        if (readOnly && transaction.docChanged) return;
+        const meta = transaction.getMeta(loroSyncPluginKey);
+        const sync =
+          meta?.type === "update-state" || meta?.type === "non-local-updates";
+        if (callbacks.current.readOnly && transaction.docChanged && !sync)
+          return;
+        const before =
+          transaction.docChanged && !sync ? peerVersion() : undefined;
         const next = view.state.apply(transaction);
         view.updateState(next);
         setSelectionActive(!next.selection.empty);
         setTableActive(isInTable(next));
         if (transaction.docChanged) {
-          onOutlineChange?.(outlineOf(next.doc));
-          if (!readOnly)
-            onLocalUpdate?.(session.doc.export({ mode: "update" }));
+          callbacks.current.onOutlineChange?.(outlineOf(next.doc));
+          if (!sync && before !== peerVersion())
+            callbacks.current.onLocalUpdate?.(
+              session.doc.export({ mode: "update" }),
+            );
         }
       },
     });
     viewRef.current = view;
-    if (remoteUpdate) queue.receive(remoteUpdate);
-    onOutlineChange?.(outlineOf(state.doc));
-    setTableActive(isInTable(state));
+    if (!(initialSnapshot instanceof Uint8Array))
+      callbacks.current.onOutlineChange?.(outlineOf(view.state.doc));
+    setTableActive(isInTable(view.state));
     const onCompositionStart = () => queue.compositionStart();
+    let compositionEnd: ReturnType<typeof setTimeout>;
     const onCompositionEnd = () => {
-      queue.compositionEnd();
+      // Allow ProseMirror to read the composed text and run the input rule first.
+      compositionEnd = setTimeout(() => {
+        if (!view.composing) queue.compositionEnd();
+      }, 0);
     };
     host.addEventListener("compositionstart", onCompositionStart);
     host.addEventListener("compositionend", onCompositionEnd);
     return () => {
+      clearTimeout(compositionEnd);
       host.removeEventListener("compositionstart", onCompositionStart);
       host.removeEventListener("compositionend", onCompositionEnd);
+      loroSyncPluginKey.getState(view.state)?.docSubscription?.();
       view.destroy();
       viewRef.current = null;
       queueRef.current = null;
     };
-  }, [
-    initialSnapshot,
-    onLocalUpdate,
-    onOutlineChange,
-    readOnly,
-    remoteUpdate,
-    onQueryPages,
-    renderDiagramSlot,
-  ]);
+  }, [docId, initialSnapshot]);
 
-  const runSlash = (item: SlashMenuItem) => {
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The incoming update also applies when the local session is replaced.
+  useEffect(() => {
+    if (remoteUpdate) queueRef.current?.receive(remoteUpdate);
+  }, [docId, initialSnapshot, remoteUpdate]);
+
+  useEffect(() => {
+    viewRef.current?.setProps({ editable: () => !readOnly });
+    hostRef.current
+      ?.querySelectorAll<HTMLInputElement>('li[data-type="task-item"] > input')
+      .forEach((checkbox) => {
+        checkbox.disabled = readOnly;
+      });
+  }, [readOnly]);
+
+  useEffect(() => {
+    const current = trigger?.value;
+    const search = callbacks.current.onQueryPages;
+    if (current?.kind !== "mention" || !search) return;
+    let stale = false;
+    void Promise.resolve()
+      .then(() => search(current.query, current.heading))
+      .then(
+        (matches) => {
+          if (stale) return;
+          results.current = { trigger: current, pages: matches };
+          setPages(matches);
+        },
+        () => {
+          if (!stale) setPages([]);
+        },
+      );
+    return () => {
+      stale = true;
+    };
+  }, [trigger]);
+
+  const runSlash = (label: string) => {
     const view = viewRef.current;
-    if (!view || readOnly) return;
-    executeSlashCommand(view.state, (tr) => view.dispatch(tr), item.label);
-    setSlash(null);
+    if (!view?.editable || editorMenuTrigger(view.state)?.kind !== "slash")
+      return;
+    if (executeSlashCommand(view.state, (tr) => view.dispatch(tr), label))
+      view.focus();
   };
-  const queryPages = async () => {
-    const result = await onQueryPages?.(slash?.query ?? "");
-    if (!result) return;
-  };
+
   const runTableCommand = (
     command: (
       state: EditorState,
@@ -261,11 +420,12 @@ export function LyoEditor({
     return Math.max(0, state.doc.childCount - 1);
   };
   const runBlockAction = (
-    action: typeof duplicateBlock | typeof deleteBlock,
+    action: typeof duplicateBlockTransaction | typeof deleteBlockTransaction,
   ) => {
     const view = viewRef.current;
     if (!view || readOnly) return;
-    view.updateState(action(view.state, selectedBlockIndex(view.state)));
+    view.dispatch(action(view.state, selectedBlockIndex(view.state)));
+    view.focus();
     setMenu(false);
   };
   return (
@@ -414,64 +574,61 @@ export function LyoEditor({
           ))}
         </div>
       )}
-      {slash && (
-        <div className="lyo-editor__menu" role="menu">
-          {slash.items.map((item) => (
-            <button
-              type="button"
-              key={`${item.type}-${item.engine ?? ""}`}
-              onClick={() => runSlash(item)}
-            >
-              {item.label}
-            </button>
-          ))}
+      {trigger && !readOnly && (
+        <div
+          className="lyo-editor__menu"
+          role="menu"
+          aria-label={trigger.value.kind === "slash" ? "插入块" : "页面引用"}
+          style={{
+            insetBlockStart: trigger.top,
+            insetInlineStart: trigger.left,
+          }}
+        >
+          {trigger.value.kind === "slash"
+            ? filterSlashMenu(trigger.value.query).map((item) => (
+                <button
+                  type="button"
+                  role="menuitem"
+                  key={item.label}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => runSlash(item.label)}
+                >
+                  {item.label}
+                </button>
+              ))
+            : pages.map((page) => (
+                <button
+                  type="button"
+                  role="menuitem"
+                  key={JSON.stringify([page.pageId, page.heading])}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() =>
+                    viewRef.current && runMention(viewRef.current, page)
+                  }
+                >
+                  {page.label}
+                  {page.heading && ` # ${page.heading}`}
+                </button>
+              ))}
         </div>
       )}
-      {onQueryPages && (
+      {!readOnly && (
         <button
-          className="lyo-editor__page-query"
+          className="lyo-editor__block-handle"
           type="button"
-          onClick={() => void queryPages()}
+          onClick={() => setMenu((current) => !current)}
+          aria-label="块操作"
         >
-          页面引用
+          ⋮⋮
         </button>
       )}
-      {mention && (
-        <div className="lyo-editor__menu" role="menu">
-          <button
-            type="button"
-            onClick={() => {
-              const view = viewRef.current;
-              if (view)
-                view.dispatch(
-                  insertPageMention(view.state.tr, view.state.selection.from, {
-                    pageId: mention.query,
-                    label: mention.query,
-                    heading: mention.heading,
-                  }),
-                );
-              setMention(null);
-            }}
-          >
-            引用 {mention.query}
-          </button>
-        </div>
-      )}
-      <button
-        className="lyo-editor__block-handle"
-        type="button"
-        onClick={() => setMenu((current) => !current)}
-        aria-label="块操作"
-      >
-        ⋮⋮
-      </button>
-      {menu && (
+      {menu && !readOnly && (
         <div className="lyo-editor__block-menu" role="menu">
           <button
             type="button"
             onClick={() => {
               const view = viewRef.current;
-              if (view) runBlockAction(duplicateBlock);
+              if (view) runBlockAction(duplicateBlockTransaction);
             }}
           >
             复制
@@ -480,7 +637,7 @@ export function LyoEditor({
             type="button"
             onClick={() => {
               const view = viewRef.current;
-              if (view) runBlockAction(deleteBlock);
+              if (view) runBlockAction(deleteBlockTransaction);
             }}
           >
             删除

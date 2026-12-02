@@ -17,10 +17,16 @@ path = "src/bin/export-bindings.rs"
 [build-dependencies]
 tauri-build.workspace = true
 [dependencies]
-tauri.workspace = true
+lyo-core = { path = "../../../crates/lyo-core" }
+tauri = { workspace = true, features = ["specta", "custom-protocol"] }
+serde_json.workspace = true
+reqwest = { version = "=0.13.5", default-features = false, features = ["blocking", "native-tls"] }
 tauri-specta.workspace = true
 specta.workspace = true
 specta-typescript.workspace = true
 serde.workspace = true
 [lints]
 workspace = true
+[dev-dependencies]
+loro.workspace = true
+tauri = { workspace = true, features = ["test"] }

@@ -471,7 +471,7 @@ const markSpecs: Record<string, MarkSpec> = {
     toDOM: (mark) => [
       "span",
       { "data-type": "math-inline", "data-source": mark.attrs.source },
-      mark.attrs.source,
+      0,
     ],
   },
   page_mention: {
@@ -495,7 +495,7 @@ const markSpecs: Record<string, MarkSpec> = {
         ...(mark.attrs.label ? { "data-label": mark.attrs.label } : {}),
         ...(mark.attrs.anchor ? { "data-anchor": mark.attrs.anchor } : {}),
       },
-      mark.attrs.label ?? mark.attrs.page_id,
+      0,
     ],
   },
 };

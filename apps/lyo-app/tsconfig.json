@@ -1,5 +1,32 @@
 {
   "extends": "../../tsconfig.base.json",
-  "compilerOptions": { "jsx": "react-jsx" },
-  "include": ["src", "vite.config.ts"]
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "paths": {
+      "@lyo/host-bridge": [
+        "../../packages/host-bridge/src/index.ts"
+      ],
+      "@lyo/doc-schema/*": [
+        "../../packages/doc-schema/src/*"
+      ],
+      "react": [
+        "./node_modules/@types/react/index.d.ts"
+      ],
+      "react/jsx-runtime": [
+        "./node_modules/@types/react/jsx-runtime.d.ts"
+      ],
+      "@tauri-apps/api/*": [
+        "./node_modules/@tauri-apps/api/*"
+      ]
+    },
+    "types": [
+      "vite/client"
+    ],
+    "noUncheckedIndexedAccess": false,
+    "exactOptionalPropertyTypes": false
+  },
+  "include": [
+    "src",
+    "vite.config.ts"
+  ]
 }

@@ -28,6 +28,33 @@ pub enum CoreError {
 }
 pub type Result<T> = std::result::Result<T, CoreError>;
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum DiffKind {
+    Added,
+    Removed,
+    Unchanged,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DiffBlock {
+    pub kind: DiffKind,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct VaultStatus {
+    pub sync_state: String,
+    pub pending_outbox: i64,
+    pub last_sync_at: Option<i64>,
+    pub last_snapshot_at: Option<i64>,
+    pub last_backup_at: Option<i64>,
+    pub vps_healthy: bool,
+    pub koofr_healthy: bool,
+    pub device_id: String,
+    pub page_count: i64,
+    pub trash_count: i64,
+}
+
 pub use backup::restore_local_snapshot;
 pub use blobs::BlobMeta;
 pub use crdt::{new_random_peer_id, DocumentState, PageEntry, RevisionRecord};

@@ -164,7 +164,7 @@
       "title": "macOS Tauri v2 桌面端集成（三栏知识库、Cmd+K 搜索、大纲反链、历史 Diff、回收站、状态栏与 Koofr 快照）",
       "phase": "P1",
       "spec": "docs/specs/007-macos-app-shell.md",
-      "status": "todo",
+      "status": "done",
       "depends_on": ["F-004", "F-006"],
       "acceptance": [
         "AC-007-01",
@@ -173,8 +173,18 @@
         "AC-007-04",
         "AC-007-05"
       ],
-      "evidence": null,
-      "notes": ""
+      "evidence": {
+        "executor": "codex/icodeproxy/gpt-6.2-sol",
+        "commands": [
+          "just verify",
+          "pnpm --filter @lyo/app build",
+          "cargo build -p lyo-app",
+          "node scripts/harness/check-specs.mjs --verify-ac F-007"
+        ],
+        "summary": "26 tauri-specta typed commands + 2 raw binary Loro IPC channels zero-drift; 82 Vitest (incl. 47 live EditorView/Markdown/IME/smart-dash/mention/Loro zero-dirty-write tests) + 26 Rust tests (incl. mock WebDAV atomic upload & structured outline) + 10/10 harness + Vite 237.54kB/74.26kB gzip + macOS arm64 binary passed",
+        "date": "2026-12-02"
+      },
+      "notes": "P1 里程碑闭环达成"
     },
     {
       "id": "F-008",

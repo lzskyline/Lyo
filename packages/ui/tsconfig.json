@@ -1,4 +1,12 @@
 {
   "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "paths": {
+      "@tauri-apps/api/*": ["../../apps/lyo-app/node_modules/@tauri-apps/api/*"],
+      "react": ["../../apps/lyo-app/node_modules/@types/react/index.d.ts"],
+      "react/jsx-runtime": ["../../apps/lyo-app/node_modules/@types/react/jsx-runtime.d.ts"]
+    }
+  },
   "include": ["src"]
 }

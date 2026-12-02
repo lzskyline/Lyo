@@ -1,0 +1,1231 @@
+import {
+  type ComponentType,
+  type FormEvent,
+  type ReactNode,
+  Suspense,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import type {
+  Backlink,
+  DiffBlock,
+  DocumentMeta,
+  FirstPaintCache,
+  LyoHostBridge,
+  OutlineItem,
+  PageEntry,
+  Revision,
+  SearchHit,
+  VaultStatus,
+} from "../../host-bridge/src";
+import { DocumentSave } from "./document-save";
+
+type Width = "standard" | "wide";
+type Theme = "system" | "light" | "dark";
+type Panel = "search" | "trash" | "history" | "backup" | null;
+
+type EditorHeading = { level: number; text: string; position: number };
+type MentionPage = { pageId: string; label: string; heading?: string };
+
+type EditorProps = {
+  docId: string;
+  initialSnapshot: Uint8Array;
+  widthMode: Width;
+  onLocalUpdate: (bytes: Uint8Array) => void;
+  onQueryPages: (query: string, heading?: string) => Promise<MentionPage[]>;
+  onOutlineChange: (outline: EditorHeading[]) => void;
+};
+
+type OpenPage = { meta: DocumentMeta; bytes: Uint8Array; session: number };
+type Props = {
+  bridge: LyoHostBridge;
+  Editor: ComponentType<EditorProps>;
+  registerCloseGuard?: (flush: () => Promise<void>) => Promise<() => void>;
+};
+
+const savedTheme = (): Theme => {
+  const value = localStorage.getItem("lyo-theme");
+  return value === "light" || value === "dark" ? value : "system";
+};
+const savedWidth = (): Width =>
+  localStorage.getItem("lyo-width") === "wide" ? "wide" : "standard";
+
+function clock(time: number | null | undefined) {
+  return time === null || time === undefined
+    ? "尚无记录"
+    : new Date(time).toLocaleString("zh-CN");
+}
+
+function cacheMarkup(text: string) {
+  const escaped = text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+  return `<p>${escaped}</p>`;
+}
+
+function StaticPage({ cache }: { cache: FirstPaintCache }) {
+  const text = cache.html.match(/^<p>([\s\S]*)<\/p>$/)?.[1] ?? "";
+  return (
+    <div className="lyo-static-page">
+      {text
+        .replaceAll("&gt;", ">")
+        .replaceAll("&lt;", "<")
+        .replaceAll("&amp;", "&")}
+    </div>
+  );
+}
+
+function Highlight({ snippet }: { snippet: string }) {
+  const pieces = snippet.split(/<b>([\s\S]*?)<\/b>/);
+  return (
+    <>
+      {pieces.map((piece, index) =>
+        index % 2 ? <mark key={index}>{piece}</mark> : piece,
+      )}
+    </>
+  );
+}
+
+function widePreference() {
+  return (
+    typeof matchMedia === "function" && matchMedia("(min-width: 900px)").matches
+  );
+}
+
+export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
+  const [pages, setPages] = useState<PageEntry[]>([]);
+  const [recent, setRecent] = useState<PageEntry[]>([]);
+  const [trash, setTrash] = useState<PageEntry[]>([]);
+  const [doc, setDoc] = useState<OpenPage | null>(null);
+  const [title, setTitle] = useState("");
+  const [cache, setCache] = useState<FirstPaintCache | null>(null);
+  const [outline, setOutline] = useState<OutlineItem[]>([]);
+  const [editorOutline, setEditorOutline] = useState<EditorHeading[] | null>(
+    null,
+  );
+  const [links, setLinks] = useState<Backlink[]>([]);
+  const [status, setStatus] = useState<VaultStatus | null>(null);
+  const [theme, setTheme] = useState<Theme>(savedTheme);
+  const [width, setWidth] = useState<Width>(savedWidth);
+  const [dark, setDark] = useState(
+    () =>
+      typeof matchMedia === "function" &&
+      matchMedia("(prefers-color-scheme: dark)").matches,
+  );
+  const [left, setLeft] = useState(widePreference);
+  const [right, setRight] = useState(widePreference);
+  const [panel, setPanel] = useState<Panel>(null);
+  const [error, setError] = useState("");
+  const [opening, setOpening] = useState(true);
+  const [pageMenu, setPageMenu] = useState<string | null>(null);
+  const [iconDraft, setIconDraft] = useState("");
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+  const [revisions, setRevisions] = useState<Revision[]>([]);
+  const [selectedRevision, setSelectedRevision] = useState<string | null>(null);
+  const [diff, setDiff] = useState<DiffBlock[]>([]);
+  const [busy, setBusy] = useState(false);
+
+  const session = useRef(0);
+  const transition = useRef(0);
+  const active = useRef<string | null>(null);
+  const editorRoot = useRef<HTMLElement>(null);
+  const saves = useRef<{ docId: string; queue: DocumentSave } | null>(null);
+  const docId = doc?.meta.doc_id;
+  const report = useCallback((problem: unknown) => {
+    setError(problem instanceof Error ? problem.message : String(problem));
+  }, []);
+  const safely = useCallback(
+    (operation: Promise<unknown>) => void operation.catch(report),
+    [report],
+  );
+
+  const refresh = useCallback(async () => {
+    const [tree, visited, recycle, vault] = await Promise.all([
+      bridge.listPages(),
+      bridge.listRecent(8),
+      bridge.listTrash(),
+      bridge.getVaultStatus(),
+    ]);
+    setPages(tree);
+    setRecent(visited);
+    setTrash(recycle);
+    setStatus(vault);
+  }, [bridge]);
+
+  const refreshContext = useCallback(
+    async (id: string) => {
+      const [headings, backlinks] = await Promise.all([
+        bridge.extractOutline(id),
+        bridge.listBacklinks(id),
+      ]);
+      if (active.current === id) {
+        setOutline(headings);
+        setLinks(backlinks);
+      }
+    },
+    [bridge],
+  );
+
+  const remember = useCallback(
+    async (id: string) => {
+      const metadata = await bridge.getDocumentMeta(id);
+      if (active.current !== id) return;
+      await bridge.saveFirstPaintCache({
+        doc_id: id,
+        html: cacheMarkup(metadata.plain_text),
+      });
+    },
+    [bridge],
+  );
+
+  const openPage = useCallback(
+    async (id: string) => {
+      if (id === active.current) return;
+      const request = ++transition.current;
+      setOpening(true);
+      try {
+        await saves.current?.queue.flush();
+        if (request !== transition.current) return;
+        const [meta, bytes] = await Promise.all([
+          bridge.getDocumentMeta(id),
+          bridge.loadDocumentSnapshotBytes(id),
+        ]);
+        if (request !== transition.current) return;
+        if (saves.current?.queue.pending) await saves.current.queue.flush();
+        if (request !== transition.current) return;
+        active.current = id;
+        const queue = new DocumentSave(async ({ bytes, batch }) => {
+          await bridge.applyDocumentUpdateBytes(id, bytes, batch, "local");
+          safely(
+            Promise.all([
+              remember(id),
+              refreshContext(id),
+              bridge.getVaultStatus().then(setStatus),
+            ]),
+          );
+        }, report);
+        saves.current = { docId: id, queue };
+        setDoc({ meta, bytes, session: ++session.current });
+        setTitle(meta.title);
+        setOutline([]);
+        setEditorOutline(null);
+        setLinks([]);
+        setPageMenu(null);
+        if (!widePreference()) setLeft(false);
+        await bridge.recordPageOpened(id);
+        await Promise.all([refresh(), refreshContext(id), remember(id)]);
+      } finally {
+        if (request === transition.current) setOpening(false);
+      }
+    },
+    [bridge, refresh, refreshContext, remember, report, safely],
+  );
+
+  useEffect(() => {
+    let current = true;
+    safely(
+      (async () => {
+        try {
+          const first = await bridge.loadFirstPaintCache().catch(() => null);
+          if (!current) return;
+          setCache(first);
+          const tree = await bridge.listPages();
+          if (!current) return;
+          const initial =
+            tree.find((page) => page.doc_id === first?.doc_id) ??
+            (await bridge.listRecent(1))[0] ??
+            tree[0];
+          if (!current) return;
+          if (initial) await openPage(initial.doc_id);
+          else await refresh();
+        } finally {
+          if (current) setOpening(false);
+        }
+      })(),
+    );
+    return () => {
+      current = false;
+    };
+  }, [bridge, openPage, refresh, safely]);
+
+  useEffect(() => {
+    const media =
+      typeof matchMedia === "function"
+        ? matchMedia("(prefers-color-scheme: dark)")
+        : null;
+    const onChange = (event: MediaQueryListEvent) => setDark(event.matches);
+    media?.addEventListener("change", onChange);
+    return () => media?.removeEventListener("change", onChange);
+  }, []);
+
+  useEffect(() => {
+    if (typeof matchMedia !== "function") return;
+    const viewport = matchMedia("(min-width: 900px)");
+    const resize = (event: MediaQueryListEvent) => {
+      setLeft(event.matches);
+      setRight(event.matches);
+    };
+    viewport.addEventListener("change", resize);
+    return () => viewport.removeEventListener("change", resize);
+  }, []);
+
+  useEffect(() => {
+    localStorage.setItem("lyo-theme", theme);
+  }, [theme]);
+  useEffect(() => {
+    localStorage.setItem("lyo-width", width);
+  }, [width]);
+
+  useEffect(() => {
+    const shortcut = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setPanel((value) => (value === "search" ? null : "search"));
+      }
+    };
+    const flush = () =>
+      safely(saves.current?.queue.flush() ?? Promise.resolve());
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") flush();
+    };
+    const onUnload = (event: BeforeUnloadEvent) => {
+      if (saves.current?.queue.pending) {
+        flush();
+        event.preventDefault();
+        event.returnValue = "";
+      }
+    };
+    const close = registerCloseGuard?.(async () => {
+      await saves.current?.queue.flush();
+    });
+    if (close) safely(close);
+    document.addEventListener("keydown", shortcut);
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("blur", flush);
+    window.addEventListener("beforeunload", onUnload);
+    return () => {
+      document.removeEventListener("keydown", shortcut);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("blur", flush);
+      window.removeEventListener("beforeunload", onUnload);
+      if (close) void close.then((unbind) => unbind()).catch(() => {});
+    };
+  }, [registerCloseGuard, safely]);
+
+  const saveBody = useCallback(
+    (bytes: Uint8Array) => {
+      if (saves.current?.docId === docId) saves.current?.queue.enqueue(bytes);
+    },
+    [docId],
+  );
+
+  const queryPages = useCallback(
+    (query: string) => bridge.searchPages(query, 20),
+    [bridge],
+  );
+
+  const queryMentionPages = useCallback(
+    async (query: string, heading?: string): Promise<MentionPage[]> => {
+      const found = query.trim()
+        ? await queryPages(query)
+        : await bridge.listRecent(8);
+      const pages = found.map(({ doc_id, title }) => ({
+        pageId: doc_id,
+        label: title || "未命名页面",
+      }));
+      if (heading === undefined) return pages;
+      const matches = await Promise.all(
+        pages.map(async (page) =>
+          (await bridge.extractOutline(page.pageId))
+            .filter((item) =>
+              item.title
+                .toLocaleLowerCase()
+                .includes(heading.toLocaleLowerCase()),
+            )
+            .map((item) => ({ ...page, heading: item.title })),
+        ),
+      );
+      return matches.flat();
+    },
+    [bridge, queryPages],
+  );
+
+  async function createPage(parentId: string | null) {
+    const id = await bridge.createPage(parentId, "未命名页面");
+    if (parentId)
+      setCollapsed((items) => {
+        const next = new Set(items);
+        next.delete(parentId);
+        return next;
+      });
+    await openPage(id);
+    document.getElementById("lyo-title")?.focus();
+  }
+
+  async function saveTitle() {
+    if (!docId || doc.meta.read_only) return;
+    const value = title.trim() || "未命名页面";
+    const previous = pages.find((page) => page.doc_id === docId)?.title;
+    if (previous !== value) {
+      await bridge.renamePage(docId, value);
+      await refresh();
+    }
+    if (active.current === docId)
+      setTitle((current) => (current === title ? value : current));
+  }
+
+  async function removePage(id: string) {
+    if (active.current === id) await saves.current?.queue.flush();
+    await bridge.softDeletePage(id);
+    setPageMenu(null);
+    if (active.current === id) {
+      active.current = null;
+      saves.current = null;
+      setDoc(null);
+      setCache(null);
+      setOutline([]);
+      setEditorOutline(null);
+      setLinks([]);
+    }
+    await refresh();
+  }
+
+  async function showHistory() {
+    if (!docId) return;
+    await saves.current?.queue.flush();
+    setSelectedRevision(null);
+    setDiff([]);
+    setRevisions(await bridge.listRevisions(docId));
+    setPanel("history");
+  }
+
+  async function restoreRevision() {
+    if (!docId || !selectedRevision || doc.meta.read_only) return;
+    await saves.current?.queue.flush();
+    ++transition.current;
+    active.current = null;
+    saves.current = null;
+    setDoc(null);
+    setCache(null);
+    try {
+      await bridge.restoreRevision(docId, selectedRevision);
+      setPanel(null);
+    } finally {
+      await openPage(docId);
+    }
+  }
+
+  const confirm = (operation: () => Promise<void>) => {
+    setBusy(true);
+    setError("");
+    safely(operation().finally(() => setBusy(false)));
+  };
+
+  const tree = useMemo(() => {
+    const byParent = new Map<string | null, PageEntry[]>();
+    const known = new Set(pages.map((item) => item.doc_id));
+    for (const page of pages) {
+      const key =
+        page.parent_id && known.has(page.parent_id) ? page.parent_id : null;
+      const siblings = byParent.get(key) ?? [];
+      siblings.push(page);
+      byParent.set(key, siblings);
+    }
+    return byParent;
+  }, [pages]);
+
+  const byId = new Map(pages.map((page) => [page.doc_id, page]));
+  const crumbs: PageEntry[] = [];
+  let ancestor = docId ? byId.get(docId) : undefined;
+  const seenCrumbs = new Set<string>();
+  while (ancestor && !seenCrumbs.has(ancestor.doc_id)) {
+    crumbs.unshift(ancestor);
+    seenCrumbs.add(ancestor.doc_id);
+    ancestor = ancestor.parent_id ? byId.get(ancestor.parent_id) : undefined;
+  }
+
+  function navRow(page: PageEntry) {
+    return (
+      <button
+        key={page.doc_id}
+        type="button"
+        className="lyo-nav-label"
+        aria-current={page.doc_id === docId ? "page" : undefined}
+        onClick={() => safely(openPage(page.doc_id))}
+      >
+        <span aria-hidden>{page.icon || "▤"}</span>
+        <span>{page.title}</span>
+      </button>
+    );
+  }
+
+  function treeRows(parent: string | null): ReactNode {
+    return tree.get(parent)?.map((page) => {
+      const id = page.doc_id;
+      const children = tree.get(id)?.length ?? 0;
+      const folded = collapsed.has(id);
+      return (
+        <li key={id}>
+          <div className="lyo-tree-row">
+            {children > 0 ? (
+              <button
+                type="button"
+                className="lyo-icon"
+                aria-expanded={!folded}
+                aria-label={`展开或折叠 ${page.title}`}
+                onClick={() =>
+                  setCollapsed((items) => {
+                    const next = new Set(items);
+                    if (!next.delete(id)) next.add(id);
+                    return next;
+                  })
+                }
+              >
+                {folded ? "›" : "⌄"}
+              </button>
+            ) : (
+              <span className="lyo-disclosure-spacer" />
+            )}
+            {navRow(page)}
+            <button
+              type="button"
+              className="lyo-icon lyo-tree-menu"
+              aria-label={`${page.title} 的页面操作`}
+              aria-expanded={pageMenu === id}
+              onClick={() => {
+                setPageMenu(pageMenu === id ? null : id);
+                setIconDraft(page.icon ?? "");
+              }}
+            >
+              ⋯
+            </button>
+          </div>
+          {pageMenu === id && (
+            <div className="lyo-page-actions">
+              <button type="button" onClick={() => safely(createPage(id))}>
+                新建子页面
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  safely(
+                    openPage(id).then(() =>
+                      document.getElementById("lyo-title")?.focus(),
+                    ),
+                  )
+                }
+              >
+                重命名
+              </button>
+              <button
+                type="button"
+                onClick={() => safely(bridge.togglePin(id).then(refresh))}
+              >
+                {page.pinned ? "取消置顶" : "置顶收藏"}
+              </button>
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  safely(
+                    bridge
+                      .setPageIcon(id, iconDraft.trim() || null)
+                      .then(refresh),
+                  );
+                }}
+              >
+                <input
+                  aria-label="页面图标"
+                  value={iconDraft}
+                  maxLength={12}
+                  onChange={(event) => setIconDraft(event.target.value)}
+                />
+                <button type="submit">保存图标</button>
+              </form>
+              <label>
+                移动到
+                <select
+                  aria-label="移动到"
+                  value={page.parent_id ?? ""}
+                  onChange={(event) => {
+                    const parentId = event.target.value || null;
+                    const siblingCount = pages.filter(
+                      (item) =>
+                        item.parent_id === parentId && item.doc_id !== id,
+                    ).length;
+                    safely(
+                      bridge.movePage(id, parentId, siblingCount).then(refresh),
+                    );
+                  }}
+                >
+                  <option value="">知识库根目录</option>
+                  {pages
+                    .filter((item) => item.doc_id !== id)
+                    .map((item) => (
+                      <option value={item.doc_id} key={item.doc_id}>
+                        {item.title}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <button type="button" onClick={() => safely(removePage(id))}>
+                移入回收站
+              </button>
+            </div>
+          )}
+          {children > 0 && !folded && <ul>{treeRows(id)}</ul>}
+        </li>
+      );
+    });
+  }
+
+  function selectHeading(index: number) {
+    const headings = editorRoot.current?.querySelectorAll(
+      ".ProseMirror :is(h1,h2,h3,h4)",
+    );
+    if (!headings) return;
+    Array.from(headings)
+      .filter((heading) => heading.textContent)
+      [index]?.scrollIntoView?.({ block: "start", behavior: "instant" });
+  }
+
+  const visibleOutline =
+    editorOutline?.map(({ level, text, position }) => ({
+      level,
+      title: text,
+      anchor_id: String(position),
+    })) ?? outline;
+  const syncLabel = status?.pending_outbox
+    ? `${status.pending_outbox} 条待同步`
+    : status?.sync_state === "synced"
+      ? "已同步"
+      : "离线";
+  const preview =
+    cache && (docId === cache.doc_id || (!doc && opening)) ? (
+      <StaticPage cache={cache} />
+    ) : null;
+
+  return (
+    <main
+      className="lyo-workspace"
+      data-theme={
+        theme === "dark" || (theme === "system" && dark) ? "dark" : "light"
+      }
+      data-left={left}
+      data-right={right}
+    >
+      <header className="lyo-top">
+        <div className="lyo-brand">
+          <button
+            className="lyo-icon"
+            type="button"
+            aria-label="切换页面导航"
+            aria-expanded={left}
+            onClick={() => {
+              setLeft(!left);
+              if (!widePreference()) setRight(false);
+            }}
+          >
+            ☰
+          </button>
+          <strong>Lyo</strong>
+        </div>
+        <nav className="lyo-breadcrumbs" aria-label="面包屑">
+          <span>知识库</span>
+          {crumbs.map((page) => (
+            <span key={page.doc_id}>
+              {" "}
+              <span aria-hidden>›</span>{" "}
+              <button
+                type="button"
+                onClick={() => safely(openPage(page.doc_id))}
+              >
+                {page.title}
+              </button>
+            </span>
+          ))}
+        </nav>
+        <div className="lyo-tools">
+          <button
+            type="button"
+            disabled={!doc}
+            onClick={() => safely(showHistory())}
+          >
+            历史版本
+          </button>
+          <select
+            aria-label="主题"
+            value={theme}
+            onChange={(event) => setTheme(event.target.value as Theme)}
+          >
+            <option value="system">跟随系统</option>
+            <option value="light">浅色</option>
+            <option value="dark">深色</option>
+          </select>
+          <button
+            type="button"
+            aria-pressed={width === "wide"}
+            onClick={() => setWidth(width === "wide" ? "standard" : "wide")}
+          >
+            {width === "wide" ? "标准宽度" : "全宽"}
+          </button>
+          <button
+            className="lyo-icon"
+            type="button"
+            aria-label="切换大纲与反链"
+            aria-expanded={right}
+            onClick={() => {
+              setRight(!right);
+              if (!widePreference()) setLeft(false);
+            }}
+          >
+            ◫
+          </button>
+        </div>
+      </header>
+      <div className="lyo-columns">
+        <nav className="lyo-left" aria-label="页面导航" hidden={!left}>
+          <button
+            className="lyo-search-button"
+            type="button"
+            onClick={() => setPanel("search")}
+          >
+            搜索页面 <kbd>⌘ K</kbd>
+          </button>
+          {pages.some((page) => page.pinned) && (
+            <section>
+              <h2>置顶收藏</h2>
+              {pages.filter((page) => page.pinned).map(navRow)}
+            </section>
+          )}
+          {recent.length > 0 && (
+            <section>
+              <h2>最近访问</h2>
+              {recent.map(navRow)}
+            </section>
+          )}
+          <section>
+            <div className="lyo-section-heading">
+              <h2>全部页面</h2>
+              <button
+                className="lyo-icon"
+                type="button"
+                aria-label="新建根页面"
+                onClick={() => safely(createPage(null))}
+              >
+                ＋
+              </button>
+            </div>
+            <ul className="lyo-tree">{treeRows(null)}</ul>
+          </section>
+          <button
+            type="button"
+            className="lyo-trash-button"
+            onClick={() => setPanel("trash")}
+          >
+            回收站{trash.length > 0 && ` (${trash.length})`}
+          </button>
+        </nav>
+        <article ref={editorRoot} className="lyo-document">
+          <div className="lyo-document-body" data-width={width}>
+            {error && (
+              <div className="lyo-notice" role="alert">
+                {error}{" "}
+                <button type="button" onClick={() => setError("")}>
+                  关闭提示
+                </button>
+              </div>
+            )}
+            {doc ? (
+              <>
+                <input
+                  id="lyo-title"
+                  aria-label="页面标题"
+                  className="lyo-title"
+                  value={title}
+                  readOnly={doc.meta.read_only}
+                  onChange={(event) => setTitle(event.target.value)}
+                  onBlur={() => safely(saveTitle())}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && !event.nativeEvent.isComposing)
+                      event.currentTarget.blur();
+                  }}
+                />
+                {doc.meta.read_only ? (
+                  <>
+                    <p className="lyo-notice">
+                      此页面使用新版文档格式。升级 Lyo 后可继续编辑。
+                    </p>
+                    <div className="lyo-static-page">{doc.meta.plain_text}</div>
+                  </>
+                ) : (
+                  <Suspense fallback={preview ?? <p>正在加载正文…</p>}>
+                    <Editor
+                      key={doc.session}
+                      docId={doc.meta.doc_id}
+                      initialSnapshot={doc.bytes}
+                      widthMode={width}
+                      onLocalUpdate={saveBody}
+                      onQueryPages={queryMentionPages}
+                      onOutlineChange={setEditorOutline}
+                    />
+                  </Suspense>
+                )}
+              </>
+            ) : (
+              (preview ??
+              (opening ? (
+                <p>正在打开知识库…</p>
+              ) : (
+                <div className="lyo-empty">
+                  <h1>你的知识库</h1>
+                  <button
+                    type="button"
+                    className="lyo-primary"
+                    onClick={() => safely(createPage(null))}
+                  >
+                    新建页面
+                  </button>
+                </div>
+              )))
+            )}
+          </div>
+        </article>
+        <aside
+          className="lyo-right"
+          aria-label="大纲与反向链接"
+          hidden={!right}
+        >
+          <section>
+            <h2>文档大纲</h2>
+            {visibleOutline.length ? (
+              <ol className="lyo-outline">
+                {visibleOutline.map((item, index) => (
+                  <li
+                    key={`${item.anchor_id}-${index}`}
+                    data-level={item.level}
+                  >
+                    <button type="button" onClick={() => selectHeading(index)}>
+                      {item.title}
+                    </button>
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <p className="lyo-muted">添加标题后可快速跳转。</p>
+            )}
+          </section>
+          <section>
+            <h2>反向链接</h2>
+            {links.length ? (
+              links.map((link) => (
+                <button
+                  className="lyo-link"
+                  type="button"
+                  key={`${link.source_doc_id}-${link.anchor}`}
+                  onClick={() => safely(openPage(link.source_doc_id))}
+                >
+                  <strong>{link.source_title}</strong>
+                  <span>{link.snippet}</span>
+                </button>
+              ))
+            ) : (
+              <p className="lyo-muted">暂无页面链接到这里。</p>
+            )}
+          </section>
+        </aside>
+        {(left || right) && (
+          <button
+            className="lyo-mobile-scrim"
+            type="button"
+            aria-label="关闭侧栏"
+            onClick={() => {
+              setLeft(false);
+              setRight(false);
+            }}
+          />
+        )}
+      </div>
+      <footer className="lyo-status">
+        <button type="button" onClick={() => setPanel("backup")}>
+          <span className="lyo-status-dot" />
+          {syncLabel}
+        </button>
+        <span>同步 {clock(status?.last_sync_at)}</span>
+        <span>快照 {clock(status?.last_snapshot_at)}</span>
+        <span>备份 {clock(status?.last_backup_at)}</span>
+      </footer>
+      {panel === "search" && (
+        <SearchDialog
+          search={queryPages}
+          recent={recent}
+          close={() => setPanel(null)}
+          select={(id) => {
+            setPanel(null);
+            safely(openPage(id));
+          }}
+        />
+      )}
+      {panel === "trash" && (
+        <Dialog label="回收站" drawer close={() => setPanel(null)}>
+          {trash.length ? (
+            trash.map((page) => (
+              <div className="lyo-record" key={page.doc_id}>
+                <div>
+                  <strong>{page.title}</strong>
+                  {page.edited_after_delete && (
+                    <span className="lyo-badge">删除后有修改</span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    safely(bridge.restorePage(page.doc_id).then(refresh))
+                  }
+                >
+                  恢复
+                </button>
+              </div>
+            ))
+          ) : (
+            <p className="lyo-muted">回收站为空。</p>
+          )}
+        </Dialog>
+      )}
+      {panel === "history" && docId && (
+        <Dialog label="历史版本" drawer close={() => setPanel(null)}>
+          <button
+            type="button"
+            disabled={doc.meta.read_only || busy}
+            onClick={() =>
+              confirm(async () => {
+                await saves.current?.queue.flush();
+                await bridge.createRevision(docId, "manual");
+                setRevisions(await bridge.listRevisions(docId));
+              })
+            }
+          >
+            创建版本
+          </button>
+          <ol className="lyo-revisions">
+            {revisions.map((rev) => (
+              <li key={rev.rev_id}>
+                <button
+                  type="button"
+                  aria-pressed={selectedRevision === rev.rev_id}
+                  onClick={() =>
+                    confirm(async () => {
+                      setDiff(await bridge.diffRevision(docId, rev.rev_id));
+                      setSelectedRevision(rev.rev_id);
+                    })
+                  }
+                  disabled={busy}
+                >
+                  {clock(rev.created_at)}{" "}
+                  <span>
+                    {rev.reason === "pre_restore"
+                      ? "恢复前"
+                      : rev.reason === "manual"
+                        ? "手动版本"
+                        : rev.reason}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ol>
+          {selectedRevision && (
+            <>
+              <h3>与当前正文对比</h3>
+              <div className="lyo-diff">
+                {diff.map(({ kind, text }, index) => (
+                  <p data-kind={kind} key={index}>
+                    <span aria-hidden="true">
+                      {kind === "added" ? "+" : kind === "removed" ? "−" : " "}
+                    </span>
+                    {text}
+                  </p>
+                ))}
+              </div>
+              <button
+                type="button"
+                disabled={doc.meta.read_only || busy}
+                className="lyo-primary"
+                onClick={() => confirm(restoreRevision)}
+              >
+                恢复此版本
+              </button>
+            </>
+          )}
+          {error && (
+            <p role="alert" className="lyo-notice">
+              {error}
+            </p>
+          )}
+        </Dialog>
+      )}
+      {panel === "backup" && (
+        <Dialog label="同步与备份" close={() => setPanel(null)}>
+          <dl className="lyo-status-details">
+            <dt>同步</dt>
+            <dd>{syncLabel}</dd>
+            <dt>最后同步</dt>
+            <dd>{clock(status?.last_sync_at)}</dd>
+            <dt>本地快照</dt>
+            <dd>{clock(status?.last_snapshot_at)}</dd>
+            <dt>Koofr 备份</dt>
+            <dd>{clock(status?.last_backup_at)}</dd>
+            <dt>VPS</dt>
+            <dd>{status?.vps_healthy ? "正常" : "未连接"}</dd>
+            <dt>设备</dt>
+            <dd>{status?.device_id}</dd>
+          </dl>
+          <button
+            disabled={busy}
+            type="button"
+            onClick={() =>
+              confirm(async () => {
+                await saves.current?.queue.flush();
+                await bridge.createLocalSnapshot();
+                await refresh();
+              })
+            }
+          >
+            立即本地快照
+          </button>
+          <form
+            className="lyo-backup-form"
+            onSubmit={(event: FormEvent<HTMLFormElement>) => {
+              event.preventDefault();
+              const fields = new FormData(event.currentTarget);
+              const form = event.currentTarget;
+              confirm(async () => {
+                await bridge.uploadSnapshotToKoofr({
+                  username: String(fields.get("username") ?? ""),
+                  password: String(fields.get("password") ?? ""),
+                });
+                form.reset();
+                await refresh();
+              });
+            }}
+          >
+            <label>
+              Koofr 用户名
+              <input
+                name="username"
+                type="email"
+                autoComplete="username"
+                required
+              />
+            </label>
+            <label>
+              Koofr 应用密码
+              <input
+                name="password"
+                type="password"
+                autoComplete="off"
+                required
+              />
+            </label>
+            <button
+              className="lyo-primary"
+              type="submit"
+              disabled={busy || status?.last_snapshot_at == null}
+            >
+              上传快照到 Koofr
+            </button>
+          </form>
+          {error && (
+            <p role="alert" className="lyo-notice">
+              {error}
+            </p>
+          )}
+        </Dialog>
+      )}
+    </main>
+  );
+}
+
+function Dialog({
+  label,
+  close,
+  children,
+  drawer = false,
+}: {
+  label: string;
+  close: () => void;
+  children: ReactNode;
+  drawer?: boolean;
+}) {
+  const id = useId();
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current;
+    if (dialog?.showModal) dialog.showModal();
+    else dialog?.setAttribute("open", "");
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      aria-labelledby={id}
+      className={drawer ? "lyo-dialog lyo-drawer" : "lyo-dialog"}
+      onCancel={(event) => {
+        event.preventDefault();
+        close();
+      }}
+    >
+      <header>
+        <h2 id={id}>{label}</h2>
+        <button
+          type="button"
+          className="lyo-icon"
+          aria-label="关闭"
+          onClick={close}
+        >
+          ×
+        </button>
+      </header>
+      <div className="lyo-dialog-body">{children}</div>
+    </dialog>
+  );
+}
+
+function SearchDialog({
+  search,
+  recent,
+  select,
+  close,
+}: {
+  search: (query: string) => Promise<SearchHit[]>;
+  recent: PageEntry[];
+  select: (id: string) => void;
+  close: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [selected, setSelected] = useState(0);
+  const [results, setResults] = useState<SearchHit[]>([]);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const listId = useId();
+  const term = query.trim();
+  const rows = term
+    ? results
+    : recent.map((page) => ({ ...page, snippet: "" }));
+
+  useEffect(() => {
+    input.current?.focus();
+  }, []);
+  useEffect(() => {
+    if (!term) return;
+    let current = true;
+    void search(term).then(
+      (results) => {
+        if (current) {
+          setResults(results);
+          setLoading(false);
+        }
+      },
+      (problem: unknown) => {
+        if (current) {
+          setError(String(problem));
+          setLoading(false);
+        }
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [search, term]);
+
+  return (
+    <Dialog label="搜索页面" close={close}>
+      <input
+        className="lyo-search-input"
+        ref={input}
+        aria-label="搜索关键词"
+        role="combobox"
+        aria-expanded="true"
+        aria-controls={listId}
+        aria-activedescendant={
+          rows[selected] ? `${listId}-${selected}` : undefined
+        }
+        value={query}
+        placeholder="输入标题或正文关键词"
+        onChange={(event) => {
+          setQuery(event.target.value);
+          setResults([]);
+          setError("");
+          setLoading(Boolean(event.target.value.trim()));
+          setSelected(0);
+        }}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return;
+          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            event.preventDefault();
+            if (!rows.length) return;
+            const change = event.key === "ArrowDown" ? 1 : -1;
+            const next = (selected + change + rows.length) % rows.length;
+            setSelected(next);
+            document
+              .getElementById(`${listId}-${next}`)
+              ?.scrollIntoView?.({ block: "nearest" });
+          }
+          if (event.key === "Enter") {
+            const row = rows[selected];
+            if (row) {
+              event.preventDefault();
+              select(row.doc_id);
+            }
+          }
+        }}
+      />
+      {!term && <h3>最近访问</h3>}
+      <div
+        role="listbox"
+        id={listId}
+        aria-label="搜索结果"
+        className="lyo-results"
+      >
+        {rows.map((row, index) => (
+          <div
+            key={row.doc_id}
+            id={`${listId}-${index}`}
+            role="option"
+            tabIndex={-1}
+            aria-selected={index === selected}
+          >
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={() => select(row.doc_id)}
+            >
+              <strong>{row.title}</strong>
+              {row.snippet && (
+                <span>
+                  <Highlight snippet={row.snippet} />
+                </span>
+              )}
+            </button>
+          </div>
+        ))}
+      </div>
+      {error ? (
+        <p role="alert">{error}</p>
+      ) : (
+        !rows.length && (
+          <p className="lyo-muted">
+            {loading
+              ? "正在搜索…"
+              : term
+                ? "没有匹配的页面。"
+                : "暂无最近访问。"}
+          </p>
+        )
+      )}
+    </Dialog>
+  );
+}

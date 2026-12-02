@@ -1,1 +1,1 @@
-{}
+{"main":{"identifier":"main","description":"Allow the local workspace to save before the window closes","local":true,"windows":["main"],"permissions":["core:event:default","core:window:allow-destroy"]}}

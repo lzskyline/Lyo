@@ -1,5 +1,10 @@
-import { type EditorState, Plugin } from "prosemirror-state";
-import type { EditorView } from "prosemirror-view";
+import {
+  type EditorState,
+  Plugin,
+  TextSelection,
+  type Transaction,
+} from "prosemirror-state";
+import { type MentionQuery, parseMentionQuery } from "./mentions";
 import { editorSchema } from "./schema";
 
 export type SlashMenuItem = {
@@ -128,14 +133,8 @@ export function applySlashCommand(
   state: EditorState,
   item: SlashMenuItem,
 ): EditorState {
-  const { $from } = state.selection;
-  const position = $from.before($from.depth);
-  const current = $from.node($from.depth);
-  const replacement = createSlashBlock(state, item);
-  if (!replacement) return state;
-  return state.apply(
-    state.tr.replaceWith(position, position + current.nodeSize, replacement),
-  );
+  const tr = slashTransaction(state, item);
+  return tr ? state.apply(tr) : state;
 }
 
 function createSlashBlock(
@@ -225,63 +224,151 @@ function createSlashBlock(
   return undefined;
 }
 
+export type MenuTrigger =
+  | { kind: "slash"; query: string; from: number; to: number }
+  | ({ kind: "mention"; from: number; to: number } & MentionQuery);
+
+export function editorMenuTrigger(state: EditorState): MenuTrigger | undefined {
+  const { $from, empty } = state.selection;
+  if (!empty || !$from.parent.isTextblock || $from.parent.type.spec.code)
+    return undefined;
+  const line = state.doc.textBetween($from.start(), $from.pos, "\0", "\0");
+  const slash = /(?:^|\s)(\/[^\s/\0]*)$/.exec(line)?.[1];
+  if (slash !== undefined)
+    return {
+      kind: "slash",
+      query: slash.slice(1),
+      from: $from.pos - slash.length,
+      to: $from.pos,
+    };
+  const token = /(?:^|\s)(@[^\s@[\]\0]*|\[\[[^[\]\0]*)$/.exec(line)?.[1];
+  const mention = token && parseMentionQuery(token);
+  if (mention)
+    return {
+      kind: "mention",
+      ...mention,
+      from: $from.pos - token.length,
+      to: $from.pos,
+    };
+  return undefined;
+}
+
+function slashTransaction(
+  state: EditorState,
+  item: SlashMenuItem,
+): Transaction | undefined {
+  const { $from, empty } = state.selection;
+  if (!empty || !$from.parent.isTextblock) return undefined;
+  const replacement = createSlashBlock(state, item);
+  if (!replacement) return undefined;
+  const trigger = editorMenuTrigger(state);
+  if (trigger?.kind === "mention") return undefined;
+  const tr = state.tr;
+  const blockStart = $from.before();
+  const blockEnd = $from.after();
+  const keepBlock =
+    trigger && (trigger.from !== $from.start() || trigger.to !== $from.end());
+  if (keepBlock) tr.delete(trigger.from, trigger.to);
+  const position = tr.mapping.map(keepBlock ? blockEnd : blockStart);
+  const end = keepBlock ? position : tr.mapping.map(blockEnd);
+  const $position = tr.doc.resolve(position);
+  if (
+    !$position.parent.canReplaceWith(
+      $position.index(),
+      $position.index() + Number(!keepBlock),
+      replacement.type,
+    )
+  )
+    return undefined;
+  const blocks = replacement.isAtom
+    ? [replacement, state.schema.nodes.paragraph.create()]
+    : replacement;
+  tr.replaceWith(position, end, blocks);
+  const cursor = position + (replacement.isAtom ? replacement.nodeSize : 0) + 1;
+  return tr.setSelection(TextSelection.near(tr.doc.resolve(cursor)));
+}
+
 export function executeSlashCommand(
   state: EditorState,
-  dispatch: (transaction: import("prosemirror-state").Transaction) => void,
+  dispatch: (transaction: Transaction) => void,
   commandId: string,
 ): boolean {
   const item = slashMenuItems.find(
     (candidate) =>
       candidate.type === commandId || candidate.label === commandId,
   );
-  if (!item) return false;
-  const { $from } = state.selection;
-  const position = $from.before($from.depth);
-  const current = $from.node($from.depth);
-  const replacement = createSlashBlock(state, item);
-  if (!replacement) return false;
-  const transaction = state.tr.replaceWith(
-    position,
-    position + current.nodeSize,
-    replacement,
-  );
-  if (!transaction.docChanged) return false;
+  const transaction = item && slashTransaction(state, item);
+  if (!transaction?.docChanged) return false;
   dispatch(transaction);
   return true;
 }
 
 export function createSlashMenuPlugin(
-  onOpen?: (query: string, items: SlashMenuItem[]) => void,
-  onMention?: (query: string, heading?: string) => void,
+  onChange: (trigger: MenuTrigger | undefined) => void,
+  onConfirm?: (trigger: MenuTrigger) => boolean,
 ): Plugin {
+  let active: MenuTrigger | undefined;
+  const close = () => {
+    if (!active) return;
+    active = undefined;
+    onChange(undefined);
+  };
+
   return new Plugin({
     props: {
-      handleTextInput(view: EditorView, from, _to, text) {
-        const line = view.state.doc.textBetween(
-          Math.max(0, from - 32),
-          from,
-          "\n",
-          "\n",
-        );
-        const mentionText = line + text;
-        const mentionAt = mentionText.lastIndexOf("@");
-        const mentionLink = mentionText.lastIndexOf("[[");
-        if (mentionAt >= 0 && mentionAt > mentionLink) {
-          const body = mentionText.slice(mentionAt + 1);
-          const [query, heading] = body.split("#", 2);
-          onMention?.(query ?? "", heading);
-        } else if (mentionLink >= 0) {
-          const body = mentionText.slice(mentionLink + 2);
-          const [query, heading] = body.split("#", 2);
-          onMention?.(query ?? "", heading);
-        }
-        const candidateLine = line + text;
-        const slashIndex = candidateLine.lastIndexOf("/");
-        if (slashIndex < 0) return false;
-        const query = candidateLine.slice(slashIndex + 1);
-        onOpen?.(query, filterSlashMenu(query));
-        return false;
+      handleKeyDown(view, event) {
+        if (
+          !active ||
+          view.composing ||
+          event.isComposing ||
+          event.keyCode === 229 ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.altKey ||
+          event.shiftKey
+        )
+          return false;
+        if (event.key === "Enter") return onConfirm?.(active) ?? false;
+        if (event.key !== "Escape") return false;
+        close();
+        return true;
       },
+      handleDOMEvents: {
+        compositionstart: () => {
+          close();
+          return false;
+        },
+      },
+    },
+    view() {
+      return {
+        update(view, previous) {
+          if (!view.editable || view.composing) {
+            close();
+            return;
+          }
+          if (view.state.doc.eq(previous.doc)) {
+            if (!view.state.selection.eq(previous.selection)) close();
+            return;
+          }
+          const trigger = editorMenuTrigger(view.state);
+          if (!trigger) {
+            close();
+            return;
+          }
+          if (
+            trigger.kind === active?.kind &&
+            trigger.from === active.from &&
+            trigger.to === active.to &&
+            trigger.query === active.query &&
+            (trigger.kind !== "mention" ||
+              (active.kind === "mention" && trigger.heading === active.heading))
+          )
+            return;
+          active = trigger;
+          onChange(active);
+        },
+      };
     },
   });
 }

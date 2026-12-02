@@ -1,0 +1,468 @@
+import type {
+  Backlink,
+  DiffBlock,
+  FirstPaintCache,
+  KoofrCredentials,
+  LyoHostBridge,
+  OutlineItem,
+  PageEntry,
+  Revision,
+  SearchHit,
+  UpdateOrigin,
+  VaultStatus,
+} from "./index";
+
+type Frontier = { peer: `${number}`; counter: number };
+
+interface DocumentReplica {
+  export(options: { mode: "snapshot" }): Uint8Array;
+  import(bytes: Uint8Array): unknown;
+  toJSON(): unknown;
+  getMap(name: string): unknown;
+  frontiers(): Frontier[];
+  revertTo(frontiers: Frontier[]): void;
+}
+
+type StoredPage = {
+  entry: PageEntry;
+  bytes: Uint8Array;
+  revisions: Array<{ info: Revision; bytes: Uint8Array }>;
+};
+
+type JsonObject = Record<string, unknown>;
+function object(value: unknown): JsonObject | undefined {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as JsonObject)
+    : undefined;
+}
+
+function children(value: unknown): unknown[] {
+  const items = object(value)?.children ?? object(value)?.content;
+  return Array.isArray(items) ? items : [];
+}
+
+function textOf(value: unknown): string {
+  if (typeof value === "string") return value;
+  const text = object(value)?.text;
+  return typeof text === "string" ? text : children(value).map(textOf).join("");
+}
+
+function project(document: DocumentReplica) {
+  const roots = object(document.toJSON());
+  const blocks = children(roots?.doc);
+  const legacy = roots?.content ?? roots?.text;
+  const lines =
+    typeof legacy === "string" ? legacy.split(/\r?\n/) : blocks.map(textOf);
+  return { blocks, lines: lines.filter(Boolean), text: lines.join("\n") };
+}
+
+function diff(before: string[], after: string[]): DiffBlock[] {
+  let previous = 0;
+  const result: DiffBlock[] = [];
+  for (const text of after) {
+    const index = before.indexOf(text, previous);
+    if (index < 0) {
+      result.push({ kind: "added", text });
+      continue;
+    }
+    for (const removed of before.slice(previous, index))
+      result.push({ kind: "removed", text: removed });
+    result.push({ kind: "unchanged", text });
+    previous = index + 1;
+  }
+  for (const text of before.slice(previous))
+    result.push({ kind: "removed", text });
+  return result;
+}
+
+export class InMemoryHostBridge implements LyoHostBridge {
+  private readonly pages = new Map<string, StoredPage>();
+  private readonly order: string[] = [];
+  private readonly batches = new Set<string>();
+  private readonly deviceId = crypto.randomUUID();
+  private pending = 0;
+  private cache: FirstPaintCache | null = null;
+  private snapshotAt: number | null = null;
+  private backupAt: number | null = null;
+
+  constructor(
+    private readonly createReplica: () => DocumentReplica,
+    private readonly clock: () => number = Date.now,
+  ) {}
+
+  async healthPing() {
+    return { ok: true };
+  }
+
+  async listPages() {
+    return this.entries().filter((page) => page.deleted_at === null);
+  }
+
+  async listTrash() {
+    return this.entries().filter((page) => page.deleted_at !== null);
+  }
+
+  async listRecent(limit: number) {
+    return (await this.listPages())
+      .filter((page) => page.opened_at !== null)
+      .sort((left, right) => (right.opened_at ?? 0) - (left.opened_at ?? 0))
+      .slice(0, limit);
+  }
+
+  async createPage(parentId: string | null, title: string) {
+    this.requireParent(parentId);
+    const id = crypto.randomUUID();
+    this.pages.set(id, {
+      bytes: this.createReplica().export({ mode: "snapshot" }),
+      revisions: [],
+      entry: {
+        node_id: id,
+        doc_id: id,
+        parent_id: parentId,
+        title,
+        icon: null,
+        pinned: false,
+        deleted_at: null,
+        edited_after_delete: false,
+        opened_at: null,
+        updated_at: this.clock(),
+      },
+    });
+    this.order.push(id);
+    this.pending += 2;
+    return id;
+  }
+
+  async renamePage(docId: string, title: string) {
+    this.change(docId, { title });
+  }
+  async setPageIcon(docId: string, icon: string | null) {
+    this.change(docId, { icon });
+  }
+
+  async movePage(docId: string, parentId: string | null, index: number) {
+    this.requireParent(parentId);
+    for (
+      let ancestor = parentId;
+      ancestor;
+      ancestor = this.page(ancestor).entry.parent_id
+    ) {
+      if (ancestor === docId) throw new Error("页面不能移动到其下级");
+    }
+    const siblings = this.entries().filter(
+      (page) => page.parent_id === parentId && page.doc_id !== docId,
+    );
+    const next = siblings[index];
+    const previous = siblings.at(-1);
+    this.change(docId, { parent_id: parentId });
+    this.order.splice(this.order.indexOf(docId), 1);
+    const offset = next
+      ? this.order.indexOf(next.doc_id)
+      : previous
+        ? this.order.indexOf(previous.doc_id) + 1
+        : this.order.length;
+    this.order.splice(offset, 0, docId);
+  }
+
+  async togglePin(docId: string) {
+    const pinned = !this.page(docId).entry.pinned;
+    this.change(docId, { pinned });
+    return pinned;
+  }
+
+  async recordPageOpened(docId: string) {
+    this.page(docId).entry.opened_at = this.clock();
+  }
+
+  async softDeletePage(docId: string) {
+    this.change(docId, {
+      deleted_at: this.clock(),
+      edited_after_delete: false,
+    });
+  }
+
+  async restorePage(docId: string) {
+    this.change(docId, { deleted_at: null, edited_after_delete: false });
+  }
+
+  async purgeExpiredTrash(retentionDays: number) {
+    const cutoff = this.clock() - retentionDays * 86400000;
+    const removed = (await this.listTrash()).filter(
+      (page) => (page.deleted_at ?? Infinity) <= cutoff,
+    );
+    for (const { doc_id } of removed) {
+      this.pages.delete(doc_id);
+      this.order.splice(this.order.indexOf(doc_id), 1);
+    }
+    if (removed.length) this.pending += 2;
+    return removed.map((page) => page.doc_id);
+  }
+
+  async getDocumentMeta(docId: string) {
+    const page = this.page(docId);
+    return {
+      doc_id: docId,
+      title: page.entry.title,
+      icon: page.entry.icon,
+      schema_version: 1,
+      read_only: false,
+      plain_text: project(this.replica(page.bytes)).text,
+    };
+  }
+
+  async loadDocumentSnapshotBytes(docId: string) {
+    return this.page(docId).bytes.slice();
+  }
+
+  async applyDocumentUpdateBytes(
+    docId: string,
+    bytes: Uint8Array,
+    batchId: string,
+    _origin: UpdateOrigin,
+  ) {
+    const page = this.page(docId);
+    const key = JSON.stringify([docId, batchId]);
+    if (this.batches.has(key)) return;
+    const replica = this.replica(page.bytes);
+    replica.import(bytes);
+    page.bytes = replica.export({ mode: "snapshot" });
+    this.batches.add(key);
+    this.change(docId, { edited_after_delete: page.entry.deleted_at !== null });
+  }
+
+  async searchPages(query: string, limit: number) {
+    const term = query.trim().toLowerCase();
+    if (!term) return [];
+    const matches: SearchHit[] = [];
+    for (const page of await this.listPages()) {
+      const body = project(this.replica(this.page(page.doc_id).bytes)).text;
+      const titleMatch = page.title.toLowerCase().includes(term);
+      const start = body.toLowerCase().indexOf(term);
+      if (!titleMatch && start < 0) continue;
+      const source = start >= 0 ? body : page.title;
+      const offset =
+        start >= 0 ? start : page.title.toLowerCase().indexOf(term);
+      const snippet =
+        source.slice(Math.max(0, offset - 35), offset) +
+        "<b>" +
+        source.slice(offset, offset + term.length) +
+        "</b>" +
+        source.slice(offset + term.length, offset + term.length + 65);
+      matches.push({
+        doc_id: page.doc_id,
+        title: page.title,
+        snippet,
+        score: (titleMatch ? 5 : 0) + (start >= 0 ? 1 : 0),
+        opened_at: page.opened_at,
+        deleted_at: null,
+      });
+    }
+    return matches
+      .sort(
+        (left, right) =>
+          (right.score ?? 0) - (left.score ?? 0) ||
+          (right.opened_at ?? 0) - (left.opened_at ?? 0),
+      )
+      .slice(0, limit);
+  }
+
+  async listBacklinks(docId: string) {
+    const links: Backlink[] = [];
+    for (const source of await this.listPages()) {
+      const document = this.replica(this.page(source.doc_id).bytes);
+      const { blocks, lines } = project(document);
+      const matchingText = lines.find((line) =>
+        [...line.matchAll(/\[\[([^\]#|]+)/g)].some(
+          (match) => match[1] === docId,
+        ),
+      );
+      const matchingBlock = blocks.find((block) => mentions(block, docId));
+      const mark = mentionFromContainer(document.getMap("doc"), docId);
+      const snippet =
+        matchingText ?? (matchingBlock ? textOf(matchingBlock) : mark?.text);
+      if (snippet !== undefined)
+        links.push({
+          source_doc_id: source.doc_id,
+          source_title: source.title,
+          anchor: mark?.anchor ?? docId,
+          context: snippet,
+          snippet,
+        });
+    }
+    return links;
+  }
+
+  async extractOutline(docId: string) {
+    const { blocks, lines } = project(this.replica(this.page(docId).bytes));
+    const result: OutlineItem[] = [];
+    const add = (level: number, title: string) => {
+      if (level >= 1 && level <= 4 && title)
+        result.push({ level, title, anchor_id: `heading-${result.length}` });
+    };
+    function visit(block: unknown) {
+      const node = object(block);
+      if (node?.nodeName === "heading")
+        add(Number(object(node.attributes)?.level ?? 1), textOf(block));
+      for (const child of children(block)) visit(child);
+    }
+    for (const block of blocks) visit(block);
+    if (!blocks.length) {
+      for (const line of lines) {
+        const heading = /^(#{1,4})\s+(.+)$/.exec(line);
+        if (heading?.[1] && heading[2]) add(heading[1].length, heading[2]);
+      }
+    }
+    return result;
+  }
+
+  async listRevisions(docId: string) {
+    return this.page(docId).revisions.map(({ info }) => ({ ...info }));
+  }
+
+  async createRevision(docId: string, reason: string) {
+    const page = this.page(docId);
+    const revId = crypto.randomUUID();
+    page.revisions.unshift({
+      bytes: page.bytes.slice(),
+      info: {
+        rev_id: revId,
+        doc_id: docId,
+        reason,
+        title: page.entry.title,
+        created_at: this.clock(),
+      },
+    });
+    return revId;
+  }
+
+  async restoreRevision(docId: string, revisionId: string) {
+    const current = this.replica(this.page(docId).bytes);
+    current.revertTo(
+      this.replica(this.revision(docId, revisionId).bytes).frontiers(),
+    );
+    await this.createRevision(docId, "pre_restore");
+    const batchId = crypto.randomUUID();
+    await this.applyDocumentUpdateBytes(
+      docId,
+      current.export({ mode: "snapshot" }),
+      batchId,
+      "restore",
+    );
+    return batchId;
+  }
+
+  async diffRevision(docId: string, revisionId: string) {
+    const previous = this.revision(docId, revisionId).bytes;
+    return diff(
+      project(this.replica(previous)).lines,
+      project(this.replica(this.page(docId).bytes)).lines,
+    );
+  }
+
+  async createLocalSnapshot() {
+    this.snapshotAt = this.clock();
+  }
+
+  async getVaultStatus(): Promise<VaultStatus> {
+    return {
+      sync_state: this.pending ? "pending" : "synced",
+      pending_outbox: this.pending,
+      last_sync_at: null,
+      last_snapshot_at: this.snapshotAt,
+      last_backup_at: this.backupAt,
+      vps_healthy: false,
+      koofr_healthy: this.backupAt !== null,
+      device_id: this.deviceId,
+      page_count: this.pages.size,
+      trash_count: (await this.listTrash()).length,
+    };
+  }
+
+  async uploadSnapshotToKoofr(credentials: KoofrCredentials) {
+    if (this.snapshotAt === null) throw new Error("请先创建本地快照");
+    if (!credentials.username.trim() || !credentials.password)
+      throw new Error("请输入 Koofr 用户名和应用密码");
+    this.backupAt = this.clock();
+  }
+
+  async saveFirstPaintCache(cache: FirstPaintCache) {
+    this.cache = { ...cache };
+  }
+  async loadFirstPaintCache() {
+    return this.cache ? { ...this.cache } : null;
+  }
+
+  private entries() {
+    return this.order.map((id) => ({ ...this.page(id).entry }));
+  }
+  private page(id: string) {
+    const page = this.pages.get(id);
+    if (!page) throw new Error("页面不存在");
+    return page;
+  }
+  private revision(docId: string, revisionId: string) {
+    const revision = this.page(docId).revisions.find(
+      ({ info }) => info.rev_id === revisionId,
+    );
+    if (!revision) throw new Error("版本不存在");
+    return revision;
+  }
+  private requireParent(parentId: string | null) {
+    if (parentId && this.page(parentId).entry.deleted_at !== null)
+      throw new Error("上级页面在回收站");
+  }
+  private change(id: string, changes: Partial<PageEntry>) {
+    Object.assign(this.page(id).entry, changes, { updated_at: this.clock() });
+    this.pending += 2;
+  }
+  private replica(bytes: Uint8Array) {
+    const replica = this.createReplica();
+    replica.import(bytes);
+    return replica;
+  }
+}
+
+function mentions(value: unknown, docId: string): boolean {
+  const node = object(value);
+  if (!node) return false;
+  const attrs = object(node.attributes) ?? object(node.attrs);
+  if (
+    (node.nodeName === "page_mention" || node.type === "page_mention") &&
+    (attrs?.doc_id === docId || attrs?.docId === docId)
+  )
+    return true;
+  return children(node).some((child) => mentions(child, docId));
+}
+
+function mentionFromContainer(
+  value: unknown,
+  docId: string,
+): { text: string; anchor: string } | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  if ("toDelta" in value && typeof value.toDelta === "function") {
+    const delta: unknown = value.toDelta();
+    if (Array.isArray(delta)) {
+      for (const part of delta) {
+        const chunk = object(part);
+        const mention = object(object(chunk?.attributes)?.page_mention);
+        if (mention?.page_id === docId && typeof chunk?.insert === "string") {
+          return {
+            text: chunk.insert,
+            anchor: String(mention.anchor ?? mention.label ?? docId),
+          };
+        }
+      }
+    }
+  }
+  if ("get" in value && typeof value.get === "function") {
+    if ("length" in value && typeof value.length === "number") {
+      for (let index = 0; index < value.length; index += 1) {
+        const result = mentionFromContainer(value.get(index), docId);
+        if (result) return result;
+      }
+    } else {
+      return mentionFromContainer(value.get("children"), docId);
+    }
+  }
+  return undefined;
+}

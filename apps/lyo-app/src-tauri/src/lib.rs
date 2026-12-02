@@ -1,27 +1,630 @@
+use std::env;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use lyo_core::VaultStorage;
+use serde::{Deserialize, Serialize};
 use specta::{specta, Type};
-use std::sync::Arc;
+use tauri::{AppHandle, Manager, State};
 use tauri_specta::{CollectedCommands, Commands};
 
-#[derive(Debug, Clone, serde::Serialize, Type)]
-pub struct HealthResponse {
-    pub ok: bool,
+mod webdav;
+
+type CommandResult<T> = Result<T, String>;
+
+struct AppPaths {
+    snapshots: PathBuf,
+    first_paint: PathBuf,
 }
 
+struct AppState {
+    vault: Mutex<VaultStorage>,
+    paths: AppPaths,
+}
+
+impl AppState {
+    fn open(root: PathBuf) -> CommandResult<Self> {
+        let snapshots = root.join("snapshots");
+        let cache = root.join("cache");
+        for path in [&snapshots, &cache, &root.join("blobs")] {
+            fs::create_dir_all(path).map_err(|_| "无法初始化资料库目录")?;
+        }
+        Ok(Self {
+            vault: Mutex::new(VaultStorage::open(&root.join("lyo.db")).map_err(command_error)?),
+            paths: AppPaths {
+                snapshots,
+                first_paint: cache.join("first-paint.json"),
+            },
+        })
+    }
+
+    fn with_vault<T>(
+        &self,
+        operation: impl FnOnce(&VaultStorage) -> lyo_core::Result<T>,
+    ) -> CommandResult<T> {
+        let vault = self.vault.lock().map_err(|_| "资料库暂不可用")?;
+        operation(&vault).map_err(command_error)
+    }
+}
+
+fn command_error(error: lyo_core::CoreError) -> String {
+    error.to_string()
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|time| i64::try_from(time.as_millis()).ok())
+        .unwrap_or_default()
+}
+
+#[derive(Serialize, Type)]
+struct HealthResponse {
+    ok: bool,
+}
+
+#[derive(Serialize, Type)]
+struct DocumentMeta {
+    doc_id: String,
+    title: String,
+    icon: Option<String>,
+    schema_version: u32,
+    read_only: bool,
+    plain_text: String,
+}
+
+#[derive(Deserialize, Serialize, Type)]
+struct FirstPaintCache {
+    doc_id: String,
+    html: String,
+}
+
+#[derive(Deserialize, Type)]
+struct KoofrCredentials {
+    username: String,
+    password: String,
+}
+
+#[derive(Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+enum DiffKind {
+    Added,
+    Removed,
+    Unchanged,
+}
+
+#[derive(Serialize, Type)]
+struct PageEntry {
+    node_id: String,
+    doc_id: String,
+    parent_id: Option<String>,
+    title: String,
+    icon: Option<String>,
+    pinned: bool,
+    deleted_at: Option<i64>,
+    edited_after_delete: bool,
+    opened_at: Option<i64>,
+    updated_at: i64,
+}
+
+impl From<lyo_core::PageEntry> for PageEntry {
+    fn from(source: lyo_core::PageEntry) -> Self {
+        Self {
+            node_id: source.node_id,
+            doc_id: source.doc_id,
+            parent_id: source.parent_id,
+            title: source.title,
+            icon: source.icon,
+            pinned: source.pinned,
+            deleted_at: source.deleted_at,
+            edited_after_delete: source.edited_after_delete,
+            opened_at: source.opened_at,
+            updated_at: source.updated_at,
+        }
+    }
+}
+
+#[derive(Serialize, Type)]
+struct SearchHit {
+    doc_id: String,
+    title: String,
+    snippet: String,
+    score: f64,
+    opened_at: Option<i64>,
+    deleted_at: Option<i64>,
+}
+
+impl From<lyo_core::PageSearchHit> for SearchHit {
+    fn from(source: lyo_core::PageSearchHit) -> Self {
+        Self {
+            doc_id: source.doc_id,
+            title: source.title,
+            snippet: source.snippet,
+            score: source.score,
+            opened_at: source.opened_at,
+            deleted_at: source.deleted_at,
+        }
+    }
+}
+
+#[derive(Serialize, Type)]
+struct Backlink {
+    source_doc_id: String,
+    source_title: String,
+    anchor: String,
+    context: String,
+    snippet: String,
+}
+
+impl From<lyo_core::BacklinkEntry> for Backlink {
+    fn from(source: lyo_core::BacklinkEntry) -> Self {
+        Self {
+            source_doc_id: source.source_doc_id,
+            source_title: source.source_title,
+            anchor: source.anchor,
+            context: source.context,
+            snippet: source.snippet,
+        }
+    }
+}
+
+#[derive(Serialize, Type)]
+struct OutlineItem {
+    level: u8,
+    title: String,
+    anchor_id: String,
+}
+
+impl From<lyo_core::OutlineItem> for OutlineItem {
+    fn from(source: lyo_core::OutlineItem) -> Self {
+        Self {
+            level: source.level,
+            title: source.title,
+            anchor_id: source.anchor_id,
+        }
+    }
+}
+
+#[derive(Serialize, Type)]
+struct Revision {
+    rev_id: String,
+    doc_id: String,
+    reason: String,
+    title: String,
+    created_at: i64,
+}
+
+impl From<lyo_core::RevisionRecord> for Revision {
+    fn from(source: lyo_core::RevisionRecord) -> Self {
+        Self {
+            rev_id: source.rev_id,
+            doc_id: source.doc_id,
+            reason: source.reason,
+            title: source.title,
+            created_at: source.created_at,
+        }
+    }
+}
+
+#[derive(Serialize, Type)]
+struct DiffBlock {
+    kind: DiffKind,
+    text: String,
+}
+
+impl From<lyo_core::DiffBlock> for DiffBlock {
+    fn from(source: lyo_core::DiffBlock) -> Self {
+        Self {
+            kind: match source.kind {
+                lyo_core::DiffKind::Added => DiffKind::Added,
+                lyo_core::DiffKind::Removed => DiffKind::Removed,
+                lyo_core::DiffKind::Unchanged => DiffKind::Unchanged,
+            },
+            text: source.text,
+        }
+    }
+}
+
+#[derive(Serialize, Type)]
+struct VaultStatus {
+    sync_state: String,
+    pending_outbox: i64,
+    last_sync_at: Option<i64>,
+    last_snapshot_at: Option<i64>,
+    last_backup_at: Option<i64>,
+    vps_healthy: bool,
+    koofr_healthy: bool,
+    device_id: String,
+    page_count: i64,
+    trash_count: i64,
+}
+
+impl From<lyo_core::VaultStatus> for VaultStatus {
+    fn from(source: lyo_core::VaultStatus) -> Self {
+        Self {
+            sync_state: source.sync_state,
+            pending_outbox: source.pending_outbox,
+            last_sync_at: source.last_sync_at,
+            last_snapshot_at: source.last_snapshot_at,
+            last_backup_at: source.last_backup_at,
+            vps_healthy: source.vps_healthy,
+            koofr_healthy: source.koofr_healthy,
+            device_id: source.device_id,
+            page_count: source.page_count,
+            trash_count: source.trash_count,
+        }
+    }
+}
+
+#[tauri::command]
 #[specta]
 fn health_ping() -> HealthResponse {
     HealthResponse { ok: true }
 }
 
-#[tauri::command(rename = "health_ping")]
-fn health_ping_command() -> HealthResponse {
-    health_ping()
+#[tauri::command]
+#[specta]
+fn list_pages(state: State<'_, AppState>) -> CommandResult<Vec<PageEntry>> {
+    state.with_vault(|vault| {
+        vault
+            .list_tree()
+            .map(|items| items.into_iter().map(Into::into).collect())
+    })
+}
+
+#[tauri::command]
+#[specta]
+fn list_trash(state: State<'_, AppState>) -> CommandResult<Vec<PageEntry>> {
+    state.with_vault(|vault| {
+        vault
+            .list_trash()
+            .map(|items| items.into_iter().map(Into::into).collect())
+    })
+}
+
+#[tauri::command]
+#[specta]
+fn list_recent(state: State<'_, AppState>, limit: u32) -> CommandResult<Vec<PageEntry>> {
+    state.with_vault(|vault| {
+        vault
+            .list_recent(limit as usize)
+            .map(|items| items.into_iter().map(Into::into).collect())
+    })
+}
+
+#[tauri::command]
+#[specta]
+fn create_page(
+    state: State<'_, AppState>,
+    parent_id: Option<String>,
+    title: String,
+) -> CommandResult<String> {
+    state.with_vault(|vault| vault.create_page(parent_id.as_deref(), &title))
+}
+
+#[tauri::command]
+#[specta]
+fn rename_page(state: State<'_, AppState>, doc_id: String, title: String) -> CommandResult<()> {
+    state.with_vault(|vault| vault.rename_page(&doc_id, &title))
+}
+
+#[tauri::command]
+#[specta]
+fn set_page_icon(
+    state: State<'_, AppState>,
+    doc_id: String,
+    icon: Option<String>,
+) -> CommandResult<()> {
+    state.with_vault(|vault| vault.set_page_icon(&doc_id, icon.as_deref()))
+}
+
+#[tauri::command]
+#[specta]
+fn move_page(
+    state: State<'_, AppState>,
+    doc_id: String,
+    parent_id: Option<String>,
+    index: u32,
+) -> CommandResult<()> {
+    state.with_vault(|vault| vault.move_page(&doc_id, parent_id.as_deref(), index as usize))
+}
+
+#[tauri::command]
+#[specta]
+fn toggle_pin(state: State<'_, AppState>, doc_id: String) -> CommandResult<bool> {
+    state.with_vault(|vault| vault.toggle_pin(&doc_id))
+}
+
+#[tauri::command]
+#[specta]
+fn record_page_opened(state: State<'_, AppState>, doc_id: String) -> CommandResult<()> {
+    state.with_vault(|vault| vault.record_page_opened(&doc_id, now_ms()))
+}
+
+#[tauri::command]
+#[specta]
+fn soft_delete_page(state: State<'_, AppState>, doc_id: String) -> CommandResult<()> {
+    state.with_vault(|vault| vault.soft_delete_page(&doc_id, now_ms()))
+}
+
+#[tauri::command]
+#[specta]
+fn restore_page(state: State<'_, AppState>, doc_id: String) -> CommandResult<()> {
+    state.with_vault(|vault| vault.restore_page(&doc_id))
+}
+
+#[tauri::command]
+#[specta]
+fn purge_expired_trash(
+    state: State<'_, AppState>,
+    retention_days: u32,
+) -> CommandResult<Vec<String>> {
+    state.with_vault(|vault| vault.purge_expired_trash(now_ms(), i64::from(retention_days)))
+}
+
+#[tauri::command]
+#[specta]
+fn get_document_meta(state: State<'_, AppState>, doc_id: String) -> CommandResult<DocumentMeta> {
+    state.with_vault(|vault| {
+        let document = vault.load_document_state(&doc_id)?;
+        let plain_text = vault.document_plain_text(&doc_id)?;
+        let page = vault
+            .list_tree()?
+            .into_iter()
+            .find(|page| page.doc_id == doc_id)
+            .ok_or(lyo_core::CoreError::NotFound)?;
+        Ok(DocumentMeta {
+            doc_id,
+            title: page.title,
+            icon: page.icon,
+            schema_version: document.schema_version,
+            read_only: document.read_only,
+            plain_text,
+        })
+    })
+}
+
+#[tauri::command]
+#[specta]
+fn search_pages(
+    state: State<'_, AppState>,
+    query: String,
+    limit: u32,
+) -> CommandResult<Vec<SearchHit>> {
+    state.with_vault(|vault| {
+        vault
+            .search_pages(&query, limit as usize, false)
+            .map(|items| items.into_iter().map(Into::into).collect())
+    })
+}
+
+#[tauri::command]
+#[specta]
+fn list_backlinks(state: State<'_, AppState>, doc_id: String) -> CommandResult<Vec<Backlink>> {
+    state.with_vault(|vault| {
+        vault
+            .list_backlinks(&doc_id)
+            .map(|items| items.into_iter().map(Into::into).collect())
+    })
+}
+
+#[tauri::command]
+#[specta]
+fn extract_outline(state: State<'_, AppState>, doc_id: String) -> CommandResult<Vec<OutlineItem>> {
+    state.with_vault(|vault| {
+        vault
+            .extract_outline(&doc_id)
+            .map(|items| items.into_iter().map(Into::into).collect())
+    })
+}
+
+#[tauri::command]
+#[specta]
+fn list_revisions(state: State<'_, AppState>, doc_id: String) -> CommandResult<Vec<Revision>> {
+    state.with_vault(|vault| {
+        vault
+            .list_revisions(&doc_id)
+            .map(|items| items.into_iter().map(Into::into).collect())
+    })
+}
+
+#[tauri::command]
+#[specta]
+fn create_revision(
+    state: State<'_, AppState>,
+    doc_id: String,
+    reason: String,
+) -> CommandResult<String> {
+    state.with_vault(|vault| vault.create_revision(&doc_id, &reason))
+}
+
+#[tauri::command]
+#[specta]
+fn restore_revision(
+    state: State<'_, AppState>,
+    doc_id: String,
+    rev_id: String,
+) -> CommandResult<String> {
+    state.with_vault(|vault| vault.restore_revision(&doc_id, &rev_id))
+}
+
+#[tauri::command]
+#[specta]
+fn diff_revision(
+    state: State<'_, AppState>,
+    doc_id: String,
+    rev_id: String,
+) -> CommandResult<Vec<DiffBlock>> {
+    state.with_vault(|vault| {
+        vault
+            .diff_revision(&doc_id, &rev_id)
+            .map(|items| items.into_iter().map(Into::into).collect())
+    })
+}
+
+#[tauri::command]
+#[specta]
+async fn create_local_snapshot(app: AppHandle) -> CommandResult<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        state.with_vault(|vault| {
+            vault
+                .create_local_snapshot(&state.paths.snapshots, now_ms())
+                .map(|_| ())
+        })
+    })
+    .await
+    .map_err(|_| "本地快照任务中断")?
+}
+
+#[tauri::command]
+#[specta]
+fn get_vault_status(state: State<'_, AppState>) -> CommandResult<VaultStatus> {
+    state.with_vault(|vault| vault.vault_status().map(Into::into))
+}
+
+#[tauri::command]
+#[specta]
+async fn upload_snapshot_to_koofr(
+    app: AppHandle,
+    credentials: KoofrCredentials,
+) -> CommandResult<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let mut sink = webdav::HttpWebDavSink::new(credentials)?;
+        let status = state.with_vault(VaultStorage::vault_status)?;
+        let timestamp = status.last_snapshot_at.ok_or("请先创建本地快照")?;
+        let snapshot = state
+            .paths
+            .snapshots
+            .join(format!("lyo-{timestamp}.db.zst"));
+        let upload = lyo_core::backup::prepare_snapshot_upload(&snapshot, &status.device_id)
+            .map_err(command_error)?;
+        upload.publish(&mut sink).map_err(command_error)?;
+        state.with_vault(|vault| vault.record_successful_backup(now_ms()))
+    })
+    .await
+    .map_err(|_| "Koofr 备份任务中断")?
+}
+
+#[tauri::command]
+#[specta]
+fn save_first_paint_cache(state: State<'_, AppState>, cache: FirstPaintCache) -> CommandResult<()> {
+    let bytes = serde_json::to_vec(&cache).map_err(|_| "无法编码首屏缓存")?;
+    let _vault = state.vault.lock().map_err(|_| "资料库暂不可用")?;
+    let temporary = state.paths.first_paint.with_extension("tmp");
+    fs::write(&temporary, bytes)
+        .and_then(|()| fs::rename(&temporary, &state.paths.first_paint))
+        .map_err(|_| String::from("无法保存首屏缓存"))
+}
+
+#[tauri::command]
+#[specta]
+fn load_first_paint_cache(state: State<'_, AppState>) -> CommandResult<Option<FirstPaintCache>> {
+    match fs::read(&state.paths.first_paint) {
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes).ok()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(String::from("无法读取首屏缓存")),
+    }
+}
+
+#[tauri::command]
+fn load_document_snapshot_bytes(
+    state: State<'_, AppState>,
+    doc_id: String,
+) -> CommandResult<tauri::ipc::Response> {
+    state.with_vault(|vault| {
+        vault
+            .load_document_state(&doc_id)
+            .map(|document| tauri::ipc::Response::new(document.snapshot))
+    })
+}
+
+#[tauri::command]
+fn apply_document_update_bytes(
+    state: State<'_, AppState>,
+    request: tauri::ipc::Request<'_>,
+) -> CommandResult<()> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(String::from("需要二进制文档更新"));
+    };
+    let header = |key| {
+        request
+            .headers()
+            .get(key)
+            .and_then(|value| value.to_str().ok())
+            .ok_or_else(|| format!("缺少文档更新请求头 {key}"))
+    };
+    let doc_id = header("x-doc-id")?;
+    let batch_id = header("x-batch-id")?;
+    let origin = header("x-origin")?;
+    state.with_vault(|vault| vault.apply_document_update(doc_id, batch_id, bytes, origin))
 }
 
 pub fn typed_commands() -> Commands<tauri::Wry> {
     Commands(
-        Arc::new(tauri::generate_handler![health_ping_command]),
+        Arc::new(tauri::generate_handler![
+            health_ping,
+            list_pages,
+            list_trash,
+            list_recent,
+            create_page,
+            rename_page,
+            set_page_icon,
+            move_page,
+            toggle_pin,
+            record_page_opened,
+            soft_delete_page,
+            restore_page,
+            purge_expired_trash,
+            get_document_meta,
+            search_pages,
+            list_backlinks,
+            extract_outline,
+            list_revisions,
+            create_revision,
+            restore_revision,
+            diff_revision,
+            create_local_snapshot,
+            get_vault_status,
+            upload_snapshot_to_koofr,
+            save_first_paint_cache,
+            load_first_paint_cache,
+            load_document_snapshot_bytes,
+            apply_document_update_bytes,
+        ]),
         Arc::new(|types| CollectedCommands {
-            functions: specta::function::collect_functions![health_ping](types),
+            functions: specta::function::collect_functions![
+                health_ping,
+                list_pages,
+                list_trash,
+                list_recent,
+                create_page,
+                rename_page,
+                set_page_icon,
+                move_page,
+                toggle_pin,
+                record_page_opened,
+                soft_delete_page,
+                restore_page,
+                purge_expired_trash,
+                get_document_meta,
+                search_pages,
+                list_backlinks,
+                extract_outline,
+                list_revisions,
+                create_revision,
+                restore_revision,
+                diff_revision,
+                create_local_snapshot,
+                get_vault_status,
+                upload_snapshot_to_koofr,
+                save_first_paint_cache,
+                load_first_paint_cache
+            ](types),
             accessor_names: std::collections::BTreeMap::new(),
         }),
     )
@@ -29,11 +632,118 @@ pub fn typed_commands() -> Commands<tauri::Wry> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri_specta::Builder::<tauri::Wry>::new().commands(typed_commands());
+    let commands = tauri_specta::Builder::<tauri::Wry>::new().commands(typed_commands());
     let result = tauri::Builder::default()
-        .invoke_handler(builder.invoke_handler())
+        .setup(|app| {
+            let root = match env::var_os("LYO_DATA_DIR") {
+                Some(path) => PathBuf::from(path),
+                None => app.path().app_data_dir()?.join("Lyo"),
+            };
+            app.manage(AppState::open(root).map_err(std::io::Error::other)?);
+            Ok(())
+        })
+        .invoke_handler(commands.invoke_handler())
         .run(tauri::generate_context!());
     if let Err(error) = result {
         eprintln!("{error}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::expect_used)]
+
+    use super::*;
+    use tauri::ipc::{CallbackFn, InvokeBody, InvokeResponseBody};
+    use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, INVOKE_KEY};
+    use tauri::webview::InvokeRequest;
+
+    #[test]
+    // AC-007-01
+    fn raw_ipc_imports_loro_updates_and_returns_binary_snapshots() -> Result<(), String> {
+        let vault = VaultStorage::open_in_memory().expect("vault");
+        let app = mock_builder()
+            .manage(AppState {
+                vault: Mutex::new(vault),
+                paths: AppPaths {
+                    snapshots: PathBuf::new(),
+                    first_paint: PathBuf::new(),
+                },
+            })
+            .invoke_handler(tauri::generate_handler![
+                create_page,
+                load_document_snapshot_bytes,
+                apply_document_update_bytes,
+            ])
+            .build(mock_context(noop_assets()))
+            .expect("build mock app");
+        let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .expect("mock window");
+        let invoke = |cmd: &str, body, headers| {
+            get_ipc_response(
+                &window,
+                InvokeRequest {
+                    cmd: String::from(cmd),
+                    body,
+                    headers,
+                    callback: CallbackFn(0),
+                    error: CallbackFn(1),
+                    url: "tauri://localhost".parse().expect("IPC origin"),
+                    invoke_key: String::from(INVOKE_KEY),
+                },
+            )
+        };
+        let id: String = invoke(
+            "create_page",
+            InvokeBody::Json(serde_json::json!({ "title": "笔记" })),
+            Default::default(),
+        )
+        .expect("create page")
+        .deserialize()
+        .expect("page ID");
+        let response = || {
+            invoke(
+                "load_document_snapshot_bytes",
+                InvokeBody::Json(serde_json::json!({ "docId": id })),
+                Default::default(),
+            )
+            .expect("load")
+        };
+        let InvokeResponseBody::Raw(initial) = response() else {
+            return Err(String::from(
+                "expected a raw application/octet-stream response",
+            ));
+        };
+        let editor = loro::LoroDoc::from_snapshot(&initial).expect("load Loro");
+        editor
+            .get_text("content")
+            .insert(0, "二进制内容")
+            .expect("edit");
+        let update = editor
+            .export(loro::ExportMode::all_updates())
+            .expect("export");
+        let mut headers = tauri::http::HeaderMap::new();
+        headers.insert("x-doc-id", id.parse().expect("doc header"));
+        headers.insert("x-batch-id", "test-batch".parse().expect("batch header"));
+        headers.insert("x-origin", "local".parse().expect("origin header"));
+        assert!(invoke(
+            "apply_document_update_bytes",
+            InvokeBody::Json(serde_json::json!([])),
+            headers.clone()
+        )
+        .is_err());
+        invoke(
+            "apply_document_update_bytes",
+            InvokeBody::Raw(update),
+            headers,
+        )
+        .expect("persist raw update");
+        let InvokeResponseBody::Raw(bytes) = response() else {
+            return Err(String::from("expected raw snapshot"));
+        };
+        let saved = loro::LoroDoc::from_snapshot(&bytes).expect("saved snapshot");
+        assert_eq!(saved.get_text("content").to_string(), "二进制内容");
+        Ok(())
     }
 }

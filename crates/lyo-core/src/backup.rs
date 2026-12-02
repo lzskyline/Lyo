@@ -8,7 +8,39 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+pub trait WebDavUploadSink {
+    fn put_bytes(&mut self, path: &str, bytes: &[u8]) -> Result<()>;
+    fn move_path(&mut self, from: &str, to: &str) -> Result<()>;
+    fn head_size(&mut self, path: &str) -> Result<u64>;
+}
+
 impl VaultStorage {
+    pub fn upload_local_snapshot_atomic(
+        &self,
+        snapshot_path: &Path,
+        device_id: &str,
+        sink: &mut impl WebDavUploadSink,
+    ) -> Result<()> {
+        prepare_snapshot_upload(snapshot_path, device_id)?.publish(sink)?;
+        self.record_successful_backup(now_ms())
+    }
+
+    pub fn record_successful_backup(&self, timestamp: i64) -> Result<()> {
+        self.set_backup_timestamp("last_backup_at", timestamp)
+    }
+
+    fn set_backup_timestamp(&self, key: &str, timestamp: i64) -> Result<()> {
+        let storage_error = |error: rusqlite::Error| CoreError::Storage(error.to_string());
+        let tx = self.conn.unchecked_transaction().map_err(storage_error)?;
+        tx.execute(
+            "INSERT INTO meta(key,value) VALUES(?1,?2)
+             ON CONFLICT(key) DO UPDATE SET value=MAX(CAST(meta.value AS INTEGER), excluded.value)",
+            rusqlite::params![key, timestamp],
+        )
+        .map_err(storage_error)?;
+        tx.commit().map_err(storage_error)
+    }
+
     pub fn create_local_snapshot(
         &self,
         snapshots_dir: &Path,
@@ -57,12 +89,91 @@ impl VaultStorage {
         fs::rename(&temporary_checksum, &checksum_path).map_err(map_io)?;
         fs::remove_file(&temporary).map_err(map_io)?;
         cleanup_snapshots(snapshots_dir)?;
+        self.set_backup_timestamp("last_snapshot_at", timestamp_ms)?;
         Ok(snapshot_path)
     }
 
     pub fn restore_local_snapshot(snapshot_path: &Path, target_db: &Path) -> Result<()> {
         restore_local_snapshot(snapshot_path, target_db)
     }
+}
+
+pub struct SnapshotUpload {
+    base: String,
+    name: String,
+    checksum_name: String,
+    snapshot: Vec<u8>,
+    checksum: String,
+}
+
+pub fn prepare_snapshot_upload(snapshot_path: &Path, device_id: &str) -> Result<SnapshotUpload> {
+    if device_id.is_empty()
+        || !device_id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    {
+        return Err(CoreError::InvalidInput(String::from("invalid device id")));
+    }
+    let timestamp = snapshot_timestamp(snapshot_path)
+        .ok_or_else(|| CoreError::InvalidInput(String::from("invalid snapshot name")))?;
+    let snapshot = fs::read(snapshot_path).map_err(map_io)?;
+    let checksum = fs::read_to_string(checksum_path(snapshot_path)).map_err(map_io)?;
+    if checksum.trim() != sha256_hex(&snapshot) {
+        return Err(CoreError::ChecksumMismatch);
+    }
+    Ok(SnapshotUpload {
+        base: format!("/lyo/backup/devices/{device_id}"),
+        name: format!("lyo-{timestamp}.db.zst"),
+        checksum_name: format!("lyo-{timestamp}.db.sha256"),
+        snapshot,
+        checksum,
+    })
+}
+
+impl SnapshotUpload {
+    pub fn publish(&self, sink: &mut impl WebDavUploadSink) -> Result<()> {
+        let mut staged = Vec::new();
+        for (name, bytes) in [
+            (&self.checksum_name, self.checksum.as_bytes()),
+            (&self.name, self.snapshot.as_slice()),
+        ] {
+            let temporary = format!("{}/.tmp-{}", self.base, upload_nonce());
+            let destination = format!("{}/{name}", self.base);
+            let size = bytes.len() as u64;
+            sink.put_bytes(&temporary, bytes)?;
+            verify_remote_size(sink, &temporary, size)?;
+            staged.push((temporary, destination, size));
+        }
+        // The database becomes visible after its checksum has been published.
+        for (temporary, destination, size) in staged {
+            sink.move_path(&temporary, &destination)?;
+            verify_remote_size(sink, &destination, size)?;
+        }
+        Ok(())
+    }
+}
+
+fn upload_nonce() -> String {
+    let high = crate::new_random_peer_id();
+    let low = crate::new_random_peer_id();
+    // RFC 9562 UUID v4 variant and version bits.
+    format!(
+        "{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
+        high >> 32,
+        (high >> 16) & 0xffff,
+        (high & 0x0fff) | 0x4000,
+        (low >> 48) & 0x3fff | 0x8000,
+        low & 0xffff_ffff_ffff,
+    )
+}
+
+fn verify_remote_size(sink: &mut impl WebDavUploadSink, path: &str, size: u64) -> Result<()> {
+    if sink.head_size(path)? != size {
+        return Err(CoreError::Integrity(String::from(
+            "WebDAV upload size mismatch",
+        )));
+    }
+    Ok(())
 }
 
 pub fn restore_local_snapshot(snapshot_path: &Path, target_db: &Path) -> Result<()> {

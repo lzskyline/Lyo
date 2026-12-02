@@ -13,7 +13,7 @@
   key: Backspace
   block: paragraph
   position: start
-  expected: {block: paragraph}
+  expected: {block: paragraph, changed: false}
 - id: paragraph-tab
   key: Tab
   block: paragraph
@@ -48,12 +48,12 @@
   key: Tab
   block: bullet_list
   position: middle
-  expected: {block: bullet_list, indent: 1}
+  expected: {block: bullet_list, indent: 1, changed: false}
 - id: bullet-shift-tab
   key: Shift-Tab
   block: bullet_list
   position: middle
-  expected: {block: bullet_list, indent: 0}
+  expected: {block: bullet_list, indent: 0, changed: false}
 - id: ordered-enter
   key: Enter
   block: ordered_list
@@ -78,7 +78,7 @@
   key: Tab
   block: task_list
   position: middle
-  expected: {block: task_list, indent: 1}
+  expected: {block: task_list, indent: 1, changed: false}
 - id: blockquote-enter
   key: Enter
   block: blockquote
@@ -118,4 +118,4 @@
   key: Shift-Tab
   block: code_block
   position: middle
-  expected: {block: code_block, contains: [indent-removed]}
+  expected: {block: code_block, contains: [indent-removed], changed: false}

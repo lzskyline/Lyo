@@ -1,6 +1,13 @@
-import type { Node as ProseMirrorNode } from "prosemirror-model";
-import { type EditorState, Plugin, type Transaction } from "prosemirror-state";
+import { Fragment, type Node as ProseMirrorNode } from "prosemirror-model";
+import {
+  type EditorState,
+  Plugin,
+  TextSelection,
+  type Transaction,
+} from "prosemirror-state";
+import { canJoin, canSplit } from "prosemirror-transform";
 import fixtureTextSource from "../../../fixtures/editor/keymatrix.yaml?raw";
+import { applyMarkdownBlockOnEnter } from "./inputRules";
 import { editorSchema } from "./schema";
 
 export type EditorKey =
@@ -15,6 +22,7 @@ export type KeyMatrixExpected = {
   contains?: string[];
   listExit?: boolean;
   indent?: number;
+  changed?: boolean;
 };
 export type KeyMatrixCase = {
   id: string;
@@ -76,6 +84,7 @@ function parseFixture(source: string): FixtureCase[] {
         else if (field === "nextBlock") parsed.nextBlock = String(scalar);
         else if (field === "listExit") parsed.listExit = Boolean(scalar);
         else if (field === "indent") parsed.indent = Number(scalar);
+        else if (field === "changed") parsed.changed = Boolean(scalar);
       }
       current.expected = parsed;
     } else if (["key", "block", "position"].includes(key))
@@ -176,103 +185,84 @@ function ancestorDepth(
   return undefined;
 }
 
-function selectionParent(state: EditorState): {
-  name: string;
-  depth: number;
-  start: number;
-  end: number;
-} {
-  const $from = state.selection.$from;
-  return {
-    name: $from.parent.type.name,
-    depth: $from.depth,
-    start: $from.start($from.depth),
-    end: $from.end($from.depth),
-  };
-}
-
 function liftCurrentBlock(state: EditorState, tr: Transaction): boolean {
-  const names = ["list_item", "task_item", "blockquote", "callout", "toggle"];
-  const $from = state.selection.$from;
+  const { $from } = state.selection;
   const itemDepth = ancestorDepth(state, ["list_item", "task_item"]);
   if (itemDepth !== undefined) {
     const listDepth = itemDepth - 1;
     const list = $from.node(listDepth);
     const item = $from.node(itemDepth);
     const listPos = $from.before(listDepth);
-    if (list.childCount === 1) {
-      tr.replaceWith(
-        listPos,
-        listPos + list.nodeSize,
-        item.firstChild ?? state.schema.nodes.paragraph.create(),
-      );
-      return true;
-    }
-    const remaining = list.content.content.filter(
-      (candidate) => candidate !== item,
-    );
-    tr.replaceWith(
-      listPos,
-      listPos + list.nodeSize,
-      list.type.create(list.attrs, remaining),
-    );
-    tr.insert(
-      listPos + list.type.create(list.attrs, remaining).nodeSize,
-      item.firstChild ?? state.schema.nodes.paragraph.create(),
-    );
+    const index = $from.index(listDepth);
+    const before = list.content.content.slice(0, index);
+    const after = list.content.content.slice(index + 1);
+    const leading = before.length ? list.copy(Fragment.from(before)) : null;
+    const trailing = after.length
+      ? list.type.create(
+          list.type.name === "ordered_list"
+            ? { order: list.attrs.order + index + 1 }
+            : list.attrs,
+          after,
+        )
+      : null;
+    const replacement = [...item.content.content];
+    if (leading) replacement.unshift(leading);
+    if (trailing) replacement.push(trailing);
+    tr.replaceWith(listPos, listPos + list.nodeSize, replacement);
+    const cursor =
+      listPos + (leading?.nodeSize ?? 0) + $from.pos - $from.start(itemDepth);
+    tr.setSelection(TextSelection.near(tr.doc.resolve(cursor), 1));
     return true;
   }
-  for (let depth = $from.depth; depth > 0; depth -= 1) {
-    if (!names.includes($from.node(depth).type.name)) continue;
-    const wrapper = $from.node(depth);
-    const wrapperPos = $from.before(depth);
-    tr.replaceWith(
-      wrapperPos,
-      wrapperPos + wrapper.nodeSize,
-      wrapper.firstChild ?? state.schema.nodes.paragraph.create(),
-    );
-    return true;
-  }
-  return false;
+
+  const depth = ancestorDepth(state, ["blockquote", "callout", "toggle"]);
+  if (depth === undefined) return false;
+  const wrapper = $from.node(depth);
+  const wrapperPos = $from.before(depth);
+  tr.replaceWith(wrapperPos, wrapperPos + wrapper.nodeSize, wrapper.content);
+  const cursor = wrapperPos + $from.pos - $from.start(depth);
+  tr.setSelection(TextSelection.near(tr.doc.resolve(cursor), 1));
+  return true;
 }
 
 function applyEnter(state: EditorState, tr: Transaction): boolean {
-  const parent = selectionParent(state);
-  if (parent.name === "code_block") {
+  const { $from } = state.selection;
+  const { paragraph, code_block, heading, task_item } = state.schema.nodes;
+  if ($from.parent.type === code_block) {
     tr.insertText("\n");
     return true;
   }
+  if (applyMarkdownBlockOnEnter(state, tr)) return true;
+
   const listDepth = ancestorDepth(state, ["list_item", "task_item"]);
-  if (listDepth !== undefined) {
-    const item = state.selection.$from.node(listDepth);
-    if (item.textContent.length === 0) return liftCurrentBlock(state, tr);
-    tr.split(state.selection.from, 2);
+  if (listDepth !== undefined && $from.depth === listDepth + 1) {
+    const item = $from.node(listDepth);
+    if (
+      state.selection.empty &&
+      item.content.size === $from.parent.nodeSize &&
+      !$from.parent.content.size
+    )
+      return liftCurrentBlock(state, tr);
+    const typesAfter = [
+      item.type === task_item
+        ? { type: task_item, attrs: { checked: false } }
+        : null,
+      $from.parent.type === heading ? { type: paragraph } : null,
+    ];
+    tr.deleteSelection();
+    if (!canSplit(tr.doc, tr.selection.from, 2, typesAfter)) return false;
+    tr.split(tr.selection.from, 2, typesAfter);
     return true;
   }
-  if (["paragraph", "heading"].includes(parent.name)) {
-    tr.split(state.selection.from);
-    if (parent.name === "heading") {
-      let secondHeadingPosition: number | undefined;
-      let seenHeading = false;
-      tr.doc.forEach((node, position) => {
-        if (node.type.name !== "heading") return;
-        if (seenHeading) secondHeadingPosition = position;
-        seenHeading = true;
-      });
-      if (secondHeadingPosition !== undefined)
-        tr.setNodeMarkup(
-          secondHeadingPosition,
-          state.schema.nodes.paragraph,
-          {},
-        );
-    }
-    return true;
-  }
-  if (["blockquote", "callout", "toggle"].includes(parent.name)) {
-    tr.split(state.selection.from);
-    return true;
-  }
-  return false;
+
+  if ($from.parent.type !== paragraph && $from.parent.type !== heading)
+    return false;
+  tr.deleteSelection();
+  const isHeading = tr.selection.$from.parent.type === heading;
+  const typesAfter = isHeading ? [{ type: paragraph }] : undefined;
+  if (!canSplit(tr.doc, tr.selection.from, 1, typesAfter)) return false;
+  tr.split(tr.selection.from, 1, typesAfter);
+  return true;
 }
 
 function applySoftBreak(state: EditorState, tr: Transaction): boolean {
@@ -283,31 +273,22 @@ function applySoftBreak(state: EditorState, tr: Transaction): boolean {
 }
 
 function applyBackspace(state: EditorState, tr: Transaction): boolean {
-  const parent = selectionParent(state);
-  const { $from } = state.selection;
-  if ($from.parentOffset !== 0) return false;
-  if (parent.name === "heading") {
-    tr.setNodeMarkup($from.before(), state.schema.nodes.paragraph, {});
+  const { $from, empty } = state.selection;
+  if (!empty || $from.parentOffset !== 0) return false;
+  const { heading, paragraph } = state.schema.nodes;
+  if ($from.parent.type === heading) {
+    tr.setNodeMarkup($from.before(), paragraph);
     return true;
   }
-  if (
-    ["list_item", "task_item", "blockquote", "callout", "toggle"].includes(
-      parent.name,
-    ) ||
-    ancestorDepth(state, [
-      "list_item",
-      "task_item",
-      "blockquote",
-      "callout",
-      "toggle",
-    ]) !== undefined
-  )
-    return liftCurrentBlock(state, tr);
-  if (parent.name === "paragraph" && $from.nodeBefore) {
-    tr.join($from.pos);
-    return true;
+  if (liftCurrentBlock(state, tr)) return true;
+  if ($from.parent.type !== paragraph) return false;
+  if ($from.depth === 1 && $from.index(0) > 0) {
+    const boundary = $from.before();
+    const previous = tr.doc.resolve(boundary).nodeBefore;
+    if (previous?.isAtom) tr.delete(boundary - previous.nodeSize, boundary);
+    else if (canJoin(tr.doc, boundary)) tr.join(boundary);
   }
-  return parent.name === "paragraph";
+  return true;
 }
 
 function listIndent(
@@ -325,46 +306,64 @@ function listIndent(
   if (index < 0) return false;
   const listPos = $from.before(listDepth);
   const listItems = list.content.content.slice();
-  if (!reverse) {
-    const previous = listItems[index - 1];
-    if (!previous) return true;
-    const nested = list.type.create(list.attrs, [item]);
-    const previousContent = previous.content.content.slice();
-    const last = previousContent[previousContent.length - 1];
-    previousContent.push(
-      last?.type === list.type
-        ? list.type.create(last.attrs, [...last.content.content, item])
-        : nested,
-    );
-    listItems[index - 1] = previous.type.create(
-      previous.attrs,
-      previousContent,
-    );
-    listItems.splice(index, 1);
-  } else {
+  const offset = $from.pos - $from.before(itemDepth);
+  if (reverse) {
+    if (listDepth < 3) return true;
     const outerList = $from.node(listDepth - 2);
     const outerItem = $from.node(listDepth - 1);
-    const outerIndex = outerList.content.content.indexOf(outerItem);
-    if (outerIndex < 0) return true;
-    const outerItems = outerList.content.content.slice();
-    const nestedItems = listItems.filter((candidate) => candidate !== item);
-    outerItems[outerIndex] = outerItem.type.create(outerItem.attrs, [
-      ...outerItem.content.content,
-      ...nestedItems,
-    ]);
+    if (outerItem.type !== item.type || outerList.type !== list.type)
+      return true;
+
     const outerPos = $from.before(listDepth - 2);
+    const outerIndex = $from.index(listDepth - 2);
+    const nestedIndex = $from.index(listDepth - 1);
+    const before = listItems.slice(0, index);
+    const after = listItems.slice(index + 1);
+    const outerContent = outerItem.content.content.slice();
+    outerContent.splice(
+      nestedIndex,
+      1,
+      ...(before.length ? [list.copy(Fragment.from(before))] : []),
+    );
+    const parentItem = outerItem.copy(Fragment.from(outerContent));
+    const moved = after.length
+      ? item.copy(
+          item.content.append(Fragment.from(list.copy(Fragment.from(after)))),
+        )
+      : item;
+    const outerItems = outerList.content.content.slice();
+    outerItems.splice(outerIndex, 1, parentItem, moved);
     tr.replaceWith(
       outerPos,
       outerPos + outerList.nodeSize,
-      outerList.type.create(outerList.attrs, outerItems),
+      outerList.copy(Fragment.from(outerItems)),
     );
+    const cursor = $from.before(listDepth - 1) + parentItem.nodeSize + offset;
+    tr.setSelection(TextSelection.near(tr.doc.resolve(cursor)));
     return true;
   }
+
+  const previous = listItems[index - 1];
+  if (!previous) return true;
+  const previousContent = previous.content.content.slice();
+  const last = previous.lastChild;
+  const nested = last?.type === list.type ? last : null;
+  if (nested) previousContent.pop();
+  const nestedItems = nested?.content ?? Fragment.empty;
+  const itemPos = $from.before(itemDepth) - (nested ? 2 : 0);
+  previousContent.push(
+    list.type.create(
+      nested?.attrs ?? list.attrs,
+      nestedItems.append(Fragment.from(item)),
+    ),
+  );
+  listItems.splice(index - 1, 2, previous.copy(Fragment.from(previousContent)));
   tr.replaceWith(
     listPos,
     listPos + list.nodeSize,
-    list.type.create(list.attrs, listItems),
+    list.copy(Fragment.from(listItems)),
   );
+  tr.setSelection(TextSelection.near(tr.doc.resolve(itemPos + offset)));
   return true;
 }
 
@@ -373,11 +372,12 @@ function applyTab(
   tr: Transaction,
   reverse: boolean,
 ): boolean {
-  const parent = selectionParent(state);
-  if (parent.name === "code_block") {
+  const { $from } = state.selection;
+  if ($from.parent.type.spec.code) {
     if (
       reverse &&
-      state.selection.from >= 2 &&
+      state.selection.empty &&
+      $from.parentOffset >= 2 &&
       state.doc.textBetween(
         state.selection.from - 2,
         state.selection.from,
@@ -415,12 +415,23 @@ export function createEditorKeymap(): Plugin {
   return new Plugin({
     props: {
       handleKeyDown(view, event) {
+        if (
+          view.composing ||
+          event.isComposing ||
+          event.keyCode === 229 ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.altKey
+        )
+          return false;
         const key = event.shiftKey ? `Shift-${event.key}` : event.key;
-        const handled = runKeyAction(key, view.state, (tr) =>
-          view.dispatch(tr),
-        );
-        if (handled) event.preventDefault();
-        return handled;
+        let changed = false;
+        runKeyAction(key, view.state, (tr) => {
+          changed = true;
+          view.dispatch(tr);
+        });
+        if (changed) event.preventDefault();
+        return changed;
       },
     },
   });

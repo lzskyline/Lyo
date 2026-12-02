@@ -175,7 +175,7 @@ impl VaultStorage {
             .prepare(
                 "SELECT l.src,p.title,l.anchor,p.plain_text
                  FROM links l JOIN page_index p ON p.doc_id=l.src
-                 WHERE l.dst=?1 ORDER BY l.src,l.anchor",
+                 WHERE l.dst=?1 AND p.deleted_at IS NULL ORDER BY l.src,l.anchor",
             )
             .map_err(|error| CoreError::Storage(error.to_string()))?;
         let rows = statement
@@ -205,6 +205,13 @@ impl VaultStorage {
     }
 
     pub fn extract_outline(&self, doc_id: &str) -> Result<Vec<OutlineItem>> {
+        let doc = self.load_loro(doc_id)?;
+        if let Some(root) = doc.try_get_map("doc") {
+            let value = root.get_deep_value().to_json_value();
+            if value.get("children").is_some() {
+                return Ok(parse_structured_outline(&value));
+            }
+        }
         let text = self
             .conn
             .query_row(
@@ -220,7 +227,6 @@ impl VaultStorage {
         if !outline.is_empty() {
             return Ok(outline);
         }
-        let doc = self.load_loro(doc_id)?;
         Ok(parse_structured_outline(
             &doc.get_deep_value().to_json_value(),
         ))
@@ -361,8 +367,16 @@ fn collect_structured_outline(value: &serde_json::Value, result: &mut Vec<Outlin
             }
         }
         serde_json::Value::Object(values) => {
-            if values.get("type").and_then(serde_json::Value::as_str) == Some("heading") {
-                let attrs = values.get("attrs").and_then(serde_json::Value::as_object);
+            if values
+                .get("nodeName")
+                .or_else(|| values.get("type"))
+                .and_then(serde_json::Value::as_str)
+                == Some("heading")
+            {
+                let attrs = values
+                    .get("attributes")
+                    .or_else(|| values.get("attrs"))
+                    .and_then(serde_json::Value::as_object);
                 let level = attrs
                     .and_then(|map| map.get("level"))
                     .and_then(serde_json::Value::as_u64)
@@ -370,9 +384,7 @@ fn collect_structured_outline(value: &serde_json::Value, result: &mut Vec<Outlin
                     .filter(|value| (1..=4).contains(value));
                 if let Some(level) = level {
                     let mut title = String::new();
-                    if let Some(content) = values.get("content") {
-                        collect_inline_text(content, &mut title);
-                    }
+                    collect_loro_text(value, &mut title);
                     if !title.is_empty() {
                         let digest: String =
                             sha256_hex(title.as_bytes()).chars().take(12).collect();
@@ -386,25 +398,6 @@ fn collect_structured_outline(value: &serde_json::Value, result: &mut Vec<Outlin
             }
             for child in values.values() {
                 collect_structured_outline(child, result);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn collect_inline_text(value: &serde_json::Value, output: &mut String) {
-    match value {
-        serde_json::Value::Array(values) => {
-            for child in values {
-                collect_inline_text(child, output);
-            }
-        }
-        serde_json::Value::Object(values) => {
-            if let Some(text) = values.get("text").and_then(serde_json::Value::as_str) {
-                output.push_str(text);
-            }
-            if let Some(content) = values.get("content") {
-                collect_inline_text(content, output);
             }
         }
         _ => {}
@@ -457,4 +450,44 @@ fn backlink_context(text: &str, target: &str) -> String {
         "{prefix}{}{suffix}",
         text.get(start..end).unwrap_or_default()
     )
+}
+
+pub(crate) fn document_blocks(doc: &LoroDoc) -> Vec<String> {
+    editor_blocks(doc).unwrap_or_else(|| {
+        extract_primary_text(doc)
+            .lines()
+            .map(String::from)
+            .collect()
+    })
+}
+
+pub(crate) fn editor_blocks(doc: &LoroDoc) -> Option<Vec<String>> {
+    let root = doc.try_get_map("doc")?.get_deep_value().to_json_value();
+    let blocks = root.get("children")?.as_array()?;
+    Some(
+        blocks
+            .iter()
+            .map(|block| {
+                let mut text = String::new();
+                collect_loro_text(block, &mut text);
+                text
+            })
+            .collect(),
+    )
+}
+
+fn collect_loro_text(value: &serde_json::Value, text: &mut String) {
+    if let Some(value) = value.as_str() {
+        text.push_str(value);
+    }
+    if let Some(children) = value.as_array() {
+        for child in children {
+            collect_loro_text(child, text);
+        }
+    }
+    for key in ["meta", "text", "children", "content"] {
+        if let Some(child) = value.get(key) {
+            collect_loro_text(child, text);
+        }
+    }
 }

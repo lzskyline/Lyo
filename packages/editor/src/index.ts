@@ -4,12 +4,13 @@ import {
   type LoroDocType,
   LoroSyncPlugin,
   LoroUndoPlugin,
+  loroSyncPluginKey,
 } from "loro-prosemirror";
 import { type NodeSpec, Schema } from "prosemirror-model";
 import {
   EditorState,
   type EditorState as EditorStateType,
-  type Plugin,
+  Plugin,
 } from "prosemirror-state";
 import { fixTables, tableEditing, tableNodes } from "prosemirror-tables";
 
@@ -74,8 +75,21 @@ export function createLoroSession(peerId?: `${number}`): LoroSession {
 
 /** ProseMirror plugins with Loro as the only history and document writer. */
 export function createLoroPlugins(session: LoroSession): Plugin[] {
+  const sync = LoroSyncPlugin({ doc: session.doc as LoroDocType });
   return [
-    LoroSyncPlugin({ doc: session.doc as LoroDocType }),
+    new Plugin({
+      ...sync.spec,
+      appendTransaction(transactions, previous, next) {
+        // Hydration and imports already have a Loro source.
+        const local = transactions.filter((tr) => {
+          const meta = tr.getMeta(loroSyncPluginKey);
+          return (
+            meta?.type !== "update-state" && meta?.type !== "non-local-updates"
+          );
+        });
+        return sync.spec.appendTransaction?.(local, previous, next);
+      },
+    }),
     LoroUndoPlugin({ doc: session.doc, undoManager: session.undoManager }),
     tableEditing(),
   ];
@@ -103,7 +117,7 @@ export class ImeRemoteUpdateQueue {
   compositionEnd(): number {
     this.composing = false;
     const updates = this.pending.splice(0);
-    this.doc.importBatch(updates);
+    if (updates.length) this.doc.importBatch(updates);
     return updates.length;
   }
 

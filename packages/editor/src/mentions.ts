@@ -1,5 +1,5 @@
 import type { Mark, Node as ProseMirrorNode } from "prosemirror-model";
-import type { Transaction } from "prosemirror-state";
+import { TextSelection, type Transaction } from "prosemirror-state";
 import { editorSchema } from "./schema";
 
 export type MentionQuery = {
@@ -40,10 +40,14 @@ export function insertPageMention(
   tr: Transaction,
   position: number,
   page: PageResult,
+  to = position,
 ): Transaction {
   const mark = createPageMention(tr.doc.type.schema, page);
   const text = tr.doc.type.schema.text(page.label, [mark]);
-  return tr.replaceWith(position, position, text);
+  tr.replaceWith(position, to, text);
+  return tr
+    .setSelection(TextSelection.create(tr.doc, position + text.nodeSize))
+    .setStoredMarks([]);
 }
 
 export function mentionLabel(node: ProseMirrorNode): string | undefined {

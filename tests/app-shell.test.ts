@@ -1,0 +1,173 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { commands } from "../packages/bindings/src";
+import { createLoroSession } from "../packages/editor/src";
+import {
+  InMemoryHostBridge,
+  TauriHostBridge,
+} from "../packages/host-bridge/src";
+import { DocumentSave } from "../packages/ui/src/document-save";
+
+const newReplica = () => createLoroSession().doc;
+const memory = () => new InMemoryHostBridge(newReplica);
+
+async function updateText(
+  bridge: InMemoryHostBridge,
+  id: string,
+  text: string,
+  batch: string,
+) {
+  const doc = newReplica();
+  doc.import(await bridge.loadDocumentSnapshotBytes(id));
+  const body = doc.getText("content");
+  body.delete(0, body.length);
+  body.insert(0, text);
+  const bytes = doc.export({ mode: "update" });
+  await bridge.applyDocumentUpdateBytes(id, bytes, batch, "local");
+  return bytes;
+}
+
+afterEach(() => vi.useRealTimers());
+
+describe("F-007 app shell", () => {
+  it("AC-007-01 sends raw update bytes with IPC headers and persists Loro snapshots", async () => {
+    const commandBindings = { healthPing: vi.fn(async () => ({ ok: true })) };
+    const bytes = new Uint8Array([13, 37]);
+    const invoke = vi.fn(async (name) =>
+      name === "load_document_snapshot_bytes" ? bytes.buffer : undefined,
+    );
+    const tauri = new TauriHostBridge(
+      commandBindings as unknown as typeof commands,
+      invoke as never,
+    );
+    expect(await tauri.healthPing()).toEqual({ ok: true });
+    expect(await tauri.loadDocumentSnapshotBytes("page")).toEqual(bytes);
+    await tauri.applyDocumentUpdateBytes("page", bytes, "batch", "local");
+    expect(invoke).toHaveBeenLastCalledWith(
+      "apply_document_update_bytes",
+      bytes,
+      {
+        headers: {
+          "x-doc-id": "page",
+          "x-batch-id": "batch",
+          "x-origin": "local",
+        },
+      },
+    );
+
+    const bridge = memory();
+    const id = await bridge.createPage(null, "页面");
+    const payload = await updateText(bridge, id, "正文", "batch");
+    const status = await bridge.getVaultStatus();
+    await bridge.applyDocumentUpdateBytes(id, payload, "batch", "local");
+    expect(await bridge.getVaultStatus()).toEqual(status);
+    const clone = newReplica();
+    clone.import(await bridge.loadDocumentSnapshotBytes(id));
+    expect(clone.getText("content").toString()).toBe("正文");
+  });
+
+  it("AC-007-02 preserves arbitrary nesting, page metadata and recent ordering", async () => {
+    const bridge = memory();
+    const parent = await bridge.createPage(null, "父页");
+    const child = await bridge.createPage(parent, "子页");
+    const leaf = await bridge.createPage(child, "下级页面");
+    await bridge.renamePage(child, "笔记");
+    await bridge.setPageIcon(child, "📘");
+    await bridge.togglePin(parent);
+    await bridge.recordPageOpened(leaf);
+    expect(await bridge.listRecent(5)).toMatchObject([{ doc_id: leaf }]);
+    expect(await bridge.listPages()).toMatchObject([
+      { doc_id: parent, pinned: true },
+      { doc_id: child, parent_id: parent, title: "笔记", icon: "📘" },
+      { doc_id: leaf, parent_id: child },
+    ]);
+    await expect(bridge.movePage(parent, leaf, 0)).rejects.toThrow();
+    await bridge.movePage(leaf, null, 0);
+    expect((await bridge.listPages())[0]).toMatchObject({
+      doc_id: leaf,
+      parent_id: null,
+    });
+  });
+
+  it("AC-007-03 returns matching CJK excerpts, outline and jump targets", async () => {
+    const bridge = memory();
+    const target = await bridge.createPage(null, "目标");
+    const source = await bridge.createPage(null, "来源");
+    await updateText(
+      bridge,
+      source,
+      `## 中文纲要\n[[${target}]] 摘要`,
+      "draft",
+    );
+    expect(await bridge.searchPages("摘要", 10)).toMatchObject([
+      { doc_id: source, snippet: expect.stringContaining("<b>摘要</b>") },
+    ]);
+    expect(await bridge.extractOutline(source)).toMatchObject([
+      { level: 2, title: "中文纲要" },
+    ]);
+    expect(await bridge.listBacklinks(target)).toMatchObject([
+      { source_doc_id: source, source_title: "来源" },
+    ]);
+  });
+
+  it("AC-007-04 diffs repeated blocks, restores forward and preserves edits made in trash", async () => {
+    const bridge = memory();
+    const page = await bridge.createPage(null, "历史");
+    await updateText(bridge, page, "相同\n相同\n旧段", "initial");
+    const revision = await bridge.createRevision(page, "manual");
+    await bridge.softDeletePage(page);
+    await updateText(bridge, page, "相同\n新段", "new");
+    expect(await bridge.listTrash()).toMatchObject([
+      { doc_id: page, edited_after_delete: true },
+    ]);
+    await bridge.restorePage(page);
+    expect(await bridge.listTrash()).toHaveLength(0);
+    expect(await bridge.diffRevision(page, revision)).toEqual([
+      { kind: "unchanged", text: "相同" },
+      { kind: "added", text: "新段" },
+      { kind: "removed", text: "相同" },
+      { kind: "removed", text: "旧段" },
+    ]);
+    await bridge.restoreRevision(page, revision);
+    expect((await bridge.getDocumentMeta(page)).plain_text).toBe(
+      "相同\n相同\n旧段",
+    );
+    expect((await bridge.listRevisions(page))[0]?.reason).toBe("pre_restore");
+  });
+
+  it("AC-007-05 debounces writes, flushes immediately, retries by batch ID, and records backup status", async () => {
+    vi.useFakeTimers();
+    const write = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+    const report = vi.fn();
+    const save = new DocumentSave(write, report);
+    save.enqueue(new Uint8Array([1]));
+    await vi.advanceTimersByTimeAsync(200);
+    save.enqueue(new Uint8Array([1, 2]));
+    await vi.advanceTimersByTimeAsync(299);
+    expect(write).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(write).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ bytes: new Uint8Array([1, 2]) }),
+    );
+
+    save.enqueue(new Uint8Array([1, 2, 3]));
+    write.mockRejectedValueOnce(new Error("temporarily unavailable"));
+    await expect(save.flush()).rejects.toThrow("temporarily unavailable");
+    await save.flush();
+    expect(write.mock.calls[1]).toEqual(write.mock.calls[2]);
+    expect(save.pending).toBe(false);
+
+    const bridge = memory();
+    const id = await bridge.createPage(null, "缓存");
+    const cache = { doc_id: id, html: "<p>缓存</p>" };
+    await bridge.saveFirstPaintCache(cache);
+    expect(await bridge.loadFirstPaintCache()).toEqual(cache);
+    await bridge.createLocalSnapshot();
+    await bridge.uploadSnapshotToKoofr({ username: "test", password: "demo" });
+    expect(await bridge.getVaultStatus()).toMatchObject({
+      pending_outbox: 2,
+      page_count: 1,
+      last_snapshot_at: expect.any(Number),
+      last_backup_at: expect.any(Number),
+    });
+  });
+});

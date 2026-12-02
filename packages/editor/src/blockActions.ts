@@ -32,16 +32,24 @@ export function convertBlock(
   return state.apply(tr);
 }
 
-export function duplicateBlock(state: EditorState, index: number): EditorState {
+export function duplicateBlockTransaction(state: EditorState, index: number) {
   const node = blockAt(state, index);
-  const offset = blockOffset(state, index) + state.doc.child(index).nodeSize;
-  return state.apply(state.tr.insert(offset, node.copy(node.content)));
+  const offset = blockOffset(state, index) + node.nodeSize;
+  return state.tr.insert(offset, node.copy(node.content));
+}
+
+export function duplicateBlock(state: EditorState, index: number): EditorState {
+  return state.apply(duplicateBlockTransaction(state, index));
+}
+
+export function deleteBlockTransaction(state: EditorState, index: number) {
+  const offset = blockOffset(state, index);
+  const node = blockAt(state, index);
+  return state.tr.delete(offset, offset + node.nodeSize);
 }
 
 export function deleteBlock(state: EditorState, index: number): EditorState {
-  const offset = blockOffset(state, index);
-  const node = blockAt(state, index);
-  return state.apply(state.tr.delete(offset, offset + node.nodeSize));
+  return state.apply(deleteBlockTransaction(state, index));
 }
 
 export function moveBlock(
