@@ -84,6 +84,10 @@ function plantUmlSandbox(): Plugin {
 
 export default defineConfig({
   plugins: [react(), plantUmlSandbox()],
+  optimizeDeps: {
+    exclude: ["loro-crdt"],
+    esbuildOptions: { target: "esnext" },
+  },
   resolve: { dedupe: ["react", "react-dom", "@tauri-apps/api"] },
   build: {
     rollupOptions: {

@@ -372,7 +372,7 @@
       "title": "现代飞书级 UI 设计基座与三栏 macOS 工作区外壳（Design Tokens ui 组、离线 SVG 图标集、树形 Popover 与原生状态栏）",
       "phase": "P3",
       "spec": "docs/specs/016-ui-foundation-shell.md",
-      "status": "todo",
+      "status": "done",
       "depends_on": ["F-013"],
       "acceptance": [
         "AC-016-01",
@@ -384,7 +384,16 @@
         "AC-016-07",
         "AC-016-08"
       ],
-      "evidence": null,
+      "evidence": {
+        "executor": "codex/icodeproxy/gpt-6.2-sol",
+        "commands": [
+          "node packages/design-tokens/scripts/generate.mjs --check",
+          "just verify",
+          "node scripts/harness/check-specs.mjs --verify-ac F-016"
+        ],
+        "summary": "Additive ui token group (129 themed & static --lyo-* vars across tokens.{css,ts,typ}) with generator validation (reserved groups, duplicate names, invalid values); zero-dependency offline 16px/1.5px stroke SVG icon library (packages/design-tokens/src/icons.ts + packages/ui/src/Icon.tsx) replacing all raw Unicode glyphs & migrating all .lyo-icon buttons to .lyo-icon-btn; Sequoia/Feishu full-height sidebar three-column shell (44px topbar with scroll hairline & 3-state keyboard radiogroup theme control, 256px sidebar with aligned tree indentation & non-flow .lyo-layer floating popover menu, 240px hairline-track outline & scroll-spy rail, 28px statusbar health capsule with gentle dot pulse, <1280px floating rail & <900px mobile drawer, .lyo-scroll thin scrollbars & reduced-motion fallback); loro-crdt Vite optimizeDeps fix; 12 JSDOM/token F-016 tests (103/103 Vitest + 65/65 Rust + 10/10 harness + Vite build passed)",
+        "date": "2026-12-03"
+      },
       "notes": "源自 Claude Opus 5.5 (xhigh) UI/UX 美学重构蓝图第一阶段"
     },
     {

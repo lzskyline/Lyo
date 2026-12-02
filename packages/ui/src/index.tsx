@@ -1,5 +1,6 @@
 import {
   type ComponentType,
+  type CSSProperties,
   type FormEvent,
   type ReactNode,
   Suspense,
@@ -29,6 +30,7 @@ import type {
   VaultStatus,
 } from "../../host-bridge/src";
 import { DocumentSave } from "./document-save";
+import { Icon } from "./Icon";
 
 type Width = "standard" | "wide";
 type Theme = "system" | "light" | "dark";
@@ -166,11 +168,21 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
   const [transferResult, setTransferResult] = useState<TransferResult | null>(
     null,
   );
+  const [menuPosition, setMenuPosition] = useState({ top: 0, left: 0 });
+  const [menuView, setMenuView] = useState<"menu" | "icon" | "move">("menu");
+  const [scrolled, setScrolled] = useState(false);
+  const [activeHeading, setActiveHeading] = useState(0);
 
   const session = useRef(0);
   const transition = useRef(0);
   const active = useRef<string | null>(null);
   const editorRoot = useRef<HTMLElement>(null);
+  const layerRef = useRef<HTMLDivElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const leftToggleRef = useRef<HTMLButtonElement>(null);
+  const searchTriggerRef = useRef<HTMLButtonElement>(null);
+  const rightToggleRef = useRef<HTMLButtonElement>(null);
+  const rightPanelRef = useRef<HTMLElement>(null);
   const saves = useRef<{ docId: string; queue: DocumentSave } | null>(null);
   const docId = doc?.meta.doc_id;
   const report = useCallback((problem: unknown) => {
@@ -349,6 +361,127 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
   useEffect(() => {
     localStorage.setItem("lyo-width", width);
   }, [width]);
+
+  useEffect(() => {
+    const documentElement = editorRoot.current;
+    if (!documentElement) return;
+    if (
+      typeof requestAnimationFrame !== "function" ||
+      typeof cancelAnimationFrame !== "function"
+    )
+      return;
+    let frame = 0;
+    const onScroll = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() =>
+        setScrolled(documentElement.scrollTop > 0),
+      );
+    };
+    documentElement.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      documentElement.removeEventListener("scroll", onScroll);
+    };
+  }, [docId]);
+
+  useEffect(() => {
+    if (typeof IntersectionObserver !== "function") return;
+    const headings = editorRoot.current?.querySelectorAll(
+      ".ProseMirror :is(h1,h2,h3,h4)",
+    );
+    if (!headings?.length) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries.find((entry) => entry.isIntersecting);
+        if (visible) {
+          const index = Array.from(headings).indexOf(visible.target as Element);
+          if (index >= 0) setActiveHeading(index);
+        }
+      },
+      { root: editorRoot.current, threshold: 0.1 },
+    );
+    headings.forEach((heading) => {
+      observer.observe(heading);
+    });
+    return () => observer.disconnect();
+  }, [doc?.session, editorOutline]);
+
+  useEffect(() => {
+    if (!pageMenu) return;
+    const close = (event: PointerEvent) => {
+      const target = event.target;
+      if (
+        target instanceof Node &&
+        !layerRef.current?.contains(target) &&
+        !menuButtonRef.current?.contains(target)
+      ) {
+        setPageMenu(null);
+      }
+    };
+    document.addEventListener("pointerdown", close);
+    return () => document.removeEventListener("pointerdown", close);
+  }, [pageMenu]);
+
+  useEffect(() => {
+    if (!pageMenu) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setPageMenu(null);
+        menuButtonRef.current?.focus();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [pageMenu]);
+
+  useEffect(() => {
+    if (!pageMenu) return;
+    queueMicrotask(() =>
+      layerRef.current?.querySelector<HTMLButtonElement>("button")?.focus(),
+    );
+  }, [pageMenu, menuView]);
+
+  useEffect(() => {
+    if (!left || widePreference()) return;
+    queueMicrotask(() => searchTriggerRef.current?.focus());
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setLeft(false);
+        setRight(false);
+        leftToggleRef.current?.focus();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [left]);
+
+  useEffect(() => {
+    if (!right || typeof matchMedia !== "function") return;
+    const media = matchMedia("(max-width: 1279px)");
+    if (!media.matches) return;
+    const close = (event: PointerEvent) => {
+      const target = event.target;
+      if (
+        target instanceof Node &&
+        !rightPanelRef.current?.contains(target) &&
+        !rightToggleRef.current?.contains(target)
+      ) {
+        setRight(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setRight(false);
+        rightToggleRef.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", close);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", close);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [right]);
 
   useEffect(() => {
     if (panel !== "transfer" || transferPath) return;
@@ -596,24 +729,31 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
         aria-current={page.doc_id === docId ? "page" : undefined}
         onClick={() => safely(openPage(page.doc_id))}
       >
-        <span aria-hidden>{page.icon || "▤"}</span>
+        <span className="lyo-page-icon" aria-hidden>
+          {page.icon ? page.icon : <Icon name="doc" />}
+        </span>
         <span>{page.title}</span>
       </button>
     );
   }
 
-  function treeRows(parent: string | null): ReactNode {
+  function treeRows(parent: string | null, depth = 0): ReactNode {
     return tree.get(parent)?.map((page) => {
       const id = page.doc_id;
       const children = tree.get(id)?.length ?? 0;
       const folded = collapsed.has(id);
       return (
         <li key={id}>
-          <div className="lyo-tree-row">
+          <div
+            className="lyo-tree-row"
+            data-active={page.doc_id === docId ? "true" : undefined}
+            data-menu-open={pageMenu === id ? "true" : undefined}
+            style={{ "--lyo-shell-depth": depth } as CSSProperties}
+          >
             {children > 0 ? (
               <button
                 type="button"
-                className="lyo-icon"
+                className="lyo-icon-btn lyo-tree-disclosure"
                 aria-expanded={!folded}
                 aria-label={`展开或折叠 ${page.title}`}
                 onClick={() =>
@@ -624,7 +764,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
                   })
                 }
               >
-                {folded ? "›" : "⌄"}
+                <Icon name="chevron-right" size={12} />
               </button>
             ) : (
               <span className="lyo-disclosure-spacer" />
@@ -632,96 +772,50 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
             {navRow(page)}
             <button
               type="button"
-              className="lyo-icon lyo-tree-menu"
+              className="lyo-icon-btn lyo-tree-add"
+              data-size="sm"
+              aria-label={`在 ${page.title} 下新建子页面`}
+              onClick={() => safely(createPage(id))}
+            >
+              <Icon name="plus" />
+            </button>
+            <button
+              type="button"
+              ref={pageMenu === id ? menuButtonRef : undefined}
+              className="lyo-icon-btn lyo-tree-menu"
+              data-size="sm"
               aria-label={`${page.title} 的页面操作`}
+              aria-haspopup="menu"
               aria-expanded={pageMenu === id}
-              onClick={() => {
-                setPageMenu(pageMenu === id ? null : id);
+              onClick={(event) => {
+                if (pageMenu === id) {
+                  setPageMenu(null);
+                  return;
+                }
+                const anchor = event.currentTarget.getBoundingClientRect();
+                setMenuPosition({
+                  top: Math.min(window.innerHeight - 320, anchor.bottom + 4),
+                  left: Math.min(
+                    window.innerWidth - 248,
+                    Math.max(8, anchor.left),
+                  ),
+                });
+                setMenuView("menu");
+                setPageMenu(id);
                 setIconDraft(page.icon ?? "");
               }}
             >
-              ⋯
+              <Icon name="more" />
             </button>
           </div>
-          {pageMenu === id && (
-            <div className="lyo-page-actions">
-              <button type="button" onClick={() => safely(createPage(id))}>
-                新建子页面
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  safely(
-                    openPage(id).then(() =>
-                      document.getElementById("lyo-title")?.focus(),
-                    ),
-                  )
-                }
-              >
-                重命名
-              </button>
-              <button
-                type="button"
-                onClick={() => safely(bridge.togglePin(id).then(refresh))}
-              >
-                {page.pinned ? "取消置顶" : "置顶收藏"}
-              </button>
-              <form
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  safely(
-                    bridge
-                      .setPageIcon(id, iconDraft.trim() || null)
-                      .then(refresh),
-                  );
-                }}
-              >
-                <input
-                  aria-label="页面图标"
-                  value={iconDraft}
-                  maxLength={12}
-                  onChange={(event) => setIconDraft(event.target.value)}
-                />
-                <button type="submit">保存图标</button>
-              </form>
-              <label>
-                移动到
-                <select
-                  aria-label="移动到"
-                  value={page.parent_id ?? ""}
-                  onChange={(event) => {
-                    const parentId = event.target.value || null;
-                    const siblingCount = pages.filter(
-                      (item) =>
-                        item.parent_id === parentId && item.doc_id !== id,
-                    ).length;
-                    safely(
-                      bridge.movePage(id, parentId, siblingCount).then(refresh),
-                    );
-                  }}
-                >
-                  <option value="">知识库根目录</option>
-                  {pages
-                    .filter((item) => item.doc_id !== id)
-                    .map((item) => (
-                      <option value={item.doc_id} key={item.doc_id}>
-                        {item.title}
-                      </option>
-                    ))}
-                </select>
-              </label>
-              <button type="button" onClick={() => safely(removePage(id))}>
-                移入回收站
-              </button>
-            </div>
-          )}
-          {children > 0 && !folded && <ul>{treeRows(id)}</ul>}
+          {children > 0 && !folded && <ul>{treeRows(id, depth + 1)}</ul>}
         </li>
       );
     });
   }
 
   function selectHeading(index: number) {
+    setActiveHeading(index);
     const headings = editorRoot.current?.querySelectorAll(
       ".ProseMirror :is(h1,h2,h3,h4)",
     );
@@ -737,6 +831,10 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
       title: text,
       anchor_id: String(position),
     })) ?? outline;
+  const outlineMinLevel = visibleOutline.reduce(
+    (minimum, item) => Math.min(minimum, item.level),
+    visibleOutline[0]?.level ?? 1,
+  );
   const syncLabel = status?.pending_outbox
     ? `${status.pending_outbox} 条待同步`
     : status?.sync_state === "synced"
@@ -746,6 +844,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
     cache && (docId === cache.doc_id || (!doc && opening)) ? (
       <StaticPage cache={cache} />
     ) : null;
+  const menuPage = pageMenu ? byId.get(pageMenu) : undefined;
 
   return (
     <main
@@ -753,31 +852,37 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
       data-theme={
         theme === "dark" || (theme === "system" && dark) ? "dark" : "light"
       }
-      data-left={left}
-      data-right={right}
+      data-left={left ? "open" : "closed"}
+      data-right={right ? "open" : "closed"}
     >
-      <header className="lyo-top">
+      <header className="lyo-top" data-scrolled={scrolled ? "true" : undefined}>
         <div className="lyo-brand">
           <button
-            className="lyo-icon"
+            ref={leftToggleRef}
+            className="lyo-icon-btn"
             type="button"
             aria-label="切换页面导航"
             aria-expanded={left}
+            aria-controls="lyo-left"
             onClick={() => {
               setLeft(!left);
               if (!widePreference()) setRight(false);
             }}
           >
-            ☰
+            <Icon name="sidebar-left" />
           </button>
-          <strong>Lyo</strong>
         </div>
         <nav className="lyo-breadcrumbs" aria-label="面包屑">
-          <span>知识库</span>
+          <button
+            type="button"
+            onClick={() => setDoc(doc)}
+            className="lyo-crumb-root"
+          >
+            知识库
+          </button>
           {crumbs.map((page) => (
             <span key={page.doc_id}>
-              {" "}
-              <span aria-hidden>›</span>{" "}
+              <Icon name="chevron-right" size={12} />
               <button
                 type="button"
                 onClick={() => safely(openPage(page.doc_id))}
@@ -789,89 +894,191 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
         </nav>
         <div className="lyo-tools">
           <button
+            className="lyo-icon-btn"
             type="button"
+            aria-label="历史版本"
+            data-tooltip="历史版本"
             disabled={!doc}
             onClick={() => safely(showHistory())}
           >
-            历史版本
+            <Icon name="history" />
+            <span className="lyo-sr-only">历史版本</span>
           </button>
-          <button type="button" onClick={() => setPanel("transfer")}>
-            导入/导出
-          </button>
-          <select
-            aria-label="主题"
-            value={theme}
-            onChange={(event) => setTheme(event.target.value as Theme)}
-          >
-            <option value="system">跟随系统</option>
-            <option value="light">浅色</option>
-            <option value="dark">深色</option>
-          </select>
           <button
+            ref={rightToggleRef}
+            className="lyo-icon-btn"
+            type="button"
+            aria-label="导入/导出"
+            data-tooltip="导入/导出"
+            onClick={() => setPanel("transfer")}
+          >
+            <Icon name="transfer" />
+            <span className="lyo-sr-only">导入/导出</span>
+          </button>
+          <div className="lyo-segmented" role="radiogroup" aria-label="主题">
+            {(["system", "light", "dark"] as const).map((value) => (
+              // biome-ignore lint/a11y/useSemanticElements: the segmented control uses roving button focus by contract
+              <button
+                key={value}
+                type="button"
+                role="radio"
+                aria-checked={theme === value}
+                tabIndex={theme === value ? 0 : -1}
+                aria-label={
+                  value === "system"
+                    ? "跟随系统"
+                    : value === "light"
+                      ? "浅色"
+                      : "深色"
+                }
+                onClick={() => setTheme(value)}
+                onKeyDown={(event) => {
+                  const values: Theme[] = ["system", "light", "dark"];
+                  const index = values.indexOf(value);
+                  const next =
+                    event.key === "ArrowRight"
+                      ? (index + 1) % values.length
+                      : event.key === "ArrowLeft"
+                        ? (index + values.length - 1) % values.length
+                        : event.key === "Home"
+                          ? 0
+                          : event.key === "End"
+                            ? values.length - 1
+                            : -1;
+                  if (next >= 0) {
+                    event.preventDefault();
+                    const nextTheme = values[next] ?? value;
+                    setTheme(nextTheme);
+                    (
+                      event.currentTarget.parentElement?.children[next] as
+                        | HTMLElement
+                        | undefined
+                    )?.focus();
+                  }
+                }}
+              >
+                <Icon
+                  name={
+                    value === "system"
+                      ? "monitor"
+                      : value === "light"
+                        ? "sun"
+                        : "moon"
+                  }
+                />
+              </button>
+            ))}
+          </div>
+          <button
+            className="lyo-icon-btn"
             type="button"
             aria-pressed={width === "wide"}
+            aria-label={width === "wide" ? "标准宽度" : "全宽"}
+            data-tooltip={width === "wide" ? "标准宽度" : "全宽"}
             onClick={() => setWidth(width === "wide" ? "standard" : "wide")}
           >
-            {width === "wide" ? "标准宽度" : "全宽"}
+            <Icon name="width" />
+            <span className="lyo-sr-only">
+              {width === "wide" ? "标准宽度" : "全宽"}
+            </span>
           </button>
+          <span className="lyo-divider-v" aria-hidden="true" />
           <button
-            className="lyo-icon"
+            className="lyo-icon-btn"
             type="button"
             aria-label="切换大纲与反链"
             aria-expanded={right}
+            aria-controls="lyo-right"
             onClick={() => {
               setRight(!right);
               if (!widePreference()) setLeft(false);
             }}
           >
-            ◫
+            <Icon name="sidebar-right" />
           </button>
         </div>
       </header>
       <div className="lyo-columns">
-        <nav className="lyo-left" aria-label="页面导航" hidden={!left}>
+        <nav
+          id="lyo-left"
+          className="lyo-left"
+          aria-label="页面导航"
+          hidden={!left}
+        >
+          <div className="lyo-left__head">Lyo</div>
           <button
-            className="lyo-search-button"
+            ref={searchTriggerRef}
+            className="lyo-search-trigger"
             type="button"
             onClick={() => setPanel("search")}
           >
-            搜索页面 <kbd>⌘ K</kbd>
+            <Icon name="search" /> 搜索页面 <kbd className="lyo-kbd">⌘ K</kbd>
           </button>
-          {pages.some((page) => page.pinned) && (
+          <div className="lyo-left__scroll lyo-scroll">
+            {pages.some((page) => page.pinned) && (
+              <section>
+                <h2>置顶收藏</h2>
+                {pages
+                  .filter((page) => page.pinned)
+                  .map((page) => (
+                    <div
+                      className="lyo-tree-row"
+                      data-active={page.doc_id === docId ? "true" : undefined}
+                      key={page.doc_id}
+                    >
+                      <span className="lyo-disclosure-spacer" />
+                      {navRow(page)}
+                    </div>
+                  ))}
+              </section>
+            )}
+            {recent.length > 0 && (
+              <section>
+                <h2>最近访问</h2>
+                {recent.map((page) => (
+                  <div
+                    className="lyo-tree-row"
+                    data-active={page.doc_id === docId ? "true" : undefined}
+                    key={page.doc_id}
+                  >
+                    <span className="lyo-disclosure-spacer" />
+                    {navRow(page)}
+                  </div>
+                ))}
+              </section>
+            )}
             <section>
-              <h2>置顶收藏</h2>
-              {pages.filter((page) => page.pinned).map(navRow)}
+              <div className="lyo-section-heading">
+                <h2>全部页面</h2>
+                <button
+                  className="lyo-icon-btn"
+                  type="button"
+                  aria-label="新建根页面"
+                  onClick={() => safely(createPage(null))}
+                >
+                  <Icon name="plus" />
+                </button>
+              </div>
+              <ul className="lyo-tree">{treeRows(null)}</ul>
             </section>
-          )}
-          {recent.length > 0 && (
-            <section>
-              <h2>最近访问</h2>
-              {recent.map(navRow)}
-            </section>
-          )}
-          <section>
-            <div className="lyo-section-heading">
-              <h2>全部页面</h2>
-              <button
-                className="lyo-icon"
-                type="button"
-                aria-label="新建根页面"
-                onClick={() => safely(createPage(null))}
-              >
-                ＋
-              </button>
-            </div>
-            <ul className="lyo-tree">{treeRows(null)}</ul>
-          </section>
-          <button
-            type="button"
-            className="lyo-trash-button"
-            onClick={() => setPanel("trash")}
-          >
-            回收站{trash.length > 0 && ` (${trash.length})`}
-          </button>
+          </div>
+          <div className="lyo-left__foot">
+            <button
+              type="button"
+              className="lyo-tree-row lyo-trash-button"
+              onClick={() => setPanel("trash")}
+            >
+              <Icon name="trash" /> <span>回收站</span>
+              {trash.length > 0 && (
+                <>
+                  <span className="lyo-badge">{trash.length}</span>
+                  <span className="lyo-sr-only"> ({trash.length})</span>
+                </>
+              )}
+            </button>
+          </div>
         </nav>
-        <article ref={editorRoot} className="lyo-document">
+        <article ref={editorRoot} className="lyo-document lyo-scroll">
           <div className="lyo-document-body" data-width={width}>
             {error && (
               <div className="lyo-notice" role="alert">
@@ -970,7 +1177,9 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
           </div>
         </article>
         <aside
-          className="lyo-right"
+          id="lyo-right"
+          ref={rightPanelRef}
+          className="lyo-right lyo-scroll"
           aria-label="大纲与反向链接"
           hidden={!right}
         >
@@ -981,9 +1190,15 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
                 {visibleOutline.map((item, index) => (
                   <li
                     key={`${item.anchor_id}-${index}`}
-                    data-level={item.level}
+                    data-level={Math.min(item.level - outlineMinLevel, 2)}
                   >
-                    <button type="button" onClick={() => selectHeading(index)}>
+                    <button
+                      type="button"
+                      aria-current={
+                        index === activeHeading ? "location" : undefined
+                      }
+                      onClick={() => selectHeading(index)}
+                    >
                       {item.title}
                     </button>
                   </li>
@@ -998,7 +1213,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
             {links.length ? (
               links.map((link) => (
                 <button
-                  className="lyo-link"
+                  className="lyo-link lyo-backlink"
                   type="button"
                   key={`${link.source_doc_id}-${link.anchor}`}
                   onClick={() => safely(openPage(link.source_doc_id))}
@@ -1025,13 +1240,39 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
         )}
       </div>
       <footer className="lyo-status">
-        <button type="button" onClick={() => setPanel("backup")}>
+        <button
+          type="button"
+          className="lyo-sync-pill"
+          data-state={
+            status?.sync_state === "error"
+              ? "error"
+              : status?.pending_outbox
+                ? "pending"
+                : status?.sync_state === "synced"
+                  ? "synced"
+                  : "offline"
+          }
+          onClick={() => setPanel("backup")}
+        >
           <span className="lyo-status-dot" />
           {syncLabel}
         </button>
-        <span>同步 {clock(status?.last_sync_at)}</span>
-        <span>快照 {clock(status?.last_snapshot_at)}</span>
-        <span>备份 {clock(status?.last_backup_at)}</span>
+        <span className="lyo-health">
+          <span data-healthy={status?.vps_healthy ? "true" : "false"} />
+          <span className="lyo-sr-only">
+            VPS {status?.vps_healthy ? "正常" : "不可用"}
+          </span>
+          VPS <span data-healthy={status?.koofr_healthy ? "true" : "false"} />
+          <span className="lyo-sr-only">
+            Koofr {status?.koofr_healthy ? "正常" : "不可用"}
+          </span>
+          Koofr
+        </span>
+        <span className="lyo-status__times">
+          <span>同步 {clock(status?.last_sync_at)}</span>
+          <span>快照 {clock(status?.last_snapshot_at)}</span>
+          <span>备份 {clock(status?.last_backup_at)}</span>
+        </span>
       </footer>
       {panel === "search" && (
         <SearchDialog
@@ -1402,6 +1643,201 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
           )}
         </Dialog>
       )}
+      <div className="lyo-layer" ref={layerRef}>
+        {menuPage && (
+          // biome-ignore lint/a11y/useAriaPropsSupportedByRole: menu and dialog labels are required for screen readers
+          // biome-ignore lint/a11y/noStaticElementInteractions: the popover owns keyboard navigation
+          <div
+            className="lyo-popover lyo-page-actions"
+            role={menuView === "menu" ? "menu" : "dialog"}
+            aria-label={
+              menuView === "menu"
+                ? "页面操作"
+                : menuView === "icon"
+                  ? "更换图标"
+                  : "移动页面"
+            }
+            tabIndex={-1}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                setPageMenu(null);
+                menuButtonRef.current?.focus();
+                return;
+              }
+              if (
+                menuView !== "menu" ||
+                !["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)
+              )
+                return;
+              const items = [
+                ...event.currentTarget.querySelectorAll<HTMLButtonElement>(
+                  "button",
+                ),
+              ];
+              const current = items.indexOf(event.target as HTMLButtonElement);
+              const next =
+                event.key === "Home"
+                  ? 0
+                  : event.key === "End"
+                    ? items.length - 1
+                    : (current +
+                        (event.key === "ArrowDown" ? 1 : items.length - 1)) %
+                      items.length;
+              event.preventDefault();
+              items[next]?.focus();
+            }}
+            style={{ top: menuPosition.top, left: menuPosition.left }}
+          >
+            {menuView === "menu" && (
+              <>
+                <button
+                  className="lyo-menu-item"
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setPageMenu(null);
+                    safely(createPage(menuPage.doc_id));
+                  }}
+                >
+                  <Icon name="page-plus" />
+                  新建子页面
+                </button>
+                <button
+                  className="lyo-menu-item"
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setPageMenu(null);
+                    safely(
+                      openPage(menuPage.doc_id).then(() =>
+                        document.getElementById("lyo-title")?.focus(),
+                      ),
+                    );
+                  }}
+                >
+                  <Icon name="edit" />
+                  重命名
+                </button>
+                <button
+                  className="lyo-menu-item"
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setPageMenu(null);
+                    safely(bridge.togglePin(menuPage.doc_id).then(refresh));
+                  }}
+                >
+                  <Icon name={menuPage.pinned ? "pin-off" : "pin"} />
+                  {menuPage.pinned ? "取消置顶" : "置顶收藏"}
+                </button>
+                <button
+                  className="lyo-menu-item"
+                  type="button"
+                  role="menuitem"
+                  onClick={() => setMenuView("icon")}
+                >
+                  <Icon name="smile" />
+                  更换图标…
+                </button>
+                <button
+                  className="lyo-menu-item"
+                  type="button"
+                  role="menuitem"
+                  onClick={() => setMenuView("move")}
+                >
+                  <Icon name="move" />
+                  移动到…
+                </button>
+                {/* biome-ignore lint/a11y/useSemanticElements: menu separators are queried through the explicit ARIA role */}
+                <div className="lyo-menu-separator" role="separator" />
+                <button
+                  className="lyo-menu-item"
+                  data-tone="danger"
+                  type="button"
+                  role="menuitem"
+                  onClick={() => safely(removePage(menuPage.doc_id))}
+                >
+                  <Icon name="trash" />
+                  移入回收站
+                </button>
+              </>
+            )}
+            {menuView === "icon" && (
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  safely(
+                    bridge
+                      .setPageIcon(menuPage.doc_id, iconDraft.trim() || null)
+                      .then(refresh),
+                  );
+                  setPageMenu(null);
+                }}
+              >
+                <button
+                  className="lyo-menu-item"
+                  type="button"
+                  onClick={() => setMenuView("menu")}
+                >
+                  <Icon name="chevron-left" />
+                  返回
+                </button>
+                <input
+                  className="lyo-input"
+                  aria-label="页面图标"
+                  value={iconDraft}
+                  maxLength={12}
+                  onChange={(event) => setIconDraft(event.target.value)}
+                />
+                <button className="lyo-btn lyo-btn-primary" type="submit">
+                  保存图标
+                </button>
+              </form>
+            )}
+            {menuView === "move" && (
+              <>
+                <button
+                  className="lyo-menu-item"
+                  type="button"
+                  onClick={() => setMenuView("menu")}
+                >
+                  <Icon name="chevron-left" />
+                  返回
+                </button>
+                <select
+                  className="lyo-select"
+                  aria-label="移动到"
+                  value={menuPage.parent_id ?? ""}
+                  onChange={(event) => {
+                    const parentId = event.target.value || null;
+                    const siblingCount = pages.filter(
+                      (item) =>
+                        item.parent_id === parentId &&
+                        item.doc_id !== menuPage.doc_id,
+                    ).length;
+                    safely(
+                      bridge
+                        .movePage(menuPage.doc_id, parentId, siblingCount)
+                        .then(refresh),
+                    );
+                    setPageMenu(null);
+                  }}
+                >
+                  <option value="">知识库根目录</option>
+                  {pages
+                    .filter((item) => item.doc_id !== menuPage.doc_id)
+                    .map((item) => (
+                      <option value={item.doc_id} key={item.doc_id}>
+                        {item.title}
+                      </option>
+                    ))}
+                </select>
+              </>
+            )}
+          </div>
+        )}
+      </div>
     </main>
   );
 }
@@ -1512,11 +1948,11 @@ function Dialog({
         <h2 id={id}>{label}</h2>
         <button
           type="button"
-          className="lyo-icon"
+          className="lyo-icon-btn"
           aria-label="关闭"
           onClick={close}
         >
-          ×
+          <Icon name="close" />
         </button>
       </header>
       <div className="lyo-dialog-body">{children}</div>

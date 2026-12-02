@@ -51,6 +51,47 @@ for (const [name, value] of Object.entries(t.semantic))
     ["semantic-" + name + "-text", value.dark_text],
     ["semantic-" + name + "-bg", value.dark_bg],
   );
+const RESERVED_UI_GROUPS = new Set(["shell", "callout", "swatch"]);
+const UI_NAME = /^[a-z][a-z0-9-]*$/;
+const seenTokenNames = new Set(vars.map(([name]) => name));
+for (const [group, values] of Object.entries(t.ui ?? {})) {
+  if (RESERVED_UI_GROUPS.has(group))
+    throw new Error(`ui token group "${group}" is reserved for component-local vars`);
+  if (!UI_NAME.test(group)) throw new Error(`invalid ui token name: ${group}`);
+  const flatten = (prefix, value) => {
+    if (typeof value === "string") {
+      const name = prefix;
+      if (seenTokenNames.has(name)) throw new Error(`duplicate token name: ${name}`);
+      seenTokenNames.add(name);
+      vars.push([name, value]);
+      return;
+    }
+    if (!value || typeof value !== "object" || typeof value.light !== "string" || typeof value.dark !== "string")
+      throw new Error(`ui token ${prefix} must be a string or {light, dark}`);
+    const name = prefix;
+    if (seenTokenNames.has(name)) throw new Error(`duplicate token name: ${name}`);
+    seenTokenNames.add(name);
+    vars.push([name, value.light]);
+    dark.push([name, value.dark]);
+  };
+  const walk = (prefix, value) => {
+    if (
+      typeof value === "string" ||
+      (value &&
+        typeof value === "object" &&
+        ("light" in value || "dark" in value))
+    ) {
+      flatten(prefix, value);
+      return;
+    }
+    if (!value || typeof value !== "object") throw new Error(`ui token ${prefix} must be a string or {light, dark}`);
+    for (const [key, child] of Object.entries(value)) {
+      if (key !== "DEFAULT" && !UI_NAME.test(key) && !/^\d+$/.test(key)) throw new Error(`invalid ui token name: ${key}`);
+      walk(key === "DEFAULT" ? prefix : `${prefix}-${key}`, child);
+    }
+  };
+  walk(group, values);
+}
 const css =
   header +
   ":root {\n" +
