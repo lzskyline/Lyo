@@ -69,6 +69,9 @@ export interface LyoHostBridge {
   uploadSnapshotToKoofr(credentials: KoofrCredentials): Promise<void>;
   saveFirstPaintCache(cache: FirstPaintCache): Promise<void>;
   loadFirstPaintCache(): Promise<FirstPaintCache | null>;
+  getDiagramSvg(cacheKey: string): Promise<string | null>;
+  putDiagramSvg(cacheKey: string, engine: string, svg: string): Promise<void>;
+  pruneDiagramCache(maxEntries: number): Promise<number>;
 }
 
 type StructuredCommand = Exclude<
@@ -171,6 +174,15 @@ export class TauriHostBridge implements LyoHostBridge {
   }
   loadFirstPaintCache() {
     return this.bindings.loadFirstPaintCache();
+  }
+  getDiagramSvg(cacheKey: string) {
+    return this.bindings.getDiagramSvg(cacheKey);
+  }
+  async putDiagramSvg(cacheKey: string, engine: string, svg: string) {
+    await this.bindings.putDiagramSvg(cacheKey, engine, svg);
+  }
+  pruneDiagramCache(maxEntries: number) {
+    return this.bindings.pruneDiagramCache(maxEntries);
   }
   async loadDocumentSnapshotBytes(docId: string) {
     const bytes = await this.invoke<ArrayBuffer>(

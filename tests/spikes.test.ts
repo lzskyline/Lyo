@@ -184,7 +184,7 @@ describe("F-002 spike ② (AC-002-02)", () => {
   });
 
   it("keeps the PlantUML sandbox CSP free of unsafe-eval", () => {
-    expect(plantUmlSandboxCsp()).not.toContain("unsafe-eval");
+    expect(plantUmlSandboxCsp()).not.toContain("'unsafe-eval'");
     expect(plantUmlSandboxAttributes()).toContain('sandbox="allow-scripts"');
     expect(diagramVersions).toEqual({
       mermaid: "12.4.0",

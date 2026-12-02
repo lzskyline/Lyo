@@ -77,6 +77,11 @@ function diff(before: string[], after: string[]): DiffBlock[] {
 
 export class InMemoryHostBridge implements LyoHostBridge {
   private readonly pages = new Map<string, StoredPage>();
+  private readonly diagramCache = new Map<
+    string,
+    { svg: string; lastUsedAt: number }
+  >();
+  private diagramAccess = 0;
   private readonly order: string[] = [];
   private readonly batches = new Set<string>();
   private readonly deviceId = crypto.randomUUID();
@@ -92,6 +97,26 @@ export class InMemoryHostBridge implements LyoHostBridge {
 
   async healthPing() {
     return { ok: true };
+  }
+
+  async getDiagramSvg(cacheKey: string) {
+    const cached = this.diagramCache.get(cacheKey);
+    if (!cached) return null;
+    cached.lastUsedAt = ++this.diagramAccess;
+    return cached.svg;
+  }
+
+  async putDiagramSvg(cacheKey: string, _engine: string, svg: string) {
+    this.diagramCache.set(cacheKey, { svg, lastUsedAt: ++this.diagramAccess });
+  }
+
+  async pruneDiagramCache(maxEntries: number) {
+    const oldest = [...this.diagramCache].sort(
+      ([, left], [, right]) => left.lastUsedAt - right.lastUsedAt,
+    );
+    const count = Math.max(0, oldest.length - maxEntries);
+    for (const [key] of oldest.slice(0, count)) this.diagramCache.delete(key);
+    return count;
   }
 
   async listPages() {

@@ -32,6 +32,9 @@ export const commands = {
 	uploadSnapshotToKoofr: (credentials: KoofrCredentials, options?: InvokeOptions) => __TAURI_INVOKE<null>("upload_snapshot_to_koofr", { credentials }, options),
 	saveFirstPaintCache: (cache: FirstPaintCache, options?: InvokeOptions) => __TAURI_INVOKE<null>("save_first_paint_cache", { cache }, options),
 	loadFirstPaintCache: (options?: InvokeOptions) => __TAURI_INVOKE<FirstPaintCache | null>("load_first_paint_cache", undefined, options),
+	getDiagramSvg: (cacheKey: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("get_diagram_svg", { cacheKey }, options),
+	putDiagramSvg: (cacheKey: string, engine: string, svg: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("put_diagram_svg", { cacheKey, engine, svg }, options),
+	pruneDiagramCache: (maxEntries: number, options?: InvokeOptions) => __TAURI_INVOKE<number>("prune_diagram_cache", { maxEntries }, options),
 };
 
 import type { Backlink, DiffBlock, DiffKind, DocumentMeta, DocumentMeta_Deserialize, DocumentMeta_Serialize, FirstPaintCache, HealthResponse, KoofrCredentials, OutlineItem, PageEntry, PageEntry_Deserialize, PageEntry_Serialize, Revision, SearchHit, SearchHit_Deserialize, SearchHit_Serialize, VaultStatus, VaultStatus_Deserialize, VaultStatus_Serialize } from "./types";

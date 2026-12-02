@@ -286,7 +286,11 @@ importers:
 
   packages/host-bridge: {}
 
-  packages/ui: {}
+  packages/ui:
+    dependencies:
+      '@lyo/diagrams':
+        specifier: workspace:*
+        version: link:../diagrams
 
 packages:
 

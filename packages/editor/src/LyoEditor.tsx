@@ -54,6 +54,18 @@ export type PageQuery = (
   query: string,
   heading?: string,
 ) => Promise<PageResult[]> | PageResult[];
+export type DiagramRenderRequest = {
+  engine: "mermaid" | "plantuml";
+  source: string;
+  theme?: "default" | "dark";
+  fontStack?: string;
+};
+export type DiagramRenderOutput = {
+  svg: string;
+  fromCache?: boolean;
+  error?: string;
+  errorLine?: number;
+};
 export type EditorHeading = { level: number; text: string; position: number };
 export type LyoEditorProps = {
   docId: string;
@@ -65,6 +77,9 @@ export type LyoEditorProps = {
   onQueryPages?: PageQuery;
   onOutlineChange?: (outline: EditorHeading[]) => void;
   renderDiagramSlot?: (node: ProseMirrorNode) => ReactNode;
+  renderDiagram?: (
+    request: DiagramRenderRequest,
+  ) => Promise<DiagramRenderOutput>;
 };
 
 function initialDocument(
@@ -173,6 +188,204 @@ function runMention(view: EditorView, page: PageResult): boolean {
   return true;
 }
 
+type DiagramNodeView = NodeView & { refresh: () => void };
+
+function diagramView(
+  initial: ProseMirrorNode,
+  view: EditorView,
+  getPos: () => number | undefined,
+  callbacks: () => Pick<LyoEditorProps, "readOnly" | "renderDiagram">,
+  onDestroy: () => void,
+): DiagramNodeView {
+  const dom = document.createElement("section");
+  dom.className = "lyo-diagram-block";
+  dom.dataset.type = "diagram-slot";
+  dom.contentEditable = "false";
+
+  const controls = document.createElement("div");
+  controls.className = "lyo-diagram-block__controls";
+  const engine = document.createElement("select");
+  engine.setAttribute("aria-label", "图表引擎");
+  engine.add(
+    new (document.defaultView?.Option ?? Option)("Mermaid", "mermaid"),
+  );
+  engine.add(
+    new (document.defaultView?.Option ?? Option)("PlantUML", "plantuml"),
+  );
+  const mode = document.createElement("select");
+  mode.setAttribute("aria-label", "图表视图");
+  mode.add(new (document.defaultView?.Option ?? Option)("分栏", "split"));
+  mode.add(new (document.defaultView?.Option ?? Option)("仅预览", "preview"));
+  mode.add(new (document.defaultView?.Option ?? Option)("仅源码", "source"));
+  controls.append(engine, mode);
+
+  const panels = document.createElement("div");
+  panels.className = "lyo-diagram-block__panels";
+  const source = document.createElement("textarea");
+  source.className = "lyo-diagram-block__source";
+  source.spellcheck = false;
+  source.setAttribute("aria-label", "图表源码");
+  const preview = document.createElement("div");
+  preview.className = "lyo-diagram-block__preview";
+  preview.setAttribute("aria-label", "图表预览");
+  const error = document.createElement("p");
+  error.className = "lyo-diagram-block__error";
+  error.setAttribute("role", "status");
+  error.hidden = true;
+  panels.append(source, preview);
+  dom.append(controls, panels, error);
+
+  let node = initial;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let generation = 0;
+  let visible = false;
+  let lastRequest: LyoEditorProps["renderDiagram"];
+  let lastEngine = "";
+  let lastSource = "";
+
+  const updateVisibility = () => {
+    controls.hidden = Boolean(callbacks().readOnly);
+    const selectedMode = controls.hidden ? "preview" : mode.value;
+    panels.dataset.mode = selectedMode;
+    source.hidden = selectedMode === "preview";
+    preview.hidden = selectedMode === "source";
+  };
+
+  const syncAttributes = () => {
+    engine.value = node.attrs.engine === "plantuml" ? "plantuml" : "mermaid";
+    dom.dataset.engine = engine.value;
+    const value = String(node.attrs.source ?? "");
+    if (source.value !== value) source.value = value;
+  };
+
+  const showError = (message: string) => {
+    error.textContent = message;
+    error.hidden = !message;
+  };
+
+  const renderNow = async () => {
+    const render = callbacks().renderDiagram;
+    if (!visible || !render || preview.hidden) return;
+    if (
+      lastRequest === render &&
+      lastEngine === engine.value &&
+      lastSource === source.value
+    )
+      return;
+    lastRequest = render;
+    lastEngine = engine.value;
+    lastSource = source.value;
+    const version = ++generation;
+    if (!source.value.trim()) {
+      preview.replaceChildren();
+      showError("");
+      return;
+    }
+    try {
+      const result = await render({
+        engine: engine.value === "plantuml" ? "plantuml" : "mermaid",
+        source: source.value,
+      });
+      if (version !== generation) return;
+      if (result.error) {
+        showError(
+          result.errorLine
+            ? `第 ${result.errorLine} 行 · ${result.error}`
+            : result.error,
+        );
+      } else {
+        preview.innerHTML = result.svg;
+        showError("");
+      }
+    } catch (reason) {
+      if (version === generation)
+        showError(reason instanceof Error ? reason.message : String(reason));
+    }
+  };
+
+  const schedule = () => {
+    lastRequest = undefined;
+    generation += 1;
+    clearTimeout(timer);
+    if (visible) timer = setTimeout(renderNow, 250);
+  };
+
+  const updateNode = (attrs: Record<string, unknown>) => {
+    const position = getPos();
+    if (position === undefined || !view.editable || callbacks().readOnly)
+      return;
+    const latest = view.state.doc.nodeAt(position);
+    if (latest?.type === node.type) {
+      view.dispatch(
+        view.state.tr.setNodeMarkup(position, undefined, {
+          ...latest.attrs,
+          ...attrs,
+        }),
+      );
+    }
+  };
+
+  syncAttributes();
+  updateVisibility();
+  source.addEventListener("input", () => updateNode({ source: source.value }));
+  engine.addEventListener("change", () => updateNode({ engine: engine.value }));
+  mode.addEventListener("change", () => {
+    updateVisibility();
+    if (!preview.hidden) void renderNow();
+  });
+
+  const observer =
+    typeof IntersectionObserver === "function"
+      ? new IntersectionObserver(
+          (entries) => {
+            if (visible || !entries.some((entry) => entry.isIntersecting))
+              return;
+            visible = true;
+            observer?.disconnect();
+            void renderNow();
+          },
+          { rootMargin: "240px" },
+        )
+      : undefined;
+  if (observer) {
+    observer.observe(dom);
+  } else {
+    visible = true;
+    void renderNow();
+  }
+
+  return {
+    dom,
+    update(next) {
+      if (next.type !== node.type) return false;
+      const changed =
+        next.attrs.engine !== node.attrs.engine ||
+        next.attrs.source !== node.attrs.source;
+      node = next;
+      if (changed) {
+        syncAttributes();
+        schedule();
+      }
+      return true;
+    },
+    stopEvent: (event) =>
+      event.target === source ||
+      event.target === engine ||
+      event.target === mode,
+    ignoreMutation: () => true,
+    refresh() {
+      updateVisibility();
+      void renderNow();
+    },
+    destroy() {
+      observer?.disconnect();
+      clearTimeout(timer);
+      generation += 1;
+      onDestroy();
+    },
+  };
+}
+
 export function LyoEditor({
   docId,
   initialSnapshot,
@@ -183,15 +396,18 @@ export function LyoEditor({
   onQueryPages,
   onOutlineChange,
   renderDiagramSlot,
+  renderDiagram,
 }: LyoEditorProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const diagramViews = useRef(new Set<DiagramNodeView>());
   const queueRef = useRef<ImeRemoteUpdateQueue | null>(null);
   const callbacks = useRef({
     onLocalUpdate,
     onOutlineChange,
     onQueryPages,
     renderDiagramSlot,
+    renderDiagram,
     readOnly,
   });
   callbacks.current = {
@@ -199,6 +415,7 @@ export function LyoEditor({
     onOutlineChange,
     onQueryPages,
     renderDiagramSlot,
+    renderDiagram,
     readOnly,
   };
   const [selectionActive, setSelectionActive] = useState(false);
@@ -279,6 +496,7 @@ export function LyoEditor({
       return counter;
     }
 
+    const views = diagramViews.current;
     const view = new EditorView(host, {
       state,
       editable: () => !callbacks.current.readOnly,
@@ -298,16 +516,28 @@ export function LyoEditor({
       },
       nodeViews: {
         task_item: taskItemView,
-        diagram(node) {
-          const dom = document.createElement("div");
-          dom.dataset.type = "diagram-slot";
-          dom.dataset.engine = String(node.attrs.engine ?? "mermaid");
-          const rendered = callbacks.current.renderDiagramSlot?.(node);
-          dom.textContent =
-            typeof rendered === "string"
-              ? rendered
-              : String(node.attrs.source ?? "");
-          return { dom };
+        diagram(node, view, getPos) {
+          const slot = callbacks.current.renderDiagramSlot;
+          if (!callbacks.current.renderDiagram && slot) {
+            const dom = document.createElement("div");
+            dom.dataset.type = "diagram-slot";
+            dom.dataset.engine = String(node.attrs.engine ?? "mermaid");
+            const rendered = slot(node);
+            dom.textContent =
+              typeof rendered === "string"
+                ? rendered
+                : String(node.attrs.source ?? "");
+            return { dom };
+          }
+          const diagram = diagramView(
+            node,
+            view,
+            getPos,
+            () => callbacks.current,
+            () => views.delete(diagram),
+          );
+          views.add(diagram);
+          return diagram;
         },
       },
       dispatchTransaction(transaction) {
@@ -369,6 +599,11 @@ export function LyoEditor({
         checkbox.disabled = readOnly;
       });
   }, [readOnly]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: These props change the rendering context of existing node views.
+  useEffect(() => {
+    for (const diagram of diagramViews.current) diagram.refresh();
+  }, [readOnly, renderDiagram]);
 
   useEffect(() => {
     const current = trigger?.value;

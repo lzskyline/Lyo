@@ -259,3 +259,57 @@
   z-index: 1;
   inset-block-start: calc(var(--lyo-grid) * 8);
 }
+
+.lyo-diagram-block {
+  display: grid;
+  gap: calc(var(--lyo-grid) * 2);
+  margin-block: calc(var(--lyo-grid) * 3);
+  padding: calc(var(--lyo-grid) * 3);
+  border: 1px solid var(--lyo-color-border);
+  border-radius: calc(var(--lyo-grid) * 2);
+  background: var(--lyo-color-sidebar);
+}
+.lyo-diagram-block__controls,
+.lyo-diagram-block__panels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(var(--lyo-grid) * 2);
+}
+.lyo-diagram-block [hidden] {
+  display: none;
+}
+.lyo-diagram-block__controls select,
+.lyo-diagram-block__source,
+.lyo-diagram-block__preview {
+  box-sizing: border-box;
+  background: var(--lyo-color-canvas);
+  color: var(--lyo-color-text);
+  border: 1px solid var(--lyo-color-border);
+  border-radius: var(--lyo-grid);
+  padding: calc(var(--lyo-grid) * 2);
+  font: inherit;
+}
+.lyo-diagram-block__panels > * {
+  flex: 1 1 calc(var(--lyo-grid) * 54);
+}
+.lyo-diagram-block__source {
+  resize: vertical;
+  min-block-size: calc(var(--lyo-grid) * 30);
+  font:
+    var(--lyo-font-size-body) / var(--lyo-line-height-body) var(--lyo-font-code);
+}
+.lyo-diagram-block__preview {
+  overflow: auto;
+  min-inline-size: 0;
+}
+.lyo-diagram-block__preview > svg {
+  display: block;
+  max-inline-size: 100%;
+  block-size: auto;
+  margin-inline: auto;
+}
+.lyo-diagram-block__error {
+  color: var(--lyo-semantic-red-text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

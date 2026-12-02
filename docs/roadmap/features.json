@@ -191,7 +191,7 @@
       "title": "100% 离线 Mermaid 与 PlantUML 渲染管线、DOMPurify 清洗与 SQLite SVG 缓存",
       "phase": "P2",
       "spec": "docs/specs/008-offline-diagrams.md",
-      "status": "todo",
+      "status": "done",
       "depends_on": ["F-007"],
       "acceptance": [
         "AC-008-01",
@@ -199,7 +199,17 @@
         "AC-008-03",
         "AC-008-04"
       ],
-      "evidence": null,
+      "evidence": {
+        "executor": "codex/icodeproxy/gpt-6.2-sol",
+        "commands": [
+          "just verify",
+          "pnpm --filter @lyo/app build",
+          "cargo build -p lyo-app",
+          "node scripts/harness/check-specs.mjs --verify-ac F-008"
+        ],
+        "summary": "Offline Mermaid (htmlLabels:false, zero foreignObject, offline resource-leak guard) + PlantUML sandboxed iframe (allow-scripts, strict CSP, zero unsafe-eval, local JS fallback) + DOMPurify SVG sanitization + 3 zero-drift tauri-specta diagram_cache IPC commands & LRU + LyoEditor 250ms-debounced viewport-lazy diagram block retaining last valid SVG on syntax error; 89 Vitest + 27 Rust + 10/10 harness + Vite main entry 238.94kB/74.69kB gzip passed",
+        "date": "2026-12-02"
+      },
       "notes": ""
     },
     {

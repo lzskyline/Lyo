@@ -433,7 +433,13 @@ export { EditorState, TextSelection } from "prosemirror-state";
 export * from "./blockActions";
 export * from "./inputRules";
 export * from "./keymap";
-export type { EditorWidthMode, LyoEditorProps, PageQuery } from "./LyoEditor";
+export type {
+  DiagramRenderOutput,
+  DiagramRenderRequest,
+  EditorWidthMode,
+  LyoEditorProps,
+  PageQuery,
+} from "./LyoEditor";
 export { LyoEditor } from "./LyoEditor";
 export {
   expandStyleClass,

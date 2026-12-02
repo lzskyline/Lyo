@@ -40,6 +40,9 @@ if (root === process.cwd()) {
     "upload_snapshot_to_koofr",
     "save_first_paint_cache",
     "load_first_paint_cache",
+    "get_diagram_svg",
+    "put_diagram_svg",
+    "prune_diagram_cache",
   ];
   for (const name of structuredCommands) {
     if (!text.includes(`("${name}",`)) fail(`missing IPC command binding: ${name}`);

@@ -31,6 +31,13 @@ type Panel = "search" | "trash" | "history" | "backup" | null;
 type EditorHeading = { level: number; text: string; position: number };
 type MentionPage = { pageId: string; label: string; heading?: string };
 
+type DiagramRequest = {
+  engine: "mermaid" | "plantuml";
+  source: string;
+  fontStack?: string;
+};
+type DiagramOutput = { svg: string; error?: string; errorLine?: number };
+
 type EditorProps = {
   docId: string;
   initialSnapshot: Uint8Array;
@@ -38,6 +45,7 @@ type EditorProps = {
   onLocalUpdate: (bytes: Uint8Array) => void;
   onQueryPages: (query: string, heading?: string) => Promise<MentionPage[]>;
   onOutlineChange: (outline: EditorHeading[]) => void;
+  renderDiagram?: (request: DiagramRequest) => Promise<DiagramOutput>;
 };
 
 type OpenPage = { meta: DocumentMeta; bytes: Uint8Array; session: number };
@@ -139,6 +147,34 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
   const report = useCallback((problem: unknown) => {
     setError(problem instanceof Error ? problem.message : String(problem));
   }, []);
+  const loadDiagramRenderer = useMemo(() => {
+    const load = async () => {
+      const diagrams = await import("@lyo/diagrams/src/index");
+      return {
+        render: diagrams.createDiagramRenderer(bridge),
+        parseErrorLine: diagrams.parseDiagramErrorLine,
+      };
+    };
+    let loading: ReturnType<typeof load> | undefined;
+    return () => (loading ??= load());
+  }, [bridge]);
+  const diagramTheme =
+    theme === "dark" || (theme === "system" && dark) ? "dark" : "default";
+  const diagramRenderer = useCallback(
+    async (request: DiagramRequest): Promise<DiagramOutput> => {
+      const { render, parseErrorLine } = await loadDiagramRenderer();
+      try {
+        return await render({ ...request, theme: diagramTheme });
+      } catch (reason) {
+        const error = reason instanceof Error ? reason.message : String(reason);
+        const errorLine = parseErrorLine(request.engine, error);
+        return errorLine === undefined
+          ? { svg: "", error }
+          : { svg: "", error, errorLine };
+      }
+    },
+    [loadDiagramRenderer, diagramTheme],
+  );
   const safely = useCallback(
     (operation: Promise<unknown>) => void operation.catch(report),
     [report],
@@ -772,6 +808,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
                       onLocalUpdate={saveBody}
                       onQueryPages={queryMentionPages}
                       onOutlineChange={setEditorOutline}
+                      renderDiagram={diagramRenderer}
                     />
                   </Suspense>
                 )}

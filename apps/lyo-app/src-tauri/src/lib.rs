@@ -532,6 +532,30 @@ fn load_first_paint_cache(state: State<'_, AppState>) -> CommandResult<Option<Fi
 }
 
 #[tauri::command]
+#[specta]
+fn get_diagram_svg(state: State<'_, AppState>, cache_key: String) -> CommandResult<Option<String>> {
+    state.with_vault(|vault| vault.get_diagram_svg(&cache_key))
+}
+
+#[tauri::command]
+#[specta]
+fn put_diagram_svg(
+    state: State<'_, AppState>,
+    cache_key: String,
+    engine: String,
+    svg: String,
+) -> CommandResult<()> {
+    state.with_vault(|vault| vault.put_diagram_svg(&cache_key, &engine, &svg))
+}
+
+#[tauri::command]
+#[specta]
+fn prune_diagram_cache(state: State<'_, AppState>, max_entries: u32) -> CommandResult<u32> {
+    let removed = state.with_vault(|vault| vault.prune_diagram_cache(max_entries as usize))?;
+    u32::try_from(removed).map_err(|_| String::from("图表缓存清理计数超出范围"))
+}
+
+#[tauri::command]
 fn load_document_snapshot_bytes(
     state: State<'_, AppState>,
     doc_id: String,
@@ -593,6 +617,9 @@ pub fn typed_commands() -> Commands<tauri::Wry> {
             upload_snapshot_to_koofr,
             save_first_paint_cache,
             load_first_paint_cache,
+            get_diagram_svg,
+            put_diagram_svg,
+            prune_diagram_cache,
             load_document_snapshot_bytes,
             apply_document_update_bytes,
         ]),
@@ -623,7 +650,10 @@ pub fn typed_commands() -> Commands<tauri::Wry> {
                 get_vault_status,
                 upload_snapshot_to_koofr,
                 save_first_paint_cache,
-                load_first_paint_cache
+                load_first_paint_cache,
+                get_diagram_svg,
+                put_diagram_svg,
+                prune_diagram_cache
             ](types),
             accessor_names: std::collections::BTreeMap::new(),
         }),
@@ -633,17 +663,57 @@ pub fn typed_commands() -> Commands<tauri::Wry> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let commands = tauri_specta::Builder::<tauri::Wry>::new().commands(typed_commands());
+    let mut context = tauri::generate_context!();
+    if let Some(policy) = context.config_mut().app.security.csp.as_mut() {
+        // Mermaid's layout and SVG output use inline styles. Resource URLs
+        // within those styles still follow the app's default source policy.
+        let mut directives: std::collections::HashMap<
+            String,
+            tauri::utils::config::CspDirectiveSources,
+        > = policy.clone().into();
+        directives.entry("style-src".into()).or_insert_with(|| {
+            tauri::utils::config::CspDirectiveSources::List(vec![
+                "'self'".into(),
+                "'unsafe-inline'".into(),
+            ])
+        });
+        *policy = tauri::utils::config::Csp::DirectiveMap(directives);
+    }
+    let mut initial_windows = Vec::new();
+    for window in &mut context.config_mut().app.windows {
+        if window.create {
+            initial_windows.push(window.clone());
+            window.create = false;
+        }
+    }
     let result = tauri::Builder::default()
-        .setup(|app| {
+        .setup(move |app| {
             let root = match env::var_os("LYO_DATA_DIR") {
                 Some(path) => PathBuf::from(path),
                 None => app.path().app_data_dir()?.join("Lyo"),
             };
             app.manage(AppState::open(root).map_err(std::io::Error::other)?);
+            for config in &initial_windows {
+                tauri::WebviewWindowBuilder::from_config(app, config)?
+                    .on_web_resource_request(|request, response| {
+                        use tauri::http::header::{HeaderValue, CONTENT_SECURITY_POLICY};
+                        if request.uri().path() == "/plantuml-sandbox.html" {
+                            // Tauri also serves HTML with the app's CSP header. Let the
+                            // sandbox's stricter policy apply to its own document.
+                            response.headers_mut().insert(
+                                CONTENT_SECURITY_POLICY,
+                                HeaderValue::from_static(
+                                    "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:;",
+                                ),
+                            );
+                        }
+                    })
+                    .build()?;
+            }
             Ok(())
         })
         .invoke_handler(commands.invoke_handler())
-        .run(tauri::generate_context!());
+        .run(context);
     if let Err(error) = result {
         eprintln!("{error}");
     }
@@ -657,6 +727,69 @@ mod tests {
     use tauri::ipc::{CallbackFn, InvokeBody, InvokeResponseBody};
     use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, INVOKE_KEY};
     use tauri::webview::InvokeRequest;
+
+    #[test]
+    // AC-008-02
+    fn diagram_cache_ipc_persists_svg_and_prunes_by_last_use() {
+        let app = mock_builder()
+            .manage(AppState {
+                vault: Mutex::new(VaultStorage::open_in_memory().expect("vault")),
+                paths: AppPaths {
+                    snapshots: PathBuf::new(),
+                    first_paint: PathBuf::new(),
+                },
+            })
+            .invoke_handler(tauri::generate_handler![
+                get_diagram_svg,
+                put_diagram_svg,
+                prune_diagram_cache,
+            ])
+            .build(mock_context(noop_assets()))
+            .expect("mock app");
+        let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .expect("mock window");
+        let invoke = |cmd: &str, json| {
+            get_ipc_response(
+                &window,
+                InvokeRequest {
+                    cmd: cmd.into(),
+                    body: InvokeBody::Json(json),
+                    headers: Default::default(),
+                    callback: CallbackFn(0),
+                    error: CallbackFn(1),
+                    url: "tauri://localhost".parse().expect("IPC origin"),
+                    invoke_key: INVOKE_KEY.into(),
+                },
+            )
+            .expect("diagram cache IPC")
+        };
+        let read = |key: &str| -> Option<String> {
+            invoke("get_diagram_svg", serde_json::json!({ "cacheKey": key }))
+                .deserialize()
+                .expect("cached SVG")
+        };
+        let first = "a".repeat(64);
+        let second = "b".repeat(64);
+        assert_eq!(read(&first), None);
+        for key in [&first, &second] {
+            invoke(
+                "put_diagram_svg",
+                serde_json::json!({ "cacheKey": key, "engine": "mermaid", "svg": "<svg/>" }),
+            );
+        }
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        assert_eq!(read(&first).as_deref(), Some("<svg/>"));
+        let removed: u32 = invoke(
+            "prune_diagram_cache",
+            serde_json::json!({ "maxEntries": 1 }),
+        )
+        .deserialize()
+        .expect("number of evictions");
+        assert_eq!(removed, 1);
+        assert_eq!(read(&first).as_deref(), Some("<svg/>"));
+        assert_eq!(read(&second), None);
+    }
 
     #[test]
     // AC-007-01
