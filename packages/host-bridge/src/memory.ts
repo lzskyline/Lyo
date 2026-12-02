@@ -1,5 +1,6 @@
 import type {
   Backlink,
+  BulkDeleteAlertView,
   DiffBlock,
   FirstPaintCache,
   KoofrCredentials,
@@ -8,6 +9,8 @@ import type {
   PageEntry,
   Revision,
   SearchHit,
+  SyncConfigView,
+  SyncRunSummary,
   UpdateOrigin,
   VaultStatus,
 } from "./index";
@@ -89,6 +92,16 @@ export class InMemoryHostBridge implements LyoHostBridge {
   private cache: FirstPaintCache | null = null;
   private snapshotAt: number | null = null;
   private backupAt: number | null = null;
+  private syncConfig: SyncConfigView = {
+    vps_url: null,
+    workspace_id: null,
+    paired_device_id: null,
+    vps_paired: false,
+    koofr_configured: false,
+    koofr_username: null,
+    koofr_webdav_url: null,
+  };
+  private readonly bulkAlerts: BulkDeleteAlertView[] = [];
 
   constructor(
     private readonly createReplica: () => DocumentReplica,
@@ -130,6 +143,52 @@ export class InMemoryHostBridge implements LyoHostBridge {
 
   async healthPing() {
     return { ok: true };
+  }
+
+  async getSyncConfig() {
+    return this.syncConfig;
+  }
+  async pairVps(vpsUrl: string, _pairingCode: string, _deviceName: string) {
+    this.syncConfig = {
+      ...this.syncConfig,
+      vps_url: vpsUrl,
+      workspace_id: this.syncConfig.workspace_id ?? "memory-workspace",
+      paired_device_id: this.syncConfig.paired_device_id ?? this.deviceId,
+      vps_paired: true,
+    };
+    return this.syncConfig;
+  }
+  async saveKoofrSyncConfig(
+    _username: string,
+    _password: string,
+    _workspaceId: string,
+    webdavUrl?: string | null,
+  ) {
+    this.syncConfig = {
+      ...this.syncConfig,
+      koofr_configured: true,
+      koofr_username: _username,
+      koofr_webdav_url: webdavUrl ?? null,
+    };
+    return this.syncConfig;
+  }
+  async triggerSync(): Promise<SyncRunSummary> {
+    return {
+      vps_healthy: this.syncConfig.vps_paired,
+      koofr_healthy: this.syncConfig.koofr_configured,
+      pushed: 0,
+      pulled: 0,
+      read_only: false,
+      detail: "同步完成",
+    };
+  }
+  async listBulkDeleteAlerts() {
+    return this.bulkAlerts;
+  }
+  async undoBulkDeleteAlert(_alertId: string) {}
+  async dismissBulkDeleteAlert(alertId: string) {
+    const alert = this.bulkAlerts.find((item) => item.alert_id === alertId);
+    if (alert) alert.dismissed = true;
   }
 
   async getDiagramSvg(cacheKey: string) {

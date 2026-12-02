@@ -12,6 +12,7 @@ import {
 } from "react";
 import type {
   Backlink,
+  BulkDeleteAlertView,
   DiffBlock,
   DocumentMeta,
   FirstPaintCache,
@@ -23,6 +24,8 @@ import type {
   PdfExportSummary,
   Revision,
   SearchHit,
+  SyncConfigView,
+  SyncRunSummary,
   VaultStatus,
 } from "../../host-bridge/src";
 import { DocumentSave } from "./document-save";
@@ -135,6 +138,9 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
   );
   const [links, setLinks] = useState<Backlink[]>([]);
   const [status, setStatus] = useState<VaultStatus | null>(null);
+  const [syncConfig, setSyncConfig] = useState<SyncConfigView | null>(null);
+  const [bulkAlerts, setBulkAlerts] = useState<BulkDeleteAlertView[]>([]);
+  const [syncRun, setSyncRun] = useState<SyncRunSummary | null>(null);
   const [theme, setTheme] = useState<Theme>(savedTheme);
   const [width, setWidth] = useState<Width>(savedWidth);
   const [dark, setDark] = useState(
@@ -204,16 +210,20 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
   );
 
   const refresh = useCallback(async () => {
-    const [tree, visited, recycle, vault] = await Promise.all([
+    const [tree, visited, recycle, vault, config, alerts] = await Promise.all([
       bridge.listPages(),
       bridge.listRecent(8),
       bridge.listTrash(),
       bridge.getVaultStatus(),
+      bridge.getSyncConfig(),
+      bridge.listBulkDeleteAlerts(),
     ]);
     setPages(tree);
     setRecent(visited);
     setTrash(recycle);
     setStatus(vault);
+    setSyncConfig(config);
+    setBulkAlerts(alerts);
   }, [bridge]);
 
   const refreshContext = useCallback(
@@ -871,6 +881,38 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
                 </button>
               </div>
             )}
+            {bulkAlerts
+              .filter((alert) => !alert.dismissed)
+              .map((alert) => (
+                <div className="lyo-notice" role="status" key={alert.alert_id}>
+                  检测到大批量删除，影响 {alert.deleted_pages} 个页面、
+                  {alert.chars_removed} 个字。
+                  <button
+                    type="button"
+                    onClick={() =>
+                      safely(
+                        bridge
+                          .undoBulkDeleteAlert(alert.alert_id)
+                          .then(refresh),
+                      )
+                    }
+                  >
+                    一键撤销恢复
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      safely(
+                        bridge
+                          .dismissBulkDeleteAlert(alert.alert_id)
+                          .then(refresh),
+                      )
+                    }
+                  >
+                    忽略
+                  </button>
+                </div>
+              ))}
             {doc ? (
               <>
                 <input
@@ -1183,6 +1225,107 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
       )}
       {panel === "backup" && (
         <Dialog label="同步与备份" close={() => setPanel(null)}>
+          <form
+            className="lyo-backup-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const fields = new FormData(event.currentTarget);
+              confirm(async () => {
+                const config = await bridge.pairVps(
+                  String(fields.get("vpsUrl") ?? ""),
+                  String(fields.get("pairingCode") ?? ""),
+                  String(fields.get("deviceName") ?? ""),
+                );
+                setSyncConfig(config);
+              });
+            }}
+          >
+            <label>
+              VPS 地址
+              <input
+                name="vpsUrl"
+                placeholder="https://sync.lyo.local"
+                defaultValue={syncConfig?.vps_url ?? ""}
+              />
+            </label>
+            <label>
+              CLI 配对码
+              <input name="pairingCode" type="password" autoComplete="off" />
+            </label>
+            <label>
+              设备名
+              <input name="deviceName" defaultValue="Mac" />
+            </label>
+            <button className="lyo-primary" type="submit" disabled={busy}>
+              配对 VPS
+            </button>
+          </form>
+          <form
+            className="lyo-backup-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const fields = new FormData(event.currentTarget);
+              confirm(async () => {
+                const config = await bridge.saveKoofrSyncConfig(
+                  String(fields.get("koofrUsername") ?? ""),
+                  String(fields.get("koofrPassword") ?? ""),
+                  String(fields.get("koofrWorkspace") ?? ""),
+                  String(fields.get("koofrWebdav") ?? "") || null,
+                );
+                setSyncConfig(config);
+              });
+            }}
+          >
+            <label>
+              Koofr 用户名
+              <input
+                name="koofrUsername"
+                type="email"
+                autoComplete="username"
+                defaultValue={syncConfig?.koofr_username ?? ""}
+              />
+            </label>
+            <label>
+              Koofr 应用密码
+              <input name="koofrPassword" type="password" autoComplete="off" />
+            </label>
+            <label>
+              工作区 ID
+              <input
+                name="koofrWorkspace"
+                defaultValue={syncConfig?.workspace_id ?? ""}
+              />
+            </label>
+            <label>
+              WebDAV 地址
+              <input name="koofrWebdav" placeholder="可选" />
+            </label>
+            <button type="submit" disabled={busy}>
+              保存 Koofr 配置
+            </button>
+          </form>
+          <button
+            className="lyo-primary"
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              confirm(async () => {
+                const result = await bridge.triggerSync();
+                setSyncRun(result);
+                await refresh();
+              })
+            }
+          >
+            立即双向同步
+          </button>
+          {syncRun && (
+            <p className="lyo-notice" role="status">
+              {syncRun.detail}，VPS {syncRun.vps_healthy ? "正常" : "不可用"}
+              ，Koofr {syncRun.koofr_healthy ? "正常" : "不可用"}，已推送{" "}
+              {syncRun.pushed}，已拉取 {syncRun.pulled}
+              {syncRun.read_only ? "，当前只读" : ""}
+            </p>
+          )}
           <dl className="lyo-status-details">
             <dt>同步</dt>
             <dd>{syncLabel}</dd>

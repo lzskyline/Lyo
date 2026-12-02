@@ -1,5 +1,6 @@
 import type {
   Backlink,
+  BulkDeleteAlertView,
   DiffBlock,
   DocumentMeta_Serialize,
   FirstPaintCache,
@@ -9,6 +10,8 @@ import type {
   PageEntry_Serialize,
   Revision,
   SearchHit_Serialize,
+  SyncConfigView,
+  SyncRunSummary,
   VaultStatus_Serialize,
 } from "../../bindings/src/generated/types";
 
@@ -18,11 +21,14 @@ export type SearchHit = SearchHit_Serialize;
 export type VaultStatus = VaultStatus_Serialize;
 export type {
   Backlink,
+  BulkDeleteAlertView,
   DiffBlock,
   FirstPaintCache,
   KoofrCredentials,
   OutlineItem,
   Revision,
+  SyncConfigView,
+  SyncRunSummary,
 };
 
 export interface HostBridge {
@@ -91,6 +97,22 @@ export interface LyoHostBridge {
   getDiagramSvg(cacheKey: string): Promise<string | null>;
   putDiagramSvg(cacheKey: string, engine: string, svg: string): Promise<void>;
   pruneDiagramCache(maxEntries: number): Promise<number>;
+  getSyncConfig(): Promise<SyncConfigView>;
+  pairVps(
+    vpsUrl: string,
+    pairingCode: string,
+    deviceName: string,
+  ): Promise<SyncConfigView>;
+  saveKoofrSyncConfig(
+    username: string,
+    password: string,
+    workspaceId: string,
+    webdavUrl: string | null,
+  ): Promise<SyncConfigView>;
+  triggerSync(): Promise<SyncRunSummary>;
+  listBulkDeleteAlerts(): Promise<BulkDeleteAlertView[]>;
+  undoBulkDeleteAlert(alertId: string): Promise<void>;
+  dismissBulkDeleteAlert(alertId: string): Promise<void>;
 }
 
 type StructuredCommand = Exclude<
@@ -221,6 +243,37 @@ export class TauriHostBridge implements LyoHostBridge {
   }
   pruneDiagramCache(maxEntries: number) {
     return this.bindings.pruneDiagramCache(maxEntries);
+  }
+  getSyncConfig() {
+    return this.bindings.getSyncConfig();
+  }
+  pairVps(vpsUrl: string, pairingCode: string, deviceName: string) {
+    return this.bindings.pairVps(vpsUrl, pairingCode, deviceName);
+  }
+  saveKoofrSyncConfig(
+    username: string,
+    password: string,
+    workspaceId: string,
+    webdavUrl: string | null,
+  ) {
+    return this.bindings.saveKoofrSyncConfig(
+      username,
+      password,
+      workspaceId,
+      webdavUrl,
+    );
+  }
+  triggerSync() {
+    return this.bindings.triggerSync();
+  }
+  listBulkDeleteAlerts() {
+    return this.bindings.listBulkDeleteAlerts();
+  }
+  async undoBulkDeleteAlert(alertId: string) {
+    await this.bindings.undoBulkDeleteAlert(alertId);
+  }
+  async dismissBulkDeleteAlert(alertId: string) {
+    await this.bindings.dismissBulkDeleteAlert(alertId);
   }
   async loadDocumentSnapshotBytes(docId: string) {
     const bytes = await this.invoke<ArrayBuffer>(

@@ -3622,7 +3622,10 @@ version = "0.1.0"
 dependencies = [
  "loro",
  "lyo-core",
+ "lyo-sync-proto",
+ "percent-encoding",
  "reqwest",
+ "roxmltree 0.21.2",
  "serde",
  "serde_json",
  "specta",

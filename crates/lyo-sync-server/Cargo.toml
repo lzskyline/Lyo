@@ -10,6 +10,7 @@ path = "src/main.rs"
 clap.workspace = true
 lyo-core = { path = "../lyo-core" }
 lyo-sync-proto = { path = "../lyo-sync-proto" }
+loro.workspace = true
 axum.workspace = true
 tokio.workspace = true
 serde.workspace = true

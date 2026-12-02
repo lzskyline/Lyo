@@ -12,6 +12,13 @@ export const commands = {
 	importMarkdown: (sourcePath: string, parentId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<ImportSummary>("import_markdown", { sourcePath, parentId }, options),
 	importWolai: (sourcePath: string, parentId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<ImportSummary>("import_wolai", { sourcePath, parentId }, options),
 	healthPing: (options?: InvokeOptions) => __TAURI_INVOKE<HealthResponse>("health_ping", undefined, options),
+	getSyncConfig: (options?: InvokeOptions) => __TAURI_INVOKE<SyncConfigView_Serialize>("get_sync_config", undefined, options),
+	pairVps: (vpsUrl: string, pairingCode: string, deviceName: string, options?: InvokeOptions) => __TAURI_INVOKE<SyncConfigView_Serialize>("pair_vps", { vpsUrl, pairingCode, deviceName }, options),
+	saveKoofrSyncConfig: (username: string, password: string, workspaceId: string, webdavUrl: string | null, options?: InvokeOptions) => __TAURI_INVOKE<SyncConfigView_Serialize>("save_koofr_sync_config", { username, password, workspaceId, webdavUrl }, options),
+	triggerSync: (options?: InvokeOptions) => __TAURI_INVOKE<SyncRunSummary>("trigger_sync", undefined, options),
+	listBulkDeleteAlerts: (options?: InvokeOptions) => __TAURI_INVOKE<BulkDeleteAlertView[]>("list_bulk_delete_alerts", undefined, options),
+	undoBulkDeleteAlert: (alertId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("undo_bulk_delete_alert", { alertId }, options),
+	dismissBulkDeleteAlert: (alertId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("dismiss_bulk_delete_alert", { alertId }, options),
 	listPages: (options?: InvokeOptions) => __TAURI_INVOKE<PageEntry_Serialize[]>("list_pages", undefined, options),
 	listTrash: (options?: InvokeOptions) => __TAURI_INVOKE<PageEntry_Serialize[]>("list_trash", undefined, options),
 	listRecent: (limit: number, options?: InvokeOptions) => __TAURI_INVOKE<PageEntry_Serialize[]>("list_recent", { limit }, options),
@@ -42,5 +49,5 @@ export const commands = {
 	pruneDiagramCache: (maxEntries: number, options?: InvokeOptions) => __TAURI_INVOKE<number>("prune_diagram_cache", { maxEntries }, options),
 };
 
-import type { Backlink, DiffBlock, DiffKind, DocumentMeta, DocumentMeta_Deserialize, DocumentMeta_Serialize, FirstPaintCache, HealthResponse, ImportSummary, KoofrCredentials, MarkdownExportSummary, OutlineItem, PageEntry, PageEntry_Deserialize, PageEntry_Serialize, PdfExportSummary, Revision, SearchHit, SearchHit_Deserialize, SearchHit_Serialize, VaultStatus, VaultStatus_Deserialize, VaultStatus_Serialize } from "./types";
+import type { Backlink, BulkDeleteAlertView, DiffBlock, DiffKind, DocumentMeta, DocumentMeta_Deserialize, DocumentMeta_Serialize, FirstPaintCache, HealthResponse, ImportSummary, KoofrCredentials, MarkdownExportSummary, OutlineItem, PageEntry, PageEntry_Deserialize, PageEntry_Serialize, PdfExportSummary, Revision, SearchHit, SearchHit_Deserialize, SearchHit_Serialize, SyncConfigView, SyncConfigView_Deserialize, SyncConfigView_Serialize, SyncRunSummary, VaultStatus, VaultStatus_Deserialize, VaultStatus_Serialize } from "./types";
 export type * from "./types";

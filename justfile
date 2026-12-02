@@ -45,6 +45,11 @@ verify:
     @just check-harness
     @just test
     @pnpm --filter @lyo/app build
+verify-recovery:
+    @node scripts/verify-recovery.mjs
+release target="mac":
+    @node scripts/release-mac.mjs {{target}}
 nightly:
     @just verify
     @just fuzz-sync 10000
+    @just verify-recovery

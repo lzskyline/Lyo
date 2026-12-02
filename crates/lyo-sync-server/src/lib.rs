@@ -16,11 +16,14 @@ use axum::{
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use clap::{Args, Parser, Subcommand};
 use futures_util::{SinkExt, StreamExt};
+use loro::{ExportMode, LoroDoc};
+use lyo_core::blobs::BlobStore;
 use lyo_core::sync::{KoofrWebDavTransport, SyncTransport, WebDavClient};
+use lyo_core::VaultStorage;
 use lyo_sync_proto::{
     is_client_version_allowed, HandshakeAck, HealthStatus, PairRequest, PairResponse, PullResponse,
-    PushRequest, PushResponse, SequencedBatch, SyncBatch, UpdateManifest, WsClientMessage,
-    WsServerMessage, PROTOCOL_VERSION,
+    PushRequest, PushResponse, SequencedBatch, SyncBatch, SyncEntry, UpdateManifest,
+    WsClientMessage, WsServerMessage, PROTOCOL_VERSION,
 };
 use rand::{rngs::OsRng, RngCore};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -429,6 +432,74 @@ impl Database {
         connection
             .query_row("PRAGMA integrity_check", [], |row| row.get(0))
             .map_err(ServerError::Database)
+    }
+
+    pub fn verify_blobs(&self) -> Result<(), ServerError> {
+        let connection = self.lock()?;
+        let mut statement = connection.prepare("SELECT sha256,size FROM blobs ORDER BY sha256")?;
+        let rows = statement.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })?;
+        for row in rows {
+            let (sha256, expected_size) = row?;
+            if !valid_sha256(&sha256) {
+                return Err(ServerError::Message(String::from(
+                    "blob manifest contains invalid hash",
+                )));
+            }
+            let path = blob_path(&self.data_dir, &sha256);
+            let metadata = fs::metadata(&path).map_err(|_| {
+                ServerError::Message(String::from("blob verification failed: missing blob"))
+            })?;
+            let actual_size = i64::try_from(metadata.len()).map_err(|_| {
+                ServerError::Message(String::from("blob verification failed: size overflow"))
+            })?;
+            if actual_size != expected_size {
+                return Err(ServerError::Message(String::from(
+                    "blob verification failed: size mismatch",
+                )));
+            }
+            let bytes = fs::read(&path)?;
+            if hex_sha256(&bytes) != sha256 {
+                return Err(ServerError::Message(String::from(
+                    "blob verification failed: checksum mismatch",
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn snapshot(&self, output: &FsPath) -> Result<(), ServerError> {
+        if output.as_os_str().is_empty() {
+            return Err(ServerError::Message(String::from(
+                "snapshot output is required",
+            )));
+        }
+        if let Some(parent) = output.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let temporary = output.with_extension(format!("tmp-{}", Ulid::new()));
+        let temporary_sql = temporary.to_string_lossy().replace('\'', "''");
+        let result = (|| {
+            let connection = self.lock()?;
+            connection.execute_batch(&format!("VACUUM INTO '{temporary_sql}'"))?;
+            drop(connection);
+            let snapshot = Connection::open(&temporary)?;
+            let integrity: String =
+                snapshot.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
+            if !integrity.eq_ignore_ascii_case("ok") {
+                return Err(ServerError::Message(String::from(
+                    "snapshot integrity check failed",
+                )));
+            }
+            drop(snapshot);
+            fs::rename(&temporary, output)?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(&temporary);
+        }
+        result
     }
 
     pub fn push(&self, request: &PushRequest) -> Result<PushResponse, ServerError> {
@@ -1086,15 +1157,29 @@ pub async fn serve(
 }
 
 pub fn health(data_dir: &FsPath, min_client_version: String) -> Result<HealthStatus, ServerError> {
+    health_with_verify_blobs(data_dir, min_client_version, false)
+}
+
+pub fn health_with_verify_blobs(
+    data_dir: &FsPath,
+    min_client_version: String,
+    verify_blobs: bool,
+) -> Result<HealthStatus, ServerError> {
     let db = Database::open(data_dir)?;
     let integrity = db.integrity()?;
+    let blobs_ok = !verify_blobs || db.verify_blobs().is_ok();
+    let db_integrity = if blobs_ok {
+        integrity.clone()
+    } else {
+        String::from("blob verification failed")
+    };
     Ok(HealthStatus {
-        ok: integrity.eq_ignore_ascii_case("ok"),
+        ok: integrity.eq_ignore_ascii_case("ok") && blobs_ok,
         workspace_id: db.workspace_id()?,
         latest_seq: db.latest_seq()?,
         device_count: db.device_count()?,
         min_client_version,
-        db_integrity: integrity,
+        db_integrity,
     })
 }
 
@@ -1154,6 +1239,96 @@ pub fn backup_mirror(data_dir: &FsPath, output: &FsPath) -> Result<(), ServerErr
     vault
         .export_subtree_markdown(None, output, &data_dir.join("blobs"))
         .map_err(|error| ServerError::Message(format!("markdown mirror failed: {error}")))?;
+    Ok(())
+}
+
+/// Seeds a disposable server database from real Markdown/Loro data for the
+/// local disaster-recovery rehearsal. This remains a CLI-only operation and
+/// never exposes document content in logs.
+pub fn seed_recovery_fixture(
+    data_dir: &FsPath,
+    markdown_root: &FsPath,
+    source_blobs_root: &FsPath,
+) -> Result<(), ServerError> {
+    let source = VaultStorage::open_in_memory()
+        .map_err(|error| ServerError::Message(format!("fixture vault failed: {error}")))?;
+    source
+        .import_markdown_path(markdown_root, None, source_blobs_root)
+        .map_err(|error| ServerError::Message(format!("fixture import failed: {error}")))?;
+    let db = Database::open(data_dir)?;
+
+    let workspace = source
+        .load_document_state("workspace")
+        .map_err(|error| ServerError::Message(format!("fixture workspace failed: {error}")))?;
+    let workspace_doc = LoroDoc::from_snapshot(&workspace.snapshot).map_err(|error| {
+        ServerError::Message(format!("fixture workspace decode failed: {error}"))
+    })?;
+    let workspace_update = workspace_doc
+        .export(ExportMode::all_updates())
+        .map_err(|error| {
+            ServerError::Message(format!("fixture workspace export failed: {error}"))
+        })?;
+    db.push(&PushRequest {
+        batch: SyncBatch {
+            batch_id: String::from("fixture-workspace"),
+            device_id: String::from("fixture-device"),
+            entries: vec![SyncEntry {
+                doc_id: String::from("workspace"),
+                schema_version: 1,
+                update_bytes: workspace_update,
+            }],
+            blob_refs: Vec::new(),
+        },
+    })?;
+
+    for (index, page) in source
+        .list_tree()
+        .map_err(|error| ServerError::Message(format!("fixture page listing failed: {error}")))?
+        .into_iter()
+        .enumerate()
+    {
+        let state = source
+            .load_document_state(&page.doc_id)
+            .map_err(|error| ServerError::Message(format!("fixture page failed: {error}")))?;
+        let document = LoroDoc::from_snapshot(&state.snapshot).map_err(|error| {
+            ServerError::Message(format!("fixture page decode failed: {error}"))
+        })?;
+        let update = document
+            .export(ExportMode::all_updates())
+            .map_err(|error| {
+                ServerError::Message(format!("fixture page export failed: {error}"))
+            })?;
+        db.push(&PushRequest {
+            batch: SyncBatch {
+                batch_id: format!("fixture-page-{index}"),
+                device_id: String::from("fixture-device"),
+                entries: vec![SyncEntry {
+                    doc_id: page.doc_id,
+                    schema_version: 1,
+                    update_bytes: update,
+                }],
+                blob_refs: Vec::new(),
+            },
+        })?;
+    }
+
+    let blob_store = BlobStore::new(data_dir.join("blobs"));
+    for blob in source
+        .list_pending_blob_uploads("vps")
+        .map_err(|error| ServerError::Message(format!("fixture blob listing failed: {error}")))?
+    {
+        let bytes = source
+            .get_blob(source_blobs_root, &blob.sha256)
+            .map_err(|error| ServerError::Message(format!("fixture blob read failed: {error}")))?;
+        blob_store
+            .write(&bytes, &blob.sha256)
+            .map_err(|error| ServerError::Message(format!("fixture blob write failed: {error}")))?;
+        db.record_blob(
+            &blob.sha256,
+            i64::try_from(bytes.len())
+                .map_err(|_| ServerError::Message(String::from("fixture blob is too large")))?,
+        )?;
+    }
     Ok(())
 }
 
@@ -1256,7 +1431,20 @@ pub enum Command {
         #[arg(long)]
         output: PathBuf,
     },
-    Health,
+    Health {
+        #[arg(long)]
+        verify_blobs: bool,
+    },
+    Snapshot {
+        #[arg(long)]
+        output: PathBuf,
+    },
+    RecoveryFixture {
+        #[arg(long)]
+        markdown_root: PathBuf,
+        #[arg(long)]
+        source_blobs_root: PathBuf,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -1331,8 +1519,9 @@ pub async fn run_cli(cli: Cli) -> Result<(), ServerError> {
             .await
         }
         Command::BackupMirror { output } => backup_mirror(&cli.data_dir, &output),
-        Command::Health => {
-            let status = health(&cli.data_dir, cli.min_client_version)?;
+        Command::Health { verify_blobs } => {
+            let status =
+                health_with_verify_blobs(&cli.data_dir, cli.min_client_version, verify_blobs)?;
             println!("{}", serde_json::to_string(&status)?);
             if status.ok {
                 Ok(())
@@ -1340,5 +1529,13 @@ pub async fn run_cli(cli: Cli) -> Result<(), ServerError> {
                 Err(ServerError::Message(String::from("health check failed")))
             }
         }
+        Command::Snapshot { output } => {
+            let db = Database::open(&cli.data_dir)?;
+            db.snapshot(&output)
+        }
+        Command::RecoveryFixture {
+            markdown_root,
+            source_blobs_root,
+        } => seed_recovery_fixture(&cli.data_dir, &markdown_root, &source_blobs_root),
     }
 }

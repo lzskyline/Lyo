@@ -10,6 +10,7 @@ use specta::{specta, Type};
 use tauri::{AppHandle, Manager, State};
 use tauri_specta::{CollectedCommands, Commands};
 
+mod sync_client;
 mod webdav;
 
 type CommandResult<T> = Result<T, String>;
@@ -18,6 +19,7 @@ struct AppPaths {
     snapshots: PathBuf,
     first_paint: PathBuf,
     blobs: PathBuf,
+    sync_config: PathBuf,
 }
 
 struct AppState {
@@ -38,6 +40,7 @@ impl AppState {
                 snapshots,
                 first_paint: cache.join("first-paint.json"),
                 blobs: root.join("blobs"),
+                sync_config: root.join("sync-config.json"),
             },
         })
     }
@@ -88,6 +91,85 @@ struct FirstPaintCache {
 struct KoofrCredentials {
     username: String,
     password: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+struct PersistedSyncConfig {
+    vps_url: Option<String>,
+    workspace_id: Option<String>,
+    device_id: Option<String>,
+    token: Option<String>,
+    koofr_webdav_url: Option<String>,
+    koofr_workspace_id: Option<String>,
+    koofr_username: Option<String>,
+    koofr_password: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Type)]
+struct SyncConfigView {
+    vps_url: Option<String>,
+    workspace_id: Option<String>,
+    paired_device_id: Option<String>,
+    vps_paired: bool,
+    koofr_configured: bool,
+    koofr_username: Option<String>,
+    koofr_webdav_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Type)]
+struct SyncRunSummary {
+    vps_healthy: bool,
+    koofr_healthy: bool,
+    pushed: u32,
+    pulled: u32,
+    read_only: bool,
+    detail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Type)]
+struct BulkDeleteAlertView {
+    alert_id: String,
+    kind: String,
+    affected_doc_ids: Vec<String>,
+    deleted_pages: u32,
+    chars_removed: u32,
+    created_at: i64,
+    dismissed: bool,
+}
+
+fn read_sync_config(path: &std::path::Path) -> CommandResult<PersistedSyncConfig> {
+    match fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| String::from("同步配置损坏")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Ok(PersistedSyncConfig::default())
+        }
+        Err(_) => Err(String::from("无法读取同步配置")),
+    }
+}
+
+fn write_sync_config(path: &std::path::Path, config: &PersistedSyncConfig) -> CommandResult<()> {
+    let bytes = serde_json::to_vec(config).map_err(|_| String::from("无法编码同步配置"))?;
+    let temporary = path.with_extension("tmp");
+    fs::write(&temporary, bytes).map_err(|_| String::from("无法保存同步配置"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&temporary, fs::Permissions::from_mode(0o600))
+            .map_err(|_| String::from("无法设置同步配置权限"))?;
+    }
+    fs::rename(&temporary, path).map_err(|_| String::from("无法保存同步配置"))
+}
+
+fn sync_config_view(config: &PersistedSyncConfig) -> SyncConfigView {
+    SyncConfigView {
+        vps_url: config.vps_url.clone(),
+        workspace_id: config.workspace_id.clone(),
+        paired_device_id: config.device_id.clone(),
+        vps_paired: config.token.as_ref().is_some_and(|value| !value.is_empty()),
+        koofr_configured: config.koofr_username.is_some() && config.koofr_password.is_some(),
+        koofr_username: config.koofr_username.clone(),
+        koofr_webdav_url: config.koofr_webdav_url.clone(),
+    }
 }
 
 #[derive(Serialize, Type)]
@@ -265,6 +347,196 @@ impl From<lyo_core::VaultStatus> for VaultStatus {
 #[specta]
 fn health_ping() -> HealthResponse {
     HealthResponse { ok: true }
+}
+
+#[tauri::command]
+#[specta]
+fn get_sync_config(state: State<'_, AppState>) -> CommandResult<SyncConfigView> {
+    Ok(sync_config_view(&read_sync_config(
+        &state.paths.sync_config,
+    )?))
+}
+
+#[tauri::command]
+#[specta]
+fn pair_vps(
+    state: State<'_, AppState>,
+    vps_url: String,
+    pairing_code: String,
+    device_name: String,
+) -> CommandResult<SyncConfigView> {
+    let response = sync_client::HttpVpsTransport::pair_with_vps(
+        &vps_url,
+        &pairing_code,
+        &device_name,
+        "0.1.0",
+    )
+    .map_err(command_error)?;
+    let mut config = read_sync_config(&state.paths.sync_config)?;
+    let device_id = response.device_id.clone();
+    state
+        .vault
+        .lock()
+        .map_err(|_| String::from("资料库暂不可用"))?
+        .set_device_id(&device_id)
+        .map_err(command_error)?;
+    config.vps_url = Some(vps_url.trim_end_matches('/').to_owned());
+    config.workspace_id = Some(response.workspace_id);
+    config.device_id = Some(response.device_id);
+    config.token = Some(response.token);
+    write_sync_config(&state.paths.sync_config, &config)?;
+    Ok(sync_config_view(&config))
+}
+
+#[tauri::command]
+#[specta]
+fn save_koofr_sync_config(
+    state: State<'_, AppState>,
+    username: String,
+    password: String,
+    workspace_id: String,
+    webdav_url: Option<String>,
+) -> CommandResult<SyncConfigView> {
+    if username.trim().is_empty() || password.is_empty() || workspace_id.trim().is_empty() {
+        return Err(String::from("Koofr 同步配置不完整"));
+    }
+    if let Some(url) = &webdav_url {
+        webdav::HttpWebDavClient::with_base_url(
+            KoofrCredentials {
+                username: username.clone(),
+                password: password.clone(),
+            },
+            url.clone(),
+        )
+        .map_err(|_| String::from("Koofr WebDAV 地址无效"))?;
+    }
+    let mut config = read_sync_config(&state.paths.sync_config)?;
+    config.koofr_username = Some(username.trim().to_owned());
+    config.koofr_password = Some(password);
+    config.koofr_workspace_id = Some(workspace_id.trim().to_owned());
+    config.koofr_webdav_url = webdav_url;
+    write_sync_config(&state.paths.sync_config, &config)?;
+    Ok(sync_config_view(&config))
+}
+
+#[tauri::command]
+#[specta]
+fn trigger_sync(state: State<'_, AppState>) -> CommandResult<SyncRunSummary> {
+    let config = read_sync_config(&state.paths.sync_config)?;
+    let now = now_ms();
+    let vault = state
+        .vault
+        .lock()
+        .map_err(|_| String::from("资料库暂不可用"))?;
+    let vault_device_id = vault.vault_status().map_err(command_error)?.device_id;
+    let device_id = config
+        .device_id
+        .clone()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or(vault_device_id);
+    let mut vps = match (
+        config.vps_url.as_deref(),
+        config.workspace_id.as_deref(),
+        Some(device_id.as_str()),
+        config.token.as_deref(),
+    ) {
+        (Some(url), Some(workspace), Some(device), Some(token)) => Some(
+            sync_client::HttpVpsTransport::new(url, workspace, device, token)
+                .map_err(command_error)?,
+        ),
+        _ => None,
+    };
+    let mut koofr = match (
+        config.koofr_username.as_deref(),
+        config.koofr_password.as_deref(),
+        config.koofr_workspace_id.as_deref(),
+        Some(device_id.as_str()),
+    ) {
+        (Some(username), Some(password), Some(workspace), Some(device)) => {
+            let client = match config.koofr_webdav_url.clone() {
+                Some(url) => webdav::HttpWebDavClient::with_base_url(
+                    KoofrCredentials {
+                        username: username.to_owned(),
+                        password: password.to_owned(),
+                    },
+                    url,
+                ),
+                None => webdav::HttpWebDavClient::new(KoofrCredentials {
+                    username: username.to_owned(),
+                    password: password.to_owned(),
+                }),
+            }
+            .map_err(|_| String::from("无法初始化 Koofr WebDAV"))?;
+            Some(
+                lyo_core::sync::KoofrWebDavTransport::new(client, workspace, device)
+                    .map_err(command_error)?,
+            )
+        }
+        _ => None,
+    };
+    if vps.is_none() && koofr.is_none() {
+        return Err(String::from("尚未配置任何同步通道"));
+    }
+    let engine = lyo_core::sync::SyncEngine::new();
+    let report = engine
+        .sync_once(
+            &vault,
+            &state.paths.blobs,
+            vps.as_mut(),
+            koofr.as_mut(),
+            now,
+        )
+        .map_err(command_error)?;
+    let vps_healthy = report.vps.as_ref().is_some_and(|health| health.healthy);
+    let koofr_healthy = report.koofr.as_ref().is_some_and(|health| health.healthy);
+    Ok(SyncRunSummary {
+        vps_healthy,
+        koofr_healthy,
+        pushed: u32::try_from(report.pushed).unwrap_or(u32::MAX),
+        pulled: u32::try_from(report.pulled).unwrap_or(u32::MAX),
+        read_only: report.read_only
+            || vps
+                .as_ref()
+                .is_some_and(sync_client::HttpVpsTransport::is_read_only),
+        detail: if vps_healthy || koofr_healthy {
+            String::from("同步完成")
+        } else {
+            String::from("同步通道不可用")
+        },
+    })
+}
+
+#[tauri::command]
+#[specta]
+fn list_bulk_delete_alerts(state: State<'_, AppState>) -> CommandResult<Vec<BulkDeleteAlertView>> {
+    state.with_vault(|vault| {
+        vault.list_bulk_delete_alerts().map(|alerts| {
+            alerts
+                .into_iter()
+                .map(|alert| BulkDeleteAlertView {
+                    alert_id: alert.alert_id,
+                    kind: alert.kind,
+                    affected_doc_ids: alert.affected_doc_ids,
+                    deleted_pages: u32::try_from(alert.deleted_pages).unwrap_or(u32::MAX),
+                    chars_removed: u32::try_from(alert.chars_removed).unwrap_or(u32::MAX),
+                    created_at: alert.created_at,
+                    dismissed: alert.dismissed,
+                })
+                .collect()
+        })
+    })
+}
+
+#[tauri::command]
+#[specta]
+fn undo_bulk_delete_alert(state: State<'_, AppState>, alert_id: String) -> CommandResult<()> {
+    state.with_vault(|vault| vault.undo_bulk_delete_alert(&alert_id))
+}
+
+#[tauri::command]
+#[specta]
+fn dismiss_bulk_delete_alert(state: State<'_, AppState>, alert_id: String) -> CommandResult<()> {
+    state.with_vault(|vault| vault.dismiss_bulk_delete_alert(&alert_id))
 }
 
 #[tauri::command]
@@ -754,6 +1026,13 @@ pub fn typed_commands() -> Commands<tauri::Wry> {
             import_markdown,
             import_wolai,
             health_ping,
+            get_sync_config,
+            pair_vps,
+            save_koofr_sync_config,
+            trigger_sync,
+            list_bulk_delete_alerts,
+            undo_bulk_delete_alert,
+            dismiss_bulk_delete_alert,
             list_pages,
             list_trash,
             list_recent,
@@ -793,6 +1072,13 @@ pub fn typed_commands() -> Commands<tauri::Wry> {
                 import_markdown,
                 import_wolai,
                 health_ping,
+                get_sync_config,
+                pair_vps,
+                save_koofr_sync_config,
+                trigger_sync,
+                list_bulk_delete_alerts,
+                undo_bulk_delete_alert,
+                dismiss_bulk_delete_alert,
                 list_pages,
                 list_trash,
                 list_recent,
@@ -905,6 +1191,7 @@ mod tests {
                     snapshots: PathBuf::new(),
                     first_paint: PathBuf::new(),
                     blobs: PathBuf::new(),
+                    sync_config: PathBuf::new(),
                 },
             })
             .invoke_handler(tauri::generate_handler![
@@ -970,6 +1257,7 @@ mod tests {
                     snapshots: PathBuf::new(),
                     first_paint: PathBuf::new(),
                     blobs: PathBuf::new(),
+                    sync_config: PathBuf::new(),
                 },
             })
             .invoke_handler(tauri::generate_handler![

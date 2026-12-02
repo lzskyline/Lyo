@@ -324,7 +324,7 @@
       "title": "容灾备份闭环（restic/rclone 镜像、心跳告警、verify-recovery 演练、客户端同步与健康页、macOS 打包验收）",
       "phase": "P3",
       "spec": "docs/specs/013-backup-recovery-e2e.md",
-      "status": "todo",
+      "status": "done",
       "depends_on": ["F-012"],
       "acceptance": [
         "AC-013-01",
@@ -332,8 +332,18 @@
         "AC-013-03",
         "AC-013-04"
       ],
-      "evidence": null,
-      "notes": ""
+      "evidence": {
+        "executor": "codex/icodeproxy/gpt-6.2-sol",
+        "commands": [
+          "just verify",
+          "just verify-recovery",
+          "cargo deny check",
+          "node scripts/harness/check-specs.mjs --verify-ac F-013"
+        ],
+        "summary": "lyo-sync-server snapshot (VACUUM INTO + integrity_check) & health --verify-blobs; deploy/scripts/{backup.sh,weekly-drill.sh} with sanitized webhook heartbeats; real end-to-end just verify-recovery drill (rclone serve webdav + restic + rclone sync --backup-dir + disaster wipe + restore + remote mirror content verify); client HttpVpsTransport (min_client_version read-only gate) + HttpWebDavClient (PROPFIND base prefix + 404 mapping) + 0600 sync-config + VaultStorage::set_device_id + 7 zero-drift tauri-specta sync/bulk-delete IPC commands & UI; just release mac ad-hoc codesigned Lyo.app + UpdateManifest; 91 Vitest + 65 Rust + 64-case proptest fuzz + 10/10 harness + verify-recovery passed",
+        "date": "2026-12-03"
+      },
+      "notes": "P3 里程碑闭环达成"
     },
     {
       "id": "F-014",

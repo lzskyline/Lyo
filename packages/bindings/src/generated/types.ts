@@ -8,6 +8,16 @@ export type Backlink = {
 	snippet: string,
 };
 
+export type BulkDeleteAlertView = {
+	alert_id: string,
+	kind: string,
+	affected_doc_ids: string[],
+	deleted_pages: number,
+	chars_removed: number,
+	created_at: number,
+	dismissed: boolean,
+};
+
 export type DiffBlock = {
 	kind: DiffKind,
 	text: string,
@@ -131,6 +141,37 @@ export type SearchHit_Serialize = {
 	score: number | null,
 	opened_at: number | null,
 	deleted_at: number | null,
+};
+
+export type SyncConfigView = SyncConfigView_Serialize | SyncConfigView_Deserialize;
+
+export type SyncConfigView_Deserialize = {
+	vps_url?: string | null,
+	workspace_id?: string | null,
+	paired_device_id?: string | null,
+	vps_paired: boolean,
+	koofr_configured: boolean,
+	koofr_username?: string | null,
+	koofr_webdav_url?: string | null,
+};
+
+export type SyncConfigView_Serialize = {
+	vps_url: string | null,
+	workspace_id: string | null,
+	paired_device_id: string | null,
+	vps_paired: boolean,
+	koofr_configured: boolean,
+	koofr_username: string | null,
+	koofr_webdav_url: string | null,
+};
+
+export type SyncRunSummary = {
+	vps_healthy: boolean,
+	koofr_healthy: boolean,
+	pushed: number,
+	pulled: number,
+	read_only: boolean,
+	detail: string,
 };
 
 export type VaultStatus = VaultStatus_Serialize | VaultStatus_Deserialize;

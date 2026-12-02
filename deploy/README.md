@@ -45,3 +45,23 @@ docker compose -f deploy/docker-compose.yml run --rm \
   -v "$PWD/mirror:/mirror" lyo-sync-server \
   backup-mirror --output /mirror
 ```
+
+## Restic backup and weekly recovery drill
+
+The host scripts keep the SQLite snapshot and CAS blobs in one encrypted restic
+repository, then mirror Markdown exports with rclone's `--backup-dir`. Credentials
+are read from the environment and never written to the JSON report or heartbeat.
+
+```sh
+export LYO_SERVER_BIN=/usr/local/bin/lyo-sync-server
+export LYO_SERVER_DATA_DIR=/var/lib/lyo
+export RESTIC_REPOSITORY=rclone:koofr:/lyo/backup/restic
+export RESTIC_PASSWORD='use-a-secret-manager'
+export LYO_RCLONE_MIRROR_REMOTE=koofr:/lyo/backup/mirror
+export LYO_RCLONE_BACKUP_DIR=koofr:/lyo/backup/mirror-history
+deploy/scripts/backup.sh
+deploy/scripts/weekly-drill.sh
+```
+
+Run `backup.sh` from cron or a systemd timer after the sync service is idle. Run
+`weekly-drill.sh` once per week and inspect the generated report path.

@@ -62,6 +62,19 @@ impl std::fmt::Debug for VaultStorage {
 }
 
 impl VaultStorage {
+    /// Update the stable identity attached to newly created sync batches.
+    pub fn set_device_id(&self, device_id: &str) -> Result<()> {
+        validate_id(device_id)?;
+        let tx = self.conn.unchecked_transaction().map_err(map_sqlite)?;
+        tx.execute(
+            "INSERT INTO meta(key,value) VALUES('device_id',?1)
+             ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            params![device_id.as_bytes()],
+        )
+        .map_err(map_sqlite)?;
+        tx.commit().map_err(map_sqlite)
+    }
+
     pub fn vault_status(&self) -> Result<VaultStatus> {
         let (pending_outbox, last_ack_at) = self
             .conn

@@ -2,6 +2,12 @@
 
 > 仅滚动保留最近 20 条，更早记录留在 git 历史。
 
+- **2026-12-03** | 主控：Gemini 4 Neon | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-013
+  - 完成 P3 收官里程碑 `F-013`（容灾备份闭环、`verify-recovery` 演练、客户端同步与健康页、macOS 打包配方）：扩展 `lyo-sync-server` 纯 CLI `snapshot`（`VACUUM INTO` + `integrity_check`）与 `health --verify-blobs`；落地 `deploy/scripts/{backup.sh,weekly-drill.sh}`（标准化 `server.db + blobs` 暂存目录、`restic` 保留策略、`rclone sync --backup-dir` 与脱敏心跳告警）；落地真实端到端 `just verify-recovery`（真实 `rclone serve webdav` + `restic` + 清库恢复 + SQLite/CAS/远端镜像中文内容校验）；在桌面端落地 `HttpVpsTransport`（支持 `min_client_version` 只读闸门）、完整 `HttpWebDavClient`（带 `/dav/Koofr` 路径前缀 `PROPFIND` 与 404 映射）、`0600` 同步配置、7 条零漂移 `tauri-specta` 同步与大批量删除撤销 IPC 及桌面端同步设置/大批量删除横幅 UI；落地 `just release mac` 自签 `Lyo.app` 与 `UpdateManifest`、`tests/smoke/release-mac.md`、`docs/release/CHANGELOG.md`。
+  - 高风险审查拦截并返工修复 7 项缺陷：`pair_vps` 同步更新本地 `VaultStorage::set_device_id` 及纯 Koofr 回退、WebDAV `PROPFIND` 前缀与 percent-encoding/404 映射、`backup.sh`/`weekly-drill.sh` 标准化恢复目录、`HttpVpsTransport::health()` `min_client_version` 只读识别、`updates-latest.json` `i64` 时间戳与 `com.lyo.app`、`backup.sh` 空库 `blobs` 防御建目录，以及替换占位测试为真实 `backup.sh`/`weekly-drill.sh` 心跳与双通道端到端回归测试。
+  - 主控复跑门禁：`just verify`（91 Vitest + 65 Rust + 64 组多端 Fuzz + 10/10 harness + Vite build）、`just verify-recovery`、`cargo deny check`、`check-specs --verify-ac F-013` 全绿；已更新 `ADR-0010`/`ADR-0012`。
+  - 下一步：全部 P1–P3 核心功能已达成（13/15），立即启动本地最新桌面端截取高清实机画面（浅色/深色/同步面板），单次调用 Claude Opus 5.5 制定现代飞书级所见即所得 UI/UX 全面优化方案，委派 GPT-6.2 Sol 落地并执行最终 macOS 生产打包交付。
+
 - **2026-12-03** | 主控：Gemini 4 Neon | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-012
   - 完成 `lyo-core` 运行时解耦双通道同步引擎（`SyncEngine` + `SyncTransport` / `WebDavClient`）：blob 先行上传、远端合入零回声、乱序依赖 `doc_updates.pending` 跨重启自愈、VPS 宕机自动降级 Koofr 并在恢复后补齐收敛、真实 `VaultStatus` 健康态；落地 `KoofrWebDavTransport`（`.lseg` zstd+32B SHA-256 尾校验、`.lckp` 检查点、属主 `cursors.json`、先 `.tmp` 后 `MOVE` + `HEAD` 校验与 `lyo-sync-server::bridge_koofr` 服务端对等桥接）；落地 Schema `N`/`N-1` 只读闸门与 `unknown_block` 字节级无损往返；落地双阈值大批量删除保护（60s 内 ≥ 20 页 / 单篇删 ≥ 50% 且 ≥ 500 字）及 `pre_bulk_delete` 不可清理快照与一键撤销；落地 `crates/lyo-sim` 3–5 设备 + 真实 VPS + 故障注入 `MockKoofrWebDav` 确定性 Proptest Fuzz 套件，接入 `just test`（64 组）与 `just fuzz-sync` / `just nightly`（10,000 组）。
   - 高风险路径 diff 审查拦截并经二轮返工加固 5 项缺陷：清理遗留临时二进制、强制 `sync_cursors` 数字单调递增、补齐 Koofr `checkpoints/` 与属主 `cursors.json` 原子发布、透传可配置 `BulkDeletePolicy`、加固 `unknown_block` 经 schema-1 存储重导出往返断言与多端并发 `rowspan`/`colspan` 表格规范化及随机调度 Fuzz。

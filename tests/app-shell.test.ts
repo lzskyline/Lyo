@@ -314,3 +314,72 @@ describe("F-010 wolai migration", () => {
     }
   });
 });
+
+describe("F-013 sync and bulk-delete host bridge", () => {
+  it("AC-013-03 exposes seven methods with sanitized views and summaries", async () => {
+    const bridge = memory();
+    const methods = [
+      "getSyncConfig",
+      "pairVps",
+      "saveKoofrSyncConfig",
+      "triggerSync",
+      "listBulkDeleteAlerts",
+      "undoBulkDeleteAlert",
+      "dismissBulkDeleteAlert",
+    ] as const;
+
+    for (const method of methods) {
+      expect(typeof bridge[method]).toBe("function");
+    }
+
+    const initial = await bridge.getSyncConfig();
+    expect(initial).toMatchObject({
+      vps_url: null,
+      vps_paired: false,
+      koofr_configured: false,
+      koofr_username: null,
+      koofr_webdav_url: null,
+    });
+
+    const paired = await bridge.pairVps(
+      "https://sync.lyo.local",
+      "pairing-secret",
+      "MacBook",
+    );
+    expect(paired).toMatchObject({
+      vps_url: "https://sync.lyo.local",
+      vps_paired: true,
+      workspace_id: "memory-workspace",
+    });
+    expect(JSON.stringify(paired)).not.toContain("pairing-secret");
+
+    const saved = await bridge.saveKoofrSyncConfig(
+      "alice",
+      "koofr-password",
+      "workspace-1",
+      "https://koofr.eu",
+    );
+    expect(saved).toMatchObject({
+      koofr_configured: true,
+      koofr_username: "alice",
+      koofr_webdav_url: "https://koofr.eu",
+    });
+    expect(JSON.stringify(saved)).not.toContain("koofr-password");
+
+    expect(await bridge.triggerSync()).toMatchObject({
+      vps_healthy: true,
+      koofr_healthy: true,
+      pushed: 0,
+      pulled: 0,
+      read_only: false,
+      detail: expect.any(String),
+    });
+    expect(await bridge.listBulkDeleteAlerts()).toEqual([]);
+    await expect(
+      bridge.undoBulkDeleteAlert("missing-alert"),
+    ).resolves.toBeUndefined();
+    await expect(
+      bridge.dismissBulkDeleteAlert("missing-alert"),
+    ).resolves.toBeUndefined();
+  });
+});
