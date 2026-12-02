@@ -368,6 +368,45 @@ body {
 .lyo-dialog-body {
   padding: var(--lyo-shell-inset);
 }
+.lyo-transfer-section + .lyo-transfer-section,
+.lyo-transfer-result {
+  margin-block-start: calc(var(--lyo-grid) * 5);
+  padding-block-start: calc(var(--lyo-grid) * 4);
+  border-block-start: 1px solid var(--lyo-shell-edge);
+}
+.lyo-transfer-section h3,
+.lyo-transfer-result h3 {
+  margin-block: 0 calc(var(--lyo-grid) * 2);
+}
+.lyo-transfer-field {
+  display: grid;
+  gap: var(--lyo-grid);
+}
+.lyo-transfer-field input {
+  inline-size: 100%;
+}
+.lyo-transfer-actions {
+  display: grid;
+  gap: var(--lyo-grid);
+}
+.lyo-transfer-result dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--lyo-grid) calc(var(--lyo-grid) * 3);
+  margin: 0;
+}
+.lyo-transfer-result dd {
+  min-inline-size: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.lyo-transfer-result ul {
+  margin: 0;
+  padding-inline-start: calc(var(--lyo-grid) * 3);
+}
+.lyo-transfer-result dt {
+  color: var(--lyo-semantic-gray-text);
+}
 .lyo-workspace .lyo-search-input {
   display: block;
   inline-size: 100%;

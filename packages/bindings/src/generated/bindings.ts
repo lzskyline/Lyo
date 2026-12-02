@@ -6,6 +6,10 @@ import type { InvokeOptions } from "@tauri-apps/api/core";
 
 /** Commands */
 export const commands = {
+	defaultExportDir: (options?: InvokeOptions) => __TAURI_INVOKE<string>("default_export_dir", undefined, options),
+	exportMarkdown: (docId: string | null, outputDir: string, includeChildren: boolean, options?: InvokeOptions) => __TAURI_INVOKE<MarkdownExportSummary>("export_markdown", { docId, outputDir, includeChildren }, options),
+	exportPdf: (docId: string, outputPath: string, theme: string, options?: InvokeOptions) => __TAURI_INVOKE<PdfExportSummary>("export_pdf", { docId, outputPath, theme }, options),
+	importMarkdown: (sourcePath: string, parentId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<ImportSummary>("import_markdown", { sourcePath, parentId }, options),
 	healthPing: (options?: InvokeOptions) => __TAURI_INVOKE<HealthResponse>("health_ping", undefined, options),
 	listPages: (options?: InvokeOptions) => __TAURI_INVOKE<PageEntry_Serialize[]>("list_pages", undefined, options),
 	listTrash: (options?: InvokeOptions) => __TAURI_INVOKE<PageEntry_Serialize[]>("list_trash", undefined, options),
@@ -37,5 +41,5 @@ export const commands = {
 	pruneDiagramCache: (maxEntries: number, options?: InvokeOptions) => __TAURI_INVOKE<number>("prune_diagram_cache", { maxEntries }, options),
 };
 
-import type { Backlink, DiffBlock, DiffKind, DocumentMeta, DocumentMeta_Deserialize, DocumentMeta_Serialize, FirstPaintCache, HealthResponse, KoofrCredentials, OutlineItem, PageEntry, PageEntry_Deserialize, PageEntry_Serialize, Revision, SearchHit, SearchHit_Deserialize, SearchHit_Serialize, VaultStatus, VaultStatus_Deserialize, VaultStatus_Serialize } from "./types";
+import type { Backlink, DiffBlock, DiffKind, DocumentMeta, DocumentMeta_Deserialize, DocumentMeta_Serialize, FirstPaintCache, HealthResponse, ImportSummary, KoofrCredentials, MarkdownExportSummary, OutlineItem, PageEntry, PageEntry_Deserialize, PageEntry_Serialize, PdfExportSummary, Revision, SearchHit, SearchHit_Deserialize, SearchHit_Serialize, VaultStatus, VaultStatus_Deserialize, VaultStatus_Serialize } from "./types";
 export type * from "./types";

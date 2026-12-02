@@ -32,6 +32,21 @@ export interface HostBridge {
 export type UpdateOrigin = "local" | "vps" | "koofr" | "import" | "restore";
 
 export interface LyoHostBridge {
+  defaultExportDir(): Promise<string>;
+  exportMarkdown(
+    docId: string | null,
+    outputDir: string,
+    includeChildren: boolean,
+  ): Promise<MarkdownExportSummary>;
+  exportPdf(
+    docId: string,
+    outputPath: string,
+    theme: string,
+  ): Promise<PdfExportSummary>;
+  importMarkdown(
+    sourcePath: string,
+    parentId: string | null,
+  ): Promise<ImportSummary>;
   healthPing(): Promise<HealthResponse>;
   listPages(): Promise<PageEntry[]>;
   listTrash(): Promise<PageEntry[]>;
@@ -97,6 +112,22 @@ export class TauriHostBridge implements LyoHostBridge {
     private readonly bindings: CommandBindings,
     private readonly invoke: RawInvoke,
   ) {}
+  defaultExportDir() {
+    return this.bindings.defaultExportDir();
+  }
+  exportMarkdown(
+    docId: string | null,
+    outputDir: string,
+    includeChildren: boolean,
+  ) {
+    return this.bindings.exportMarkdown(docId, outputDir, includeChildren);
+  }
+  exportPdf(docId: string, outputPath: string, theme: string) {
+    return this.bindings.exportPdf(docId, outputPath, theme);
+  }
+  importMarkdown(sourcePath: string, parentId: string | null) {
+    return this.bindings.importMarkdown(sourcePath, parentId);
+  }
   healthPing() {
     return this.bindings.healthPing();
   }
@@ -203,3 +234,23 @@ export class TauriHostBridge implements LyoHostBridge {
   }
 }
 export { InMemoryHostBridge } from "./memory";
+
+export type MarkdownExportSummary = {
+  exported_pages: number;
+  exported_assets: number;
+  output_files: string[];
+};
+export type PdfExportSummary = {
+  output_path: string;
+  bytes_written: number;
+  elapsed_ms: number;
+  embedded_diagrams: number;
+  embedded_images: number;
+};
+export type ImportSummary = {
+  imported_pages: number;
+  created_doc_ids: string[];
+  imported_blobs: number;
+  skipped_files: string[];
+  warnings: string[];
+};

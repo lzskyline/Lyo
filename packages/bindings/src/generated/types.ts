@@ -44,9 +44,23 @@ export type HealthResponse = {
 	ok: boolean,
 };
 
+export type ImportSummary = {
+	imported_pages: number,
+	created_doc_ids: string[],
+	imported_blobs: number,
+	skipped_files: string[],
+	warnings: string[],
+};
+
 export type KoofrCredentials = {
 	username: string,
 	password: string,
+};
+
+export type MarkdownExportSummary = {
+	exported_pages: number,
+	exported_assets: number,
+	output_files: string[],
 };
 
 export type OutlineItem = {
@@ -81,6 +95,14 @@ export type PageEntry_Serialize = {
 	edited_after_delete: boolean,
 	opened_at: number | null,
 	updated_at: number,
+};
+
+export type PdfExportSummary = {
+	output_path: string,
+	bytes_written: number,
+	elapsed_ms: number,
+	embedded_diagrams: number,
+	embedded_images: number,
 };
 
 export type Revision = {

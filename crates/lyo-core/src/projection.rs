@@ -491,3 +491,238 @@ fn collect_loro_text(value: &serde_json::Value, text: &mut String) {
         }
     }
 }
+
+/// A lossless editor node. Attribute names and mark names follow the editor schema.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct DocumentNode {
+    pub kind: String,
+    pub attrs: serde_json::Map<String, serde_json::Value>,
+    pub children: Vec<Self>,
+    pub text: String,
+    pub marks: std::collections::BTreeMap<String, serde_json::Value>,
+}
+
+impl DocumentNode {
+    pub(crate) fn new(kind: &str, children: Vec<Self>) -> Self {
+        Self {
+            kind: kind.into(),
+            attrs: Default::default(),
+            children,
+            text: String::new(),
+            marks: Default::default(),
+        }
+    }
+
+    pub(crate) fn with_attrs(mut self, attrs: serde_json::Value) -> Self {
+        if let serde_json::Value::Object(attrs) = attrs {
+            self.attrs = attrs;
+        }
+        self
+    }
+
+    pub(crate) fn text(text: impl Into<String>) -> Self {
+        let mut node = Self::new("text", Vec::new());
+        node.text = text.into();
+        node
+    }
+
+    pub(crate) fn attr(&self, key: &str) -> &str {
+        self.attrs
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn number(&self, key: &str, default: u64) -> u64 {
+        self.attrs
+            .get(key)
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(default)
+    }
+
+    pub(crate) fn flag(&self, key: &str) -> bool {
+        self.attrs
+            .get(key)
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+    }
+
+    pub(crate) fn text_content(&self) -> String {
+        if self.kind == "hard_break" {
+            return String::from("\n");
+        }
+        if self.kind == "text" {
+            return self.text.clone();
+        }
+        self.children.iter().map(Self::text_content).collect()
+    }
+
+    pub(crate) fn unknown(original_type: &str, raw: impl Into<String>) -> Self {
+        Self::new("unknown_block", Vec::new()).with_attrs(serde_json::json!({
+            "original_type": original_type, "raw": raw.into(),
+        }))
+    }
+}
+
+pub fn extract_document_ast(doc: &LoroDoc) -> DocumentNode {
+    if let Some(root) = doc.try_get_map("doc") {
+        let node = read_editor_node(&root);
+        if node.kind == "doc" {
+            return node;
+        }
+    }
+    let text = ["content", "text"]
+        .into_iter()
+        .find_map(|key| {
+            doc.try_get_text(key)
+                .map(|text| text.to_string())
+                .filter(|text| !text.is_empty())
+        })
+        .unwrap_or_default();
+    DocumentNode::new(
+        "doc",
+        vec![DocumentNode::new(
+            "paragraph",
+            vec![DocumentNode::text(text)],
+        )],
+    )
+}
+
+fn read_editor_node(map: &loro::LoroMap) -> DocumentNode {
+    use loro::{Container, ValueOrContainer};
+    let kind = map
+        .get("nodeName")
+        .map(|value| value.get_deep_value().to_json_value())
+        .and_then(|value| value.as_str().map(String::from))
+        .unwrap_or_default();
+    let mut node = DocumentNode::new(&kind, Vec::new());
+    if let Some(attrs) = map.get("attributes") {
+        node = node.with_attrs(attrs.get_deep_value().to_json_value());
+    }
+    if let Some(ValueOrContainer::Container(Container::List(list))) = map.get("children") {
+        list.for_each(|child| match child {
+            ValueOrContainer::Container(Container::Map(child)) => {
+                node.children.push(read_editor_node(&child))
+            }
+            ValueOrContainer::Container(Container::Text(text)) => {
+                for delta in text.to_delta() {
+                    if let loro::TextDelta::Insert { insert, attributes } = delta {
+                        let mut text = DocumentNode::text(insert);
+                        text.marks
+                            .extend(attributes.into_iter().flatten().filter_map(|(key, value)| {
+                                let value = value.to_json_value();
+                                (!value.is_null()).then_some((key, value))
+                            }));
+                        node.children.push(text);
+                    }
+                }
+            }
+            value => node.children.push(DocumentNode::unknown(
+                "loro_value",
+                value.get_deep_value().to_json_value().to_string(),
+            )),
+        });
+    }
+    if crate::schema_gen::NODE_NAMES.contains(&kind.as_str()) || kind == "hard_break" {
+        node
+    } else {
+        let raw = serde_json::json!({
+            "loro": map.get_deep_value().to_json_value(),
+            "structure": node,
+        });
+        DocumentNode::unknown(&kind, raw.to_string())
+    }
+}
+
+pub fn build_document_ast(root: &DocumentNode) -> Result<LoroDoc> {
+    let doc = LoroDoc::new();
+    replace_document_ast(&doc, root)?;
+    Ok(doc)
+}
+
+pub(crate) fn replace_document_ast(doc: &LoroDoc, root: &DocumentNode) -> Result<()> {
+    if root.kind != "doc" {
+        return Err(CoreError::InvalidInput(String::from(
+            "expected document root",
+        )));
+    }
+    let mut styles = loro::StyleConfigMap::new();
+    for &name in crate::schema_gen::MARK_NAMES {
+        let config = if matches!(name, "link" | "page_mention") {
+            loro::StyleConfig::new()
+        } else {
+            loro::StyleConfig::new().expand(loro::ExpandType::After)
+        };
+        styles.insert(name.into(), config);
+    }
+    doc.config_text_style(styles);
+    write_editor_node(&doc.get_map("doc"), root)?;
+    doc.commit();
+    Ok(())
+}
+
+fn write_editor_node(map: &loro::LoroMap, node: &DocumentNode) -> Result<()> {
+    use loro::{Container, LoroList, LoroMap, LoroText, LoroValue, TextDelta, ValueOrContainer};
+    let loro_error = |error: loro::LoroError| CoreError::Loro(error.to_string());
+    map.insert("nodeName", node.kind.as_str())
+        .map_err(loro_error)?;
+    let attrs = match map.get("attributes") {
+        Some(ValueOrContainer::Container(Container::Map(attrs))) => attrs,
+        _ => map
+            .insert_container("attributes", LoroMap::new())
+            .map_err(loro_error)?,
+    };
+    for key in attrs.keys() {
+        if !node.attrs.contains_key(key.as_str()) {
+            attrs.delete(key.as_str()).map_err(loro_error)?;
+        }
+    }
+    for (key, value) in &node.attrs {
+        attrs
+            .insert(key, LoroValue::from(value.clone()))
+            .map_err(loro_error)?;
+    }
+    let list = match map.get("children") {
+        Some(ValueOrContainer::Container(Container::List(list))) => list,
+        _ => map
+            .insert_container("children", LoroList::new())
+            .map_err(loro_error)?,
+    };
+    if !list.is_empty() {
+        list.delete(0, list.len()).map_err(loro_error)?;
+    }
+    let mut children = node.children.iter().peekable();
+    while let Some(child) = children.next() {
+        if child.kind == "text" {
+            let text = list.push_container(LoroText::new()).map_err(loro_error)?;
+            let delta = std::iter::once(child)
+                .chain(std::iter::from_fn(|| {
+                    children.next_if(|next| next.kind == "text")
+                }))
+                .filter(|child| !child.text.is_empty())
+                .map(|child| TextDelta::Insert {
+                    insert: child.text.clone(),
+                    attributes: Some(
+                        child
+                            .marks
+                            .iter()
+                            .filter(|(name, _)| {
+                                crate::schema_gen::MARK_NAMES.contains(&name.as_str())
+                            })
+                            .map(|(name, value)| (name.clone(), LoroValue::from(value.clone())))
+                            .collect(),
+                    ),
+                })
+                .collect::<Vec<_>>();
+            text.apply_delta(&delta).map_err(loro_error)?;
+        } else {
+            let child_map = list.push_container(LoroMap::new()).map_err(loro_error)?;
+            write_editor_node(&child_map, child)?;
+        }
+    }
+    if node.kind == "doc" && list.is_empty() {
+        let paragraph = list.push_container(LoroMap::new()).map_err(loro_error)?;
+        write_editor_node(&paragraph, &DocumentNode::new("paragraph", Vec::new()))?;
+    }
+    Ok(())
+}

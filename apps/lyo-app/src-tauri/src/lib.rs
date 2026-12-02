@@ -17,6 +17,7 @@ type CommandResult<T> = Result<T, String>;
 struct AppPaths {
     snapshots: PathBuf,
     first_paint: PathBuf,
+    blobs: PathBuf,
 }
 
 struct AppState {
@@ -36,6 +37,7 @@ impl AppState {
             paths: AppPaths {
                 snapshots,
                 first_paint: cache.join("first-paint.json"),
+                blobs: root.join("blobs"),
             },
         })
     }
@@ -555,6 +557,133 @@ fn prune_diagram_cache(state: State<'_, AppState>, max_entries: u32) -> CommandR
     u32::try_from(removed).map_err(|_| String::from("图表缓存清理计数超出范围"))
 }
 
+#[derive(Serialize, Type)]
+struct MarkdownExportSummary {
+    exported_pages: u32,
+    exported_assets: u32,
+    output_files: Vec<String>,
+}
+#[derive(Serialize, Type)]
+struct PdfExportSummary {
+    output_path: String,
+    bytes_written: u64,
+    elapsed_ms: u64,
+    embedded_diagrams: u32,
+    embedded_images: u32,
+}
+#[derive(Serialize, Type)]
+struct ImportSummary {
+    imported_pages: u32,
+    created_doc_ids: Vec<String>,
+    imported_blobs: u32,
+    skipped_files: Vec<String>,
+    warnings: Vec<String>,
+}
+
+#[tauri::command]
+#[specta]
+fn default_export_dir() -> CommandResult<String> {
+    Ok(env::var("HOME")
+        .map(|home| format!("{home}/Documents"))
+        .unwrap_or_else(|_| String::from(".")))
+}
+
+#[tauri::command]
+#[specta]
+async fn export_markdown(
+    app: AppHandle,
+    doc_id: Option<String>,
+    output_dir: String,
+    include_children: bool,
+) -> CommandResult<MarkdownExportSummary> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        state.with_vault(|vault| {
+            let report = if include_children {
+                vault.export_subtree_markdown(
+                    doc_id.as_deref(),
+                    PathBuf::from(&output_dir).as_path(),
+                    &state.paths.blobs,
+                )?
+            } else {
+                let id = doc_id.ok_or(lyo_core::CoreError::InvalidInput(String::from(
+                    "请选择页面",
+                )))?;
+                vault.export_page_markdown(
+                    &id,
+                    PathBuf::from(&output_dir).as_path(),
+                    &state.paths.blobs,
+                )?
+            };
+            Ok(MarkdownExportSummary {
+                exported_pages: report.exported_pages as u32,
+                exported_assets: report.exported_assets as u32,
+                output_files: report.output_files,
+            })
+        })
+    })
+    .await
+    .map_err(|_| String::from("Markdown 导出任务中断"))?
+}
+
+#[tauri::command]
+#[specta]
+async fn export_pdf(
+    app: AppHandle,
+    doc_id: String,
+    output_path: String,
+    theme: String,
+) -> CommandResult<PdfExportSummary> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        state.with_vault(|vault| {
+            let report = vault.export_page_pdf(
+                &doc_id,
+                PathBuf::from(&output_path).as_path(),
+                &state.paths.blobs,
+                &theme,
+            )?;
+            Ok(PdfExportSummary {
+                output_path: report.output_path,
+                bytes_written: report.bytes_written as u64,
+                elapsed_ms: report.elapsed_ms as u64,
+                embedded_diagrams: report.embedded_diagrams as u32,
+                embedded_images: report.embedded_images as u32,
+            })
+        })
+    })
+    .await
+    .map_err(|_| String::from("PDF 导出任务中断"))?
+}
+
+#[tauri::command]
+#[specta]
+async fn import_markdown(
+    app: AppHandle,
+    source_path: String,
+    parent_id: Option<String>,
+) -> CommandResult<ImportSummary> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        state.with_vault(|vault| {
+            let report = vault.import_markdown_path(
+                PathBuf::from(&source_path).as_path(),
+                parent_id.as_deref(),
+                &state.paths.blobs,
+            )?;
+            Ok(ImportSummary {
+                imported_pages: report.imported_pages as u32,
+                created_doc_ids: report.created_doc_ids,
+                imported_blobs: report.imported_blobs as u32,
+                skipped_files: report.skipped_files,
+                warnings: report.warnings,
+            })
+        })
+    })
+    .await
+    .map_err(|_| String::from("Markdown 导入任务中断"))?
+}
+
 #[tauri::command]
 fn load_document_snapshot_bytes(
     state: State<'_, AppState>,
@@ -591,6 +720,10 @@ fn apply_document_update_bytes(
 pub fn typed_commands() -> Commands<tauri::Wry> {
     Commands(
         Arc::new(tauri::generate_handler![
+            default_export_dir,
+            export_markdown,
+            export_pdf,
+            import_markdown,
             health_ping,
             list_pages,
             list_trash,
@@ -625,6 +758,10 @@ pub fn typed_commands() -> Commands<tauri::Wry> {
         ]),
         Arc::new(|types| CollectedCommands {
             functions: specta::function::collect_functions![
+                default_export_dir,
+                export_markdown,
+                export_pdf,
+                import_markdown,
                 health_ping,
                 list_pages,
                 list_trash,
@@ -737,6 +874,7 @@ mod tests {
                 paths: AppPaths {
                     snapshots: PathBuf::new(),
                     first_paint: PathBuf::new(),
+                    blobs: PathBuf::new(),
                 },
             })
             .invoke_handler(tauri::generate_handler![
@@ -801,6 +939,7 @@ mod tests {
                 paths: AppPaths {
                     snapshots: PathBuf::new(),
                     first_paint: PathBuf::new(),
+                    blobs: PathBuf::new(),
                 },
             })
             .invoke_handler(tauri::generate_handler![

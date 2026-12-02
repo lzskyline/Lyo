@@ -273,6 +273,8 @@ impl VaultStorage {
             ));
         }
         let normalized = query.trim();
+        let normalized_lower = normalized.to_lowercase();
+        let sql_filter_safe = normalized.is_ascii() || normalized.chars().all(is_cjk);
         let mut candidates = HashSet::new();
         if normalized.chars().count() >= 3 {
             let fts_query = format!("\"{}\"", normalized.replace('"', " "));
@@ -295,12 +297,17 @@ impl VaultStorage {
         } else {
             " AND deleted_at IS NULL"
         };
+        let match_clause = if sql_filter_safe {
+            "(instr(title, ?1) > 0 OR instr(plain_text, ?1) > 0 OR instr(lower(title), ?2) > 0 OR instr(lower(plain_text), ?2) > 0)"
+        } else {
+            "(?1 IS NOT NULL OR ?2 IS NOT NULL)"
+        };
         let sql = format!(
-            "SELECT doc_id,title,plain_text,opened_at,deleted_at FROM page_index WHERE 1=1{deleted_filter}"
+            "SELECT doc_id,title,plain_text,opened_at,deleted_at FROM page_index WHERE {match_clause}{deleted_filter}"
         );
         let mut statement = self.conn.prepare(&sql).map_err(map_search_sqlite)?;
         let rows = statement
-            .query_map([], |row| {
+            .query_map(params![normalized, normalized_lower], |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
@@ -391,6 +398,11 @@ fn find_case_insensitive_from(
         .find_map(|(index, _)| (index >= offset).then_some(index))
         .or_else(|| (offset == 0).then_some(0))?;
     let suffix = text.get(start_offset..)?;
+    if query_lower.chars().all(is_cjk) {
+        let relative_start = suffix.find(query_lower)?;
+        let start = start_offset.saturating_add(relative_start);
+        return Some((start, start.saturating_add(query_lower.len())));
+    }
     let mut lower_offset = 0_usize;
     while lower_offset <= suffix.len() {
         let candidate = suffix.get(lower_offset..)?;

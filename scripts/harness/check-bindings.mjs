@@ -14,6 +14,10 @@ const types = fs.existsSync(typeTarget) ? fs.readFileSync(typeTarget, "utf8") : 
 if (!/HealthResponse/.test(text) || !/healthPing/.test(text) || !/health_ping/.test(text) || !/ok\s*:\s*boolean/.test(types)) fail("health_ping binding export is inconsistent");
 if (root === process.cwd()) {
   const structuredCommands = [
+    "default_export_dir",
+    "export_markdown",
+    "export_pdf",
+    "import_markdown",
     "health_ping",
     "list_pages",
     "list_trash",

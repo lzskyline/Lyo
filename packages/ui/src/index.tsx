@@ -15,9 +15,12 @@ import type {
   DiffBlock,
   DocumentMeta,
   FirstPaintCache,
+  ImportSummary,
   LyoHostBridge,
+  MarkdownExportSummary,
   OutlineItem,
   PageEntry,
+  PdfExportSummary,
   Revision,
   SearchHit,
   VaultStatus,
@@ -26,10 +29,14 @@ import { DocumentSave } from "./document-save";
 
 type Width = "standard" | "wide";
 type Theme = "system" | "light" | "dark";
-type Panel = "search" | "trash" | "history" | "backup" | null;
+type Panel = "search" | "trash" | "history" | "backup" | "transfer" | null;
 
 type EditorHeading = { level: number; text: string; position: number };
 type MentionPage = { pageId: string; label: string; heading?: string };
+type TransferResult =
+  | { kind: "markdown"; summary: MarkdownExportSummary }
+  | { kind: "pdf"; summary: PdfExportSummary }
+  | { kind: "import"; summary: ImportSummary };
 
 type DiagramRequest = {
   engine: "mermaid" | "plantuml";
@@ -74,6 +81,16 @@ function cacheMarkup(text: string) {
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;");
   return `<p>${escaped}</p>`;
+}
+
+function pdfOutputPath(path: string, title: string) {
+  const trimmed = path.trim();
+  if (/\.pdf$/i.test(trimmed)) return trimmed;
+  const directory = trimmed.replace(/[\\/]+$/, "");
+  const filename =
+    (title.trim() || "lyo-export").replace(/[\\/:*?"<>|]/g, "-").trim() ||
+    "lyo-export";
+  return `${directory}/${filename}.pdf`;
 }
 
 function StaticPage({ cache }: { cache: FirstPaintCache }) {
@@ -137,6 +154,11 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
   const [selectedRevision, setSelectedRevision] = useState<string | null>(null);
   const [diff, setDiff] = useState<DiffBlock[]>([]);
   const [busy, setBusy] = useState(false);
+  const [transferPath, setTransferPath] = useState("");
+  const [importPath, setImportPath] = useState("");
+  const [transferResult, setTransferResult] = useState<TransferResult | null>(
+    null,
+  );
 
   const session = useRef(0);
   const transition = useRef(0);
@@ -318,6 +340,19 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
   }, [width]);
 
   useEffect(() => {
+    if (panel !== "transfer" || transferPath) return;
+    let current = true;
+    safely(
+      bridge.defaultExportDir().then((directory) => {
+        if (current) setTransferPath(directory);
+      }),
+    );
+    return () => {
+      current = false;
+    };
+  }, [bridge, panel, safely, transferPath]);
+
+  useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
@@ -438,6 +473,41 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
     setDiff([]);
     setRevisions(await bridge.listRevisions(docId));
     setPanel("history");
+  }
+
+  async function exportMarkdown(includeChildren: boolean) {
+    if (!docId || !transferPath.trim()) return;
+    await saves.current?.queue.flush();
+    const summary = await bridge.exportMarkdown(
+      docId,
+      transferPath.trim(),
+      includeChildren,
+    );
+    setTransferResult({ kind: "markdown", summary });
+  }
+
+  async function exportPdf() {
+    if (!docId || !transferPath.trim()) return;
+    await saves.current?.queue.flush();
+    const pdfTheme = theme === "system" ? (dark ? "dark" : "light") : theme;
+    const summary = await bridge.exportPdf(
+      docId,
+      pdfOutputPath(transferPath, doc?.meta.title ?? ""),
+      pdfTheme,
+    );
+    setTransferResult({ kind: "pdf", summary });
+  }
+
+  async function importMarkdown() {
+    if (!importPath.trim()) return;
+    const summary = await bridge.importMarkdown(
+      importPath.trim(),
+      docId ?? null,
+    );
+    setTransferResult({ kind: "import", summary });
+    await refresh();
+    const importedId = summary.created_doc_ids[0];
+    if (importedId) await openPage(importedId);
   }
 
   async function restoreRevision() {
@@ -693,6 +763,9 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
           >
             历史版本
           </button>
+          <button type="button" onClick={() => setPanel("transfer")}>
+            导入/导出
+          </button>
           <select
             aria-label="主题"
             value={theme}
@@ -933,6 +1006,71 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
           )}
         </Dialog>
       )}
+      {panel === "transfer" && (
+        <Dialog label="导入与导出" close={() => setPanel(null)}>
+          <section className="lyo-transfer-section">
+            <h3>导出</h3>
+            <label className="lyo-transfer-field">
+              导出路径
+              <input
+                aria-label="导出路径"
+                value={transferPath}
+                placeholder="默认导出目录"
+                onChange={(event) => setTransferPath(event.target.value)}
+              />
+            </label>
+            <p className="lyo-muted">
+              Markdown 使用目录路径。PDF 可输入 .pdf
+              文件路径，也可输入目录并按页面标题生成文件名。
+            </p>
+            <div className="lyo-transfer-actions">
+              <button
+                type="button"
+                disabled={!doc}
+                onClick={() => safely(exportMarkdown(false))}
+              >
+                当前页 Markdown
+              </button>
+              <button
+                type="button"
+                disabled={!doc}
+                onClick={() => safely(exportMarkdown(true))}
+              >
+                页面树 Markdown
+              </button>
+              <button
+                type="button"
+                disabled={!doc}
+                onClick={() => safely(exportPdf())}
+              >
+                当前页 PDF
+              </button>
+            </div>
+            {!doc && <p className="lyo-muted">打开页面后可导出当前内容。</p>}
+          </section>
+          <section className="lyo-transfer-section">
+            <h3>导入</h3>
+            <label className="lyo-transfer-field">
+              Markdown 文件、目录或 ZIP 路径
+              <input
+                aria-label="Markdown 导入路径"
+                value={importPath}
+                placeholder="输入 .md、目录或 .zip 路径"
+                onChange={(event) => setImportPath(event.target.value)}
+              />
+            </label>
+            <button
+              type="button"
+              className="lyo-primary"
+              disabled={busy || !importPath.trim()}
+              onClick={() => safely(importMarkdown())}
+            >
+              导入 Markdown
+            </button>
+          </section>
+          {transferResult && <TransferSummary result={transferResult} />}
+        </Dialog>
+      )}
       {panel === "history" && docId && (
         <Dialog label="历史版本" drawer close={() => setPanel(null)}>
           <button
@@ -1083,6 +1221,80 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
         </Dialog>
       )}
     </main>
+  );
+}
+
+function TransferSummary({ result }: { result: TransferResult }) {
+  return (
+    <section className="lyo-transfer-result" aria-live="polite">
+      <h3>操作结果</h3>
+      {result.kind === "markdown" && (
+        <dl>
+          <dt>类型</dt>
+          <dd>Markdown 导出</dd>
+          <dt>导出页面</dt>
+          <dd>{result.summary.exported_pages}</dd>
+          <dt>导出附件</dt>
+          <dd>{result.summary.exported_assets}</dd>
+          <dt>输出文件</dt>
+          <dd>
+            {result.summary.output_files.length ? (
+              <ul>
+                {result.summary.output_files.map((file) => (
+                  <li key={file}>{file}</li>
+                ))}
+              </ul>
+            ) : (
+              "无"
+            )}
+          </dd>
+        </dl>
+      )}
+      {result.kind === "pdf" && (
+        <dl>
+          <dt>类型</dt>
+          <dd>PDF 导出</dd>
+          <dt>输出文件</dt>
+          <dd>{result.summary.output_path}</dd>
+          <dt>写入字节</dt>
+          <dd>{result.summary.bytes_written}</dd>
+          <dt>耗时</dt>
+          <dd>{result.summary.elapsed_ms} ms</dd>
+          <dt>图表</dt>
+          <dd>{result.summary.embedded_diagrams}</dd>
+          <dt>图片</dt>
+          <dd>{result.summary.embedded_images}</dd>
+        </dl>
+      )}
+      {result.kind === "import" && (
+        <dl>
+          <dt>类型</dt>
+          <dd>Markdown 导入</dd>
+          <dt>导入页面</dt>
+          <dd>{result.summary.imported_pages}</dd>
+          <dt>导入附件</dt>
+          <dd>{result.summary.imported_blobs}</dd>
+          <dt>新页面 ID</dt>
+          <dd>
+            {result.summary.created_doc_ids.length
+              ? result.summary.created_doc_ids.join("、")
+              : "无"}
+          </dd>
+          <dt>跳过文件</dt>
+          <dd>
+            {result.summary.skipped_files.length
+              ? result.summary.skipped_files.join("、")
+              : "无"}
+          </dd>
+          <dt>提示</dt>
+          <dd>
+            {result.summary.warnings.length
+              ? result.summary.warnings.join("、")
+              : "无"}
+          </dd>
+        </dl>
+      )}
+    </section>
   );
 }
 

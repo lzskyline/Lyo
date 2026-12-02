@@ -95,6 +95,35 @@ export class InMemoryHostBridge implements LyoHostBridge {
     private readonly clock: () => number = Date.now,
   ) {}
 
+  async defaultExportDir() {
+    return ".";
+  }
+  async exportMarkdown(
+    _docId: string | null,
+    _outputDir: string,
+    _includeChildren: boolean,
+  ) {
+    return { exported_pages: 0, exported_assets: 0, output_files: [] };
+  }
+  async exportPdf(_docId: string, outputPath: string, _theme: string) {
+    return {
+      output_path: outputPath,
+      bytes_written: 0,
+      elapsed_ms: 0,
+      embedded_diagrams: 0,
+      embedded_images: 0,
+    };
+  }
+  async importMarkdown(_sourcePath: string, _parentId: string | null) {
+    return {
+      imported_pages: 0,
+      created_doc_ids: [],
+      imported_blobs: 0,
+      skipped_files: [],
+      warnings: [],
+    };
+  }
+
   async healthPing() {
     return { ok: true };
   }

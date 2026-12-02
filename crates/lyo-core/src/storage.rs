@@ -1659,3 +1659,143 @@ fn diff_blocks(old: &[String], new: &[String]) -> Vec<DiffBlock> {
     }));
     result
 }
+
+impl VaultStorage {
+    pub(crate) fn persist_markdown_import(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        parent: Option<&str>,
+        pages: &[crate::importer::ImportPage],
+    ) -> Result<()> {
+        let workspace = self.load_loro(WORKSPACE_DOC_ID)?;
+        let start = workspace.oplog_vv();
+        let tree = workspace.get_tree("pages");
+        tree.enable_fractional_index(0);
+        let timestamp = now_ms();
+        let mut protected = HashSet::new();
+        if let Some(id) = parent {
+            self.import_revision(tx, id, &self.load_loro(id)?, timestamp)?;
+            protected.insert(id);
+        }
+        let mut nodes = HashMap::new();
+        for page in pages {
+            validate_text(&page.title)?;
+            let node = if page.existing {
+                self.find_node(&tree, Some(&page.id))?
+                    .ok_or(CoreError::NotFound)?
+            } else {
+                let parent = match page.parent.as_deref() {
+                    Some(id) if nodes.contains_key(id) => nodes.get(id).copied(),
+                    id => self.find_node(&tree, id)?,
+                };
+                let node = tree.create(parent).map_err(map_loro)?;
+                let meta = tree.get_meta(node).map_err(map_loro)?;
+                insert_meta(&meta, "doc_id", page.id.as_str())?;
+                insert_meta(&meta, "title", page.title.as_str())?;
+                insert_meta(&meta, "icon", String::new())?;
+                insert_meta(&meta, "pinned", false)?;
+                insert_meta(&meta, "deleted_at", 0_i64)?;
+                insert_meta(&meta, "edited_after_delete", false)?;
+                node
+            };
+            nodes.insert(page.id.as_str(), node);
+            if page.existing && page.document.is_none() {
+                continue;
+            }
+            let document = if page.existing {
+                if self.load_document_state(&page.id)?.read_only {
+                    return Err(CoreError::InvalidInput(
+                        "document schema is newer than this client".into(),
+                    ));
+                }
+                let document = self.load_loro(&page.id)?;
+                if protected.insert(page.id.as_str()) {
+                    self.import_revision(tx, &page.id, &document, timestamp)?;
+                }
+                document
+            } else {
+                LoroDoc::new()
+            };
+            let before = document.oplog_vv();
+            if let Some(ast) = &page.document {
+                crate::projection::replace_document_ast(&document, ast)?;
+            }
+            let snapshot = document.export(ExportMode::Snapshot).map_err(map_loro)?;
+            let vv = serde_json::to_vec(&document.oplog_vv()).map_err(map_json)?;
+            tx.execute(
+                "INSERT INTO docs(doc_id,kind,snapshot,snapshot_vv,schema_version,updated_at)
+                 VALUES(?1,'page',?2,?3,?4,?5)
+                 ON CONFLICT(doc_id) DO UPDATE SET snapshot=excluded.snapshot,
+                   snapshot_vv=excluded.snapshot_vv,updated_at=excluded.updated_at",
+                params![
+                    page.id,
+                    snapshot,
+                    vv,
+                    crate::schema_gen::SCHEMA_VERSION,
+                    timestamp
+                ],
+            )
+            .map_err(map_sqlite)?;
+            if !page.existing {
+                insert_page_index_tx(tx, &workspace, node, timestamp)?;
+            }
+            insert_import_update(tx, &page.id, &document, &before, timestamp)?;
+            self.refresh_page_index_tx(tx, &page.id, timestamp)?;
+        }
+        workspace.commit();
+        if workspace.oplog_vv() != start {
+            let snapshot = workspace.export(ExportMode::Snapshot).map_err(map_loro)?;
+            let vv = serde_json::to_vec(&workspace.oplog_vv()).map_err(map_json)?;
+            tx.execute(
+                "UPDATE docs SET snapshot=?1,snapshot_vv=?2,updated_at=?3 WHERE doc_id=?4",
+                params![snapshot, vv, timestamp, WORKSPACE_DOC_ID],
+            )
+            .map_err(map_sqlite)?;
+            insert_import_update(tx, WORKSPACE_DOC_ID, &workspace, &start, timestamp)?;
+        }
+        Ok(())
+    }
+
+    fn import_revision(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        id: &str,
+        document: &LoroDoc,
+        timestamp: i64,
+    ) -> Result<()> {
+        let snapshot = document.export(ExportMode::Snapshot).map_err(map_loro)?;
+        let frontiers = serde_json::to_vec(&document.state_frontiers().iter().collect::<Vec<_>>())
+            .map_err(map_json)?;
+        tx.execute(
+            "INSERT INTO revisions(rev_id,doc_id,reason,frontiers,snapshot,title,created_at)
+             SELECT ?1,doc_id,'pre_import',?2,?3,title,?4 FROM page_index WHERE doc_id=?5",
+            params![Ulid::new().to_string(), frontiers, snapshot, timestamp, id],
+        )
+        .map_err(map_sqlite)?;
+        Ok(())
+    }
+}
+
+fn insert_import_update(
+    tx: &rusqlite::Transaction<'_>,
+    id: &str,
+    doc: &LoroDoc,
+    before: &VersionVector,
+    timestamp: i64,
+) -> Result<()> {
+    if doc.oplog_vv() == *before {
+        return Ok(());
+    }
+    let update = doc.export(ExportMode::updates(before)).map_err(map_loro)?;
+    let batch = Ulid::new().to_string();
+    tx.execute(
+        "INSERT INTO doc_updates(doc_id,batch_id,bytes,origin,created_at) VALUES(?1,?2,?3,'import',?4)",
+        params![id,batch,update,timestamp],
+    ).map_err(map_sqlite)?;
+    tx.execute(
+        "INSERT INTO outbox(batch_id,channel) VALUES(?1,'vps'),(?1,'koofr')",
+        params![batch],
+    )
+    .map_err(map_sqlite)?;
+    Ok(())
+}

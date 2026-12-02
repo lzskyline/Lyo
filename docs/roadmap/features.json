@@ -217,7 +217,7 @@
       "title": "Rust 唯一实现的 Markdown 导出/导入与 Typst 中文 PDF 导出",
       "phase": "P2",
       "spec": "docs/specs/009-export-import-pdf-md.md",
-      "status": "todo",
+      "status": "done",
       "depends_on": ["F-008"],
       "acceptance": [
         "AC-009-01",
@@ -225,7 +225,18 @@
         "AC-009-03",
         "AC-009-04"
       ],
-      "evidence": null,
+      "evidence": {
+        "executor": "codex/icodeproxy/gpt-6.2-sol",
+        "commands": [
+          "just verify",
+          "cargo deny check",
+          "pnpm --filter @lyo/app build",
+          "cargo build -p lyo-app",
+          "node scripts/harness/check-specs.mjs --verify-ac F-009"
+        ],
+        "summary": "Full Rust-only DocumentNode AST <-> LoroDoc extractor/builder; single-page & nested subtree Markdown export with assets/, all 10 marks, GFM + merged HTML table degradation, Callout alerts, Toggle details; production Typst Chinese PDF export via data.json virtual FS with tokens.typ, TOC, /Outlines, repeating merged table headers, validated SQLite SVG diagrams & CAS images, anti-injection; pulldown-cmark + HTML table + ZIP/dir/file Markdown importer with CAS blobs, page_mention links, ZIP Slip guard & pre_import revisions; 4 zero-drift IPC commands + transfer UI; CJK search hot-path optimized to P95 ~13.9ms; 89 Vitest + 35 Rust + 10/10 harness passed",
+        "date": "2026-12-02"
+      },
       "notes": ""
     },
     {
