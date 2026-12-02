@@ -3,6 +3,10 @@ use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_VERSION: u32 = 1;
 
+pub const fn default_schema_version() -> u32 {
+    1
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SyncBatch {
     pub batch_id: String,
@@ -14,6 +18,8 @@ pub struct SyncBatch {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SyncEntry {
     pub doc_id: String,
+    #[serde(default = "default_schema_version")]
+    pub schema_version: u32,
     #[serde(with = "base64_bytes")]
     pub update_bytes: Vec<u8>,
 }
@@ -181,6 +187,7 @@ mod tests {
                 device_id: String::from("d"),
                 entries: vec![SyncEntry {
                     doc_id: String::from("doc"),
+                    schema_version: 1,
                     update_bytes: vec![0, 1, 255],
                 }],
                 blob_refs: Vec::new(),
@@ -208,5 +215,16 @@ mod tests {
         assert!(!is_client_version_allowed("1.0.0-beta", "1.0.0"));
         assert!(!is_client_version_allowed("01.0.0", "1.0.0"));
         assert!(!is_client_version_allowed("1.0.0", "bad"));
+    }
+
+    #[test]
+    fn sync_entry_defaults_schema_version_for_legacy_payloads() {
+        let payload = r#"{"doc_id":"doc","update_bytes":"AA=="}"#;
+        let entry = serde_json::from_str::<SyncEntry>(payload);
+        assert!(entry.is_ok());
+        if let Ok(entry) = entry {
+            assert_eq!(entry.schema_version, 1);
+            assert_eq!(entry.update_bytes, vec![0]);
+        }
     }
 }

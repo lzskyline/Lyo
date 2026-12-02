@@ -105,6 +105,7 @@ fn ac_011_01_backup_mirror_rebuilds_nested_tree_from_seq_order() {
                 device_id: String::from("mirror-device"),
                 entries: vec![SyncEntry {
                     doc_id: String::from("workspace"),
+                    schema_version: 1,
                     update_bytes: workspace_update.unwrap_or_default(),
                 }],
                 blob_refs: Vec::new(),
@@ -132,6 +133,7 @@ fn ac_011_01_backup_mirror_rebuilds_nested_tree_from_seq_order() {
                     device_id: String::from("mirror-device"),
                     entries: vec![SyncEntry {
                         doc_id: page.doc_id,
+                        schema_version: 1,
                         update_bytes: update.unwrap_or_default(),
                     }],
                     blob_refs: Vec::new(),
@@ -234,6 +236,7 @@ async fn ac_011_02_http_pair_blob_push_pull_and_idempotency() {
             device_id: paired.device_id.clone(),
             entries: vec![SyncEntry {
                 doc_id: String::from("doc-1"),
+                schema_version: 1,
                 update_bytes: vec![1],
             }],
             blob_refs: vec!["0".repeat(64)],
@@ -304,6 +307,7 @@ async fn ac_011_02_http_pair_blob_push_pull_and_idempotency() {
         device_id: paired.device_id.clone(),
         entries: vec![SyncEntry {
             doc_id: String::from("doc-1"),
+            schema_version: 1,
             update_bytes: vec![1, 2, 3],
         }],
         blob_refs: vec![sha.clone()],
@@ -336,6 +340,7 @@ async fn ac_011_02_http_pair_blob_push_pull_and_idempotency() {
             device_id: paired.device_id.clone(),
             entries: vec![SyncEntry {
                 doc_id: String::from("doc-1"),
+                schema_version: 1,
                 update_bytes: vec![9, 9, 9],
             }],
             blob_refs: vec![sha.clone()],
@@ -365,6 +370,7 @@ async fn ac_011_02_http_pair_blob_push_pull_and_idempotency() {
             device_id: paired.device_id.clone(),
             entries: vec![SyncEntry {
                 doc_id: String::from("doc-2"),
+                schema_version: 1,
                 update_bytes: vec![4, 5, 6],
             }],
             blob_refs: vec![sha.clone()],
@@ -681,6 +687,7 @@ async fn ac_011_03_real_listener_broadcasts_versions_and_revocations() {
             device_id: first.device_id.clone(),
             entries: vec![SyncEntry {
                 doc_id: String::from("doc-1"),
+                schema_version: 1,
                 update_bytes: vec![1, 2, 3],
             }],
             blob_refs: Vec::new(),

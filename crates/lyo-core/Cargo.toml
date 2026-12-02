@@ -7,6 +7,7 @@ license.workspace = true
 loro.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+lyo-sync-proto = { path = "../lyo-sync-proto" }
 thiserror.workspace = true
 sha2.workspace = true
 ulid.workspace = true

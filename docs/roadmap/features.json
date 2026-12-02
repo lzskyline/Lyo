@@ -297,7 +297,7 @@
       "title": "双通道同步引擎（VPS + Koofr 追加日志）、Schema 闸门、大批量删除保护与 lyo-sim 多端 Fuzzing",
       "phase": "P3",
       "spec": "docs/specs/012-dual-sync-fuzz.md",
-      "status": "todo",
+      "status": "done",
       "depends_on": ["F-011"],
       "acceptance": [
         "AC-012-01",
@@ -306,7 +306,17 @@
         "AC-012-04",
         "AC-012-05"
       ],
-      "evidence": null,
+      "evidence": {
+        "executor": "codex/icodeproxy/gpt-6.2-sol",
+        "commands": [
+          "just verify",
+          "just fuzz-sync 64",
+          "cargo deny check",
+          "node scripts/harness/check-specs.mjs --verify-ac F-012"
+        ],
+        "summary": "Runtime-decoupled SyncEngine + SyncTransport/WebDavClient in lyo-core (blob-first upload, zero remote outbox echo, out-of-order pending CRDT recovery, VPS outage Koofr fallback & recovery, monotonic sync_cursors); KoofrWebDavTransport (.lseg zstd+SHA-256 footer, .lckp checkpoints, owner-only cursors.json, atomic .tmp->MOVE+HEAD, server bridge_koofr); schema N/N-1 read-only gate preserving unknown_block bytes; configurable BulkDeletePolicy (20 pages/min & >=50%/500 chars) with pre_bulk_delete snapshots & one-click undo; lyo-sim 3-5 device proptest fuzzing (64 PR cases in just test, 10k in nightly) verifying all 8 Harness §5.2 invariants incl. concurrent rowspan/colspan table normalization; 90 Vitest + 58 Rust + 10/10 harness + cargo deny check passed",
+        "date": "2026-12-03"
+      },
       "notes": ""
     },
     {

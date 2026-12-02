@@ -3,7 +3,19 @@ name = "lyo-sim"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+
 [dependencies]
+lyo-core = { path = "../lyo-core" }
+
+[dev-dependencies]
 lyo-sync-proto = { path = "../lyo-sync-proto" }
+lyo-sync-server = { path = "../lyo-sync-server" }
+loro.workspace = true
+rusqlite.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tempfile = "3"
+proptest = "1.6"
+
 [lints]
 workspace = true

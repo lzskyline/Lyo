@@ -60,7 +60,11 @@ pub use blobs::BlobMeta;
 pub use crdt::{new_random_peer_id, DocumentState, PageEntry, RevisionRecord};
 pub use projection::{BacklinkEntry, DocChunk, LinkEntry, OutlineItem};
 pub use search::PageSearchHit;
-pub use storage::VaultStorage;
+pub use storage::{BulkDeleteAlert, BulkDeletePolicy, VaultStorage};
+pub use sync::{
+    ChannelHealth, KoofrWebDavTransport, PullBatchesOutput, PulledBatch, SyncChannel, SyncEngine,
+    SyncReport, SyncTransport, WebDavClient,
+};
 #[cfg(test)]
 mod tests {
     use serde::{de::DeserializeOwned, Serialize};

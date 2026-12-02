@@ -16,6 +16,7 @@ use axum::{
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use clap::{Args, Parser, Subcommand};
 use futures_util::{SinkExt, StreamExt};
+use lyo_core::sync::{KoofrWebDavTransport, SyncTransport, WebDavClient};
 use lyo_sync_proto::{
     is_client_version_allowed, HandshakeAck, HealthStatus, PairRequest, PairResponse, PullResponse,
     PushRequest, PushResponse, SequencedBatch, SyncBatch, UpdateManifest, WsClientMessage,
@@ -26,7 +27,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     fs,
     io::Write,
     net::SocketAddr,
@@ -163,6 +164,10 @@ impl Database {
                sha256 TEXT PRIMARY KEY,
                size INTEGER NOT NULL,
                created_at INTEGER NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS koofr_bridge_cursors (
+               peer TEXT PRIMARY KEY,
+               cursor TEXT NOT NULL
              );
              CREATE TRIGGER IF NOT EXISTS updates_no_update
                BEFORE UPDATE ON updates
@@ -440,7 +445,9 @@ impl Database {
             )
             .optional()?;
         if let Some((seq, existing_payload)) = existing {
-            if existing_payload != payload {
+            if existing_payload != payload
+                && serde_json::from_slice::<SyncBatch>(&existing_payload)? != request.batch
+            {
                 return Err(ServerError::Message(String::from(
                     "batch_id already exists with different payload",
                 )));
@@ -1148,6 +1155,79 @@ pub fn backup_mirror(data_dir: &FsPath, output: &FsPath) -> Result<(), ServerErr
         .export_subtree_markdown(None, output, &data_dir.join("blobs"))
         .map_err(|error| ServerError::Message(format!("markdown mirror failed: {error}")))?;
     Ok(())
+}
+
+/// Exchanges updates with the server-owned Koofr append log.
+pub fn bridge_koofr<C: WebDavClient>(
+    data_dir: &FsPath,
+    transport: &mut KoofrWebDavTransport<C>,
+) -> Result<usize, ServerError> {
+    let db = Database::open(data_dir)?;
+    let cursors = {
+        let con = db.lock()?;
+        let mut stmt = con.prepare("SELECT peer,cursor FROM koofr_bridge_cursors")?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect::<Result<BTreeMap<String, String>, _>>()?
+    };
+    let bridge_error =
+        |_: lyo_core::CoreError| ServerError::Message(String::from("Koofr bridge failed"));
+    let incoming = transport.pull_batches(&cursors).map_err(bridge_error)?;
+    for event in incoming.batches {
+        for hash in &event.batch.blob_refs {
+            let bytes = transport.get_blob(hash).map_err(bridge_error)?;
+            write_blob_atomic(&blob_path(data_dir, hash), &bytes)?;
+            let size = i64::try_from(bytes.len())
+                .map_err(|_| ServerError::Message(String::from("blob is too large")))?;
+            db.record_blob(hash, size)?;
+        }
+        db.push(&PushRequest { batch: event.batch })?;
+    }
+    {
+        let mut con = db.lock()?;
+        let tx = con.transaction()?;
+        for (peer, cursor) in incoming.next_cursors {
+            tx.execute(
+                "INSERT INTO koofr_bridge_cursors(peer,cursor) VALUES(?1,?2)
+                 ON CONFLICT(peer) DO UPDATE SET cursor=excluded.cursor
+                 WHERE CAST(koofr_bridge_cursors.cursor AS INTEGER)<CAST(excluded.cursor AS INTEGER)",
+                params![peer,cursor],
+            )?;
+        }
+        tx.commit()?;
+    }
+    let cursor = cursors
+        .get("server")
+        .and_then(|cursor| cursor.parse().ok())
+        .unwrap_or(0);
+    let mut written = 0_usize;
+    let mut latest = cursor;
+    for event in db
+        .all_batches()?
+        .into_iter()
+        .filter(|event| event.seq > cursor)
+    {
+        let mut batch = event.batch;
+        for hash in &batch.blob_refs {
+            let bytes = fs::read(blob_path(data_dir, hash))?;
+            transport.put_blob(hash, &bytes).map_err(bridge_error)?;
+        }
+        batch.device_id = String::from("server");
+        transport.push_batch(&batch).map_err(bridge_error)?;
+        latest = event.seq;
+        written = written.saturating_add(1);
+    }
+    if latest > cursor {
+        let mut con = db.lock()?;
+        let tx = con.transaction()?;
+        tx.execute(
+            "INSERT INTO koofr_bridge_cursors(peer,cursor) VALUES('server',?1)
+             ON CONFLICT(peer) DO UPDATE SET cursor=excluded.cursor
+             WHERE CAST(koofr_bridge_cursors.cursor AS INTEGER)<CAST(excluded.cursor AS INTEGER)",
+            params![latest.to_string()],
+        )?;
+        tx.commit()?;
+    }
+    Ok(written)
 }
 
 #[derive(Debug, Parser)]

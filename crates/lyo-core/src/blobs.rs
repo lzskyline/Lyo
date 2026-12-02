@@ -160,6 +160,20 @@ impl VaultStorage {
             .map_err(|error| CoreError::Storage(error.to_string()))
     }
 
+    pub(crate) fn blob_uploaded(&self, sha256: &str, channel: &str) -> Result<bool> {
+        validate_sha256(sha256)?;
+        let column = upload_column(channel)?;
+        self.conn
+            .query_row(
+                &format!("SELECT {column} FROM blobs WHERE sha256=?1 AND present=1"),
+                params![sha256],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| CoreError::Storage(error.to_string()))?
+            .ok_or(CoreError::NotFound)
+    }
+
     pub fn get_diagram_svg(&self, cache_key: &str) -> Result<Option<String>> {
         validate_cache_key(cache_key)?;
         let tx = self

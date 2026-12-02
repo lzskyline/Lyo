@@ -36,7 +36,10 @@ check-harness:
     @node scripts/harness/check-harness.mjs
 test:
     @node node_modules/vitest/vitest.mjs run
-    @cargo nextest run --workspace
+    @cargo nextest run --workspace -E 'not binary(=f012_fuzz)'
+    @just fuzz-sync 64
+fuzz-sync N="64":
+    @PROPTEST_CASES={{N}} cargo nextest run -p lyo-sim --test f012_fuzz
 verify:
     @just check
     @just check-harness
@@ -44,3 +47,4 @@ verify:
     @pnpm --filter @lyo/app build
 nightly:
     @just verify
+    @just fuzz-sync 10000

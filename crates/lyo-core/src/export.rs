@@ -446,6 +446,21 @@ impl VaultStorage {
     }
 }
 
+pub(crate) fn document_asset_hashes(doc: &loro::LoroDoc) -> Vec<String> {
+    fn collect(node: &DocumentNode, result: &mut std::collections::BTreeSet<String>) {
+        if let Some(hash) = asset_hash(node) {
+            result.insert(hash.into());
+        }
+        for child in &node.children {
+            collect(child, result);
+        }
+    }
+
+    let mut hashes = std::collections::BTreeSet::new();
+    collect(&extract_document_ast(doc), &mut hashes);
+    hashes.into_iter().collect()
+}
+
 fn asset_hash(node: &DocumentNode) -> Option<&str> {
     let value = match node.kind.as_str() {
         "image" => node.attr("src"),
