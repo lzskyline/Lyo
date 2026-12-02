@@ -366,7 +366,97 @@
       "acceptance": [],
       "evidence": null,
       "notes": "本期仅保持架构与接口兼容，下一期实现"
+    },
+    {
+      "id": "F-016",
+      "title": "现代飞书级 UI 设计基座与三栏 macOS 工作区外壳（Design Tokens ui 组、离线 SVG 图标集、树形 Popover 与原生状态栏）",
+      "phase": "P3",
+      "spec": "docs/specs/016-ui-foundation-shell.md",
+      "status": "todo",
+      "depends_on": ["F-013"],
+      "acceptance": [
+        "AC-016-01",
+        "AC-016-02",
+        "AC-016-03",
+        "AC-016-04",
+        "AC-016-05",
+        "AC-016-06",
+        "AC-016-07",
+        "AC-016-08"
+      ],
+      "evidence": null,
+      "notes": "源自 Claude Opus 5.5 (xhigh) UI/UX 美学重构蓝图第一阶段"
+    },
+    {
+      "id": "F-017",
+      "title": "飞书级所见即所得编辑器悬浮层与全块排版（选区 Pill、悬浮表格栏、单元格底色、左槽手柄、键盘 Slash 菜单与块卡片精修）",
+      "phase": "P3",
+      "spec": "docs/specs/017-editor-floating-ux.md",
+      "status": "todo",
+      "depends_on": ["F-016"],
+      "acceptance": [
+        "AC-017-01",
+        "AC-017-02",
+        "AC-017-03",
+        "AC-017-04",
+        "AC-017-05",
+        "AC-017-06",
+        "AC-017-07",
+        "AC-017-08",
+        "AC-017-09"
+      ],
+      "evidence": null,
+      "notes": "源自 Claude Opus 5.5 (xhigh) UI/UX 美学重构蓝图第二阶段"
+    },
+    {
+      "id": "F-018",
+      "title": "统一弹窗、抽屉与 Spotlight 命令面板体系（3 Tab 同步健康、卡片式导入导出、⌘K 面板、历史/回收站抽屉与 Toast 通知栈）",
+      "phase": "P3",
+      "spec": "docs/specs/018-dialogs-overlays.md",
+      "status": "todo",
+      "depends_on": ["F-016"],
+      "acceptance": [
+        "AC-018-01",
+        "AC-018-02",
+        "AC-018-03",
+        "AC-018-04",
+        "AC-018-05",
+        "AC-018-06"
+      ],
+      "evidence": null,
+      "notes": "源自 Claude Opus 5.5 (xhigh) UI/UX 美学重构蓝图第三阶段"
     }
   ],
-  "backlog": []
+  "backlog": [
+    {
+      "id": "B-1",
+      "title": "Markdown 粘贴解析器支持 GFM 管道表格自动转为表格节点",
+      "area": "packages/editor/src/inputRules.ts"
+    },
+    {
+      "id": "B-2",
+      "title": "状态栏区分 sync_state=read_only（只读）与 offline（离线）文案语义",
+      "area": "packages/ui/src/index.tsx"
+    },
+    {
+      "id": "B-3",
+      "title": "页面“移动到”下拉排除当前页及其后代节点防止形成环",
+      "area": "packages/ui/src/index.tsx"
+    },
+    {
+      "id": "B-4",
+      "title": "导入导出默认导出路径改用上次路径或系统文稿目录替代 '.'",
+      "area": "packages/ui/src/index.tsx"
+    },
+    {
+      "id": "B-5",
+      "title": "上传本地快照到 Koofr 复用已保存的 Koofr 凭据配置",
+      "area": "packages/ui/src/index.tsx"
+    },
+    {
+      "id": "B-6",
+      "title": "修复 blockActions.moveBlock(i, i+1) 因 adjusted = toIndex - 1 导致下移无操作的历史行为",
+      "area": "packages/editor/src/blockActions.ts"
+    }
+  ]
 }
