@@ -16,6 +16,7 @@ import {
 import type {
   Backlink,
   BulkDeleteAlertView,
+  ContextMenuItem,
   DiffBlock,
   DocumentMeta,
   FirstPaintCache,
@@ -32,6 +33,7 @@ import type {
   VaultStatus,
 } from "../../host-bridge/src";
 import { BrandMark } from "./BrandMark";
+import { showTextInputContextMenu, textInputAt } from "./contextMenu";
 import { DocumentSave } from "./document-save";
 import { installFocusModality } from "./focusModality";
 import { activityDate, HomeView, pageTitle, Tabs } from "./HomeView";
@@ -64,6 +66,7 @@ type EditorProps = {
   onQueryPages: (query: string, heading?: string) => Promise<MentionPage[]>;
   onOutlineChange: (outline: EditorHeading[]) => void;
   renderDiagram?: (request: DiagramRequest) => Promise<DiagramOutput>;
+  showContextMenu: LyoHostBridge["showContextMenu"];
   attachments: Pick<
     LyoHostBridge,
     | "putAttachment"
@@ -181,6 +184,29 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
   const [title, setTitle] = useState("");
   const [cache, setCache] = useState<FirstPaintCache | null>(null);
   const [outline, setOutline] = useState<OutlineItem[]>([]);
+  const showContextMenu = useCallback<LyoHostBridge["showContextMenu"]>(
+    (items, at) => bridge.showContextMenu(items, at),
+    [bridge],
+  );
+  const pageContextMenu =
+    useRef<(row: HTMLElement, event: globalThis.MouseEvent) => void>(null);
+  useEffect(() => {
+    const onContextMenu = (event: globalThis.MouseEvent) => {
+      if (event.defaultPrevented) return;
+      event.preventDefault();
+      if (!(event.target instanceof window.Element)) return;
+      const at = { x: event.clientX, y: event.clientY };
+      const field = textInputAt(event.target);
+      if (field) {
+        void showTextInputContextMenu(bridge, field, at).catch(() => {});
+        return;
+      }
+      const row = event.target.closest<HTMLElement>("[data-context-page]");
+      if (row) pageContextMenu.current?.(row, event);
+    };
+    document.addEventListener("contextmenu", onContextMenu);
+    return () => document.removeEventListener("contextmenu", onContextMenu);
+  }, [bridge]);
   const [editorOutline, setEditorOutline] = useState<EditorHeading[] | null>(
     null,
   );
@@ -819,6 +845,107 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
     ancestor = ancestor.parent_id ? byId.get(ancestor.parent_id) : undefined;
   }
 
+  function pageMenuItems(
+    page: PageEntry,
+    kind: "page" | "home-page",
+    anchor: HTMLButtonElement,
+  ) {
+    type Action = ContextMenuItem &
+      (
+        | { separator: true }
+        | { icon: IconName; danger?: true; run: () => void }
+      );
+    const finish = (operation: () => Promise<unknown>) => {
+      setPopup(null);
+      anchor.focus({ preventScroll: true });
+      safely(operation());
+    };
+    const actions: Action[] = [
+      kind === "page"
+        ? {
+            id: "new-child",
+            label: "新建子页面",
+            icon: "page-plus",
+            run: () => finish(() => createPage(page.doc_id)),
+          }
+        : {
+            id: "open",
+            label: "打开",
+            icon: "doc",
+            run: () => finish(() => openPage(page.doc_id)),
+          },
+      {
+        id: "pin",
+        label: page.pinned ? "取消置顶" : "置顶收藏",
+        icon: page.pinned ? "pin-off" : "pin",
+        run: () => finish(() => bridge.togglePin(page.doc_id).then(refresh)),
+      },
+    ];
+    if (kind === "page")
+      actions.push(
+        {
+          id: "rename",
+          label: "重命名",
+          icon: "edit",
+          run: () => finish(() => openPage(page.doc_id, "select")),
+        },
+        {
+          id: "move",
+          label: "移动到…",
+          icon: "move",
+          run: () => setPopup({ kind: "move", id: page.doc_id, anchor }),
+        },
+        {
+          id: "copy-link",
+          label: "复制链接",
+          icon: "link",
+          run: () =>
+            finish(async () => {
+              await navigator.clipboard?.writeText(
+                `lyo://${encodeURIComponent(page.doc_id)}`,
+              );
+            }),
+        },
+      );
+    actions.push(
+      { id: "page-separator", label: "", separator: true },
+      {
+        id: "trash",
+        label: "移入回收站",
+        icon: "trash",
+        danger: true,
+        run: () => finish(() => removePage(page.doc_id)),
+      },
+    );
+    return actions;
+  }
+
+  pageContextMenu.current = (row, event) => {
+    const id = row.dataset.contextPage;
+    const page = id && byId.get(id);
+    const anchor = row.querySelector<HTMLButtonElement>(
+      ".lyo-tree-menu, .lyo-nav-label",
+    );
+    if (!page || !anchor) return;
+    setPopup(null);
+    const actions = pageMenuItems(page, "page", anchor);
+    safely(
+      bridge
+        .showContextMenu(
+          actions.map(({ id, label, separator }) => ({
+            id,
+            label,
+            ...(separator ? { separator } : {}),
+          })),
+          { x: event.clientX, y: event.clientY },
+        )
+        .then((id) => {
+          const action = actions.find((item) => item.id === id);
+          if (anchor.isConnected && action && "run" in action) action.run();
+        }),
+    );
+  };
+
   function navRow(page: PageEntry) {
     return (
       <button
@@ -847,6 +974,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
         <li key={id}>
           <div
             className="lyo-tree-row"
+            data-context-page={page.doc_id}
             data-active={page.doc_id === docId ? "true" : undefined}
             data-menu-open={
               ((popup?.kind === "page" || popup?.kind === "move") &&
@@ -999,11 +1127,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
       data-left={left ? "open" : "closed"}
       data-right={right ? "open" : "closed"}
     >
-      <header
-        className="lyo-top"
-        data-tauri-drag-region=""
-        data-scrolled={scrolled ? "true" : undefined}
-      >
+      <header className="lyo-top" data-scrolled={scrolled ? "true" : undefined}>
         <div className="lyo-nav-toggle">
           <button
             ref={leftToggleRef}
@@ -1169,6 +1293,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
                 {pinned.map((page) => (
                   <div
                     className="lyo-tree-row"
+                    data-context-page={page.doc_id}
                     data-active={page.doc_id === docId || undefined}
                     key={page.doc_id}
                   >
@@ -1250,6 +1375,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
                     onQueryPages={queryMentionPages}
                     onOutlineChange={setEditorOutline}
                     renderDiagram={diagramRenderer}
+                    showContextMenu={showContextMenu}
                     attachments={attachments}
                   />
                 </Suspense>
@@ -1794,76 +1920,22 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
                   {pageTitle(page)}
                 </MenuItem>
               ))}
-            {menuPage && popup.kind !== "move" && (
-              <>
-                {popup.kind === "page" ? (
-                  <MenuItem
-                    icon="page-plus"
-                    onSelect={() => {
-                      closePopup(true);
-                      safely(createPage(menuPage.doc_id));
-                    }}
-                  >
-                    新建子页面
-                  </MenuItem>
+            {menuPage &&
+              (popup.kind === "page" || popup.kind === "home-page") &&
+              pageMenuItems(menuPage, popup.kind, popup.anchor).map((item) =>
+                !("run" in item) ? (
+                  <MenuSeparator key={item.id} />
                 ) : (
                   <MenuItem
-                    icon="doc"
-                    onSelect={() => {
-                      closePopup(true);
-                      safely(openPage(menuPage.doc_id));
-                    }}
+                    key={item.id}
+                    icon={item.icon}
+                    danger={Boolean(item.danger)}
+                    onSelect={item.run}
                   >
-                    打开
+                    {item.label}
                   </MenuItem>
-                )}
-                <MenuItem
-                  icon={menuPage.pinned ? "pin-off" : "pin"}
-                  onSelect={() => {
-                    closePopup(true);
-                    safely(bridge.togglePin(menuPage.doc_id).then(refresh));
-                  }}
-                >
-                  {menuPage.pinned ? "取消置顶" : "置顶收藏"}
-                </MenuItem>
-                {popup.kind === "page" && (
-                  <>
-                    <MenuItem
-                      icon="edit"
-                      onSelect={() => {
-                        closePopup(true);
-                        safely(openPage(menuPage.doc_id, "select"));
-                      }}
-                    >
-                      重命名
-                    </MenuItem>
-                    <MenuItem
-                      icon="move"
-                      onSelect={() =>
-                        setPopup({
-                          kind: "move",
-                          id: menuPage.doc_id,
-                          anchor: popup.anchor,
-                        })
-                      }
-                    >
-                      移动到…
-                    </MenuItem>
-                  </>
-                )}
-                <MenuSeparator />
-                <MenuItem
-                  icon="trash"
-                  danger
-                  onSelect={() => {
-                    closePopup(true);
-                    safely(removePage(menuPage.doc_id));
-                  }}
-                >
-                  移入回收站
-                </MenuItem>
-              </>
-            )}
+                ),
+              )}
             {menuPage && popup.kind === "move" && (
               <>
                 <MenuItem
@@ -2085,7 +2157,7 @@ function WorkspaceMenu({
         if (event.key === "Escape" || (back && event.key === "ArrowLeft")) {
           event.preventDefault();
           event.stopPropagation();
-          if (back) back();
+          if (event.key === "ArrowLeft" && back) back();
           else close(true);
           return;
         }

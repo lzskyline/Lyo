@@ -196,7 +196,8 @@ export const tokens = {
   "size-menu-wide": "248px",
   "size-menu-max-h": "360px",
   "size-doc-tail": "240px",
-  "size-titlebar-inset": "80px"
+  "size-titlebar-inset": "80px",
+  "size-traffic-light-center": "18px"
 } as const;
 export const darkTokens = {
   "semantic-default-text": "#FFFFFF",

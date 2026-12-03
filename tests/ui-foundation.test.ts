@@ -385,7 +385,7 @@ describe("F-016 UI foundation", () => {
       const menu = rendered.host.querySelector('.lyo-popover[role="menu"]');
       expect(menu).not.toBeNull();
       expect(menu?.closest("ul.lyo-tree")).toBeNull();
-      expect(menu?.querySelectorAll('[role="menuitem"]')).toHaveLength(5);
+      expect(menu?.querySelectorAll('[role="menuitem"]')).toHaveLength(6);
       expect(menu?.querySelector('[role="separator"]')).not.toBeNull();
       const first = menu?.querySelector<HTMLButtonElement>('[role="menuitem"]');
       first?.focus();
@@ -575,7 +575,7 @@ describe("F-019 native shell", () => {
         new Set([
           sample(0, 0),
           sample(size / 4, size / 2),
-          sample(size / 2, size / 2),
+          sample(Math.floor(size * 0.41), size / 2),
         ]).size,
       ).toBe(3);
       expect(png.equals(rendered.asPng())).toBe(true);
@@ -675,9 +675,10 @@ describe("F-019 native shell", () => {
         "置顶收藏",
         "重命名",
         "移动到…",
+        "复制链接",
         "移入回收站",
       ]);
-      expect(commands[4]?.dataset.tone).toBe("danger");
+      expect(commands[5]?.dataset.tone).toBe("danger");
       await ui.click(ui.select('[role="menu"] button:nth-of-type(4)'));
       expect(ui.select('select[aria-label="移动到"] option').textContent).toBe(
         "顶层（我的页面）",
@@ -863,6 +864,115 @@ describe("F-019 native shell", () => {
       ).toBe("true");
       await ui.click(ui.select('[role="menu"] button:last-child'));
       expect(ui.select("dialog[open] h2").textContent).toBe("导入与导出");
+    } finally {
+      await act(async () => ui.root.unmount());
+      ui.window.close();
+    }
+  });
+});
+
+describe("F-022 native chrome", () => {
+  it("AC-022-01 aligns the token-backed brand center with the AppKit traffic light and uses one L", async () => {
+    const config = JSON.parse(read("apps/lyo-app/src-tauri/tauri.conf.json"));
+    const center = Number.parseFloat(tokens["size-traffic-light-center"]);
+    // Wry places the 14pt close button in a container resized to y + 14pt.
+    // The button's 9pt bottom inset puts its center 2pt above that configured y.
+    expect(center).toBe(config.app.windows[0].trafficLightPosition.y - 2);
+    expect(css).toMatch(
+      /\.lyo-left__head\s*\{[^}]*align-items: center;[^}]*block-size: calc\(var\(--lyo-size-traffic-light-center\) \* 2\);/,
+    );
+    const ui = await renderWorkspace();
+    try {
+      const mark = ui.select(".lyo-brand-mark");
+      expect(mark.getAttribute("viewBox")).toBe("0 0 20 20");
+      const [glyph] = mark.querySelectorAll("path");
+      expect(mark.querySelectorAll("path")).toHaveLength(1);
+      expect(glyph.getAttribute("fill")).toBe("var(--lyo-fg-on-accent)");
+      expect(glyph.getAttribute("d")).toMatch(/V12h3/);
+    } finally {
+      await act(async () => ui.root.unmount());
+      ui.window.close();
+    }
+  });
+
+  it("AC-022-02 renders the matching single white L onto all three PNG sizes", () => {
+    const iconRoot = join(root, "apps/lyo-app/src-tauri/icons");
+    const svg = readFileSync(join(iconRoot, "source/lyo-icon.svg"), "utf8");
+    const { window } = new JSDOM(svg, { contentType: "image/svg+xml" });
+    try {
+      const document = window.document;
+      expect(document.querySelectorAll("linearGradient")).toHaveLength(1);
+      expect(document.querySelector("rect")?.getAttribute("fill")).toBe(
+        "url(#bg)",
+      );
+      const paths = document.querySelectorAll("path");
+      expect(paths).toHaveLength(1);
+      expect(paths[0].getAttribute("fill")).toBe("#FFFFFF");
+
+      const resvg = new (createRequire(import.meta.url)(
+        "@resvg/resvg-js",
+      ).Resvg)(svg, {
+        fitTo: { mode: "width", value: 32 },
+      });
+      expect(resvg.render().asPng()).toEqual(
+        readFileSync(join(iconRoot, "32x32.png")),
+      );
+      for (const [name, size] of [
+        ["icon.png", 1024],
+        ["128x128.png", 128],
+        ["32x32.png", 32],
+      ] as const) {
+        const png = readFileSync(join(iconRoot, name));
+        expect(png.toString("ascii", 12, 16)).toBe("IHDR");
+        expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([
+          size,
+          size,
+        ]);
+      }
+    } finally {
+      window.close();
+    }
+  });
+
+  it("AC-022-06 keeps workspace popovers visible after editor CSS loads and dismisses them by click or Escape", async () => {
+    const ui = await renderWorkspace();
+    try {
+      const style = ui.window.document.createElement("style");
+      const hidesMenu = (source: string) =>
+        source.match(/([^{}]+)\{[^{}]*visibility: hidden;[^{}]*\}/g) ?? [];
+      // JSDOM omits some modern blocks from the full stylesheet. Load the
+      // editor's visibility rules after the shell, as the lazy chunk does.
+      style.textContent = hidesMenu(editorCss)
+        .filter((rule) => rule.includes(".lyo-menu"))
+        .join("\n");
+      ui.window.document.head.append(style);
+      const tools = ui.select<HTMLButtonElement>(
+        '.lyo-tools button[aria-haspopup="menu"]',
+      );
+      const row = ui.select<HTMLButtonElement>(".lyo-tree-menu");
+      for (const anchor of [tools, row]) {
+        expect(anchor.closest("[data-tauri-drag-region]")).toBeNull();
+        const query = () =>
+          ui.host.querySelector<HTMLElement>(".lyo-layer .lyo-page-actions");
+        await ui.click(anchor);
+        const menu = query();
+        if (!menu) throw new Error("Workspace menu did not open");
+        expect(ui.window.getComputedStyle(menu).visibility).toBe("visible");
+        expect(menu.style.left).not.toBe("");
+        expect(menu.contains(ui.window.document.activeElement)).toBe(true);
+        await ui.key(ui.window.document.activeElement ?? menu, "Escape");
+        expect(query()).toBeNull();
+        await ui.click(anchor);
+        await ui.click(anchor);
+        expect(query()).toBeNull();
+        await ui.click(anchor);
+        await act(async () => {
+          ui.select(".lyo-status").dispatchEvent(
+            new ui.window.MouseEvent("pointerdown", { bubbles: true }),
+          );
+        });
+        expect(query()).toBeNull();
+      }
     } finally {
       await act(async () => ui.root.unmount());
       ui.window.close();

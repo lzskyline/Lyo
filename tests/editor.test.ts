@@ -7,6 +7,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "../apps/lyo-app/node_modules/react";
 import { createRoot } from "../apps/lyo-app/node_modules/react-dom/client";
 import { GapCursor } from "../packages/editor/node_modules/prosemirror-gapcursor";
+import {
+  DOMParser,
+  DOMSerializer,
+} from "../packages/editor/node_modules/prosemirror-model";
 import { NodeSelection } from "../packages/editor/node_modules/prosemirror-state";
 import { EditorView } from "../packages/editor/node_modules/prosemirror-view";
 import {
@@ -128,10 +132,42 @@ describe("F-005 AC-005-02 markdown", () => {
 
 // AC-005-03: deterministic data-driven key matrix.
 describe("F-005 AC-005-03 key matrix", () => {
-  it("contains and executes every fixture case", () => {
+  it("contains and executes every fixture case", async () => {
     const cases = readKeyMatrix();
-    expect(cases).toHaveLength(27);
+    expect(cases).toHaveLength(29);
     for (const testCase of cases) {
+      if (testCase.expected.focus) {
+        const mounted = mountLyoEditor({
+          docId: testCase.id,
+          initialSnapshot: testCase.doc.toJSON(),
+        });
+        await hydrate();
+        const view = mounted.view();
+        const summary = view.dom.querySelector<HTMLInputElement>(
+          ".lyo-toggle__summary",
+        );
+        if (!summary) throw new Error("Missing toggle summary");
+        const target =
+          testCase.expected.focus === "summary" ? view.dom : summary;
+        const doc = view.state.doc;
+        act(() => {
+          target.focus();
+          target.dispatchEvent(
+            new KeyboardEvent("keydown", {
+              key: testCase.key,
+              bubbles: true,
+              cancelable: true,
+            }),
+          );
+        });
+        expect(document.activeElement, testCase.id).toBe(
+          testCase.expected.focus === "summary" ? summary : view.dom,
+        );
+        expect(!view.state.doc.eq(doc), testCase.id).toBe(
+          testCase.expected.changed,
+        );
+        continue;
+      }
       let state = EditorState.create({
         schema: editorSchema,
         doc: testCase.doc,
@@ -1679,5 +1715,225 @@ describe("F-021 attachment cards", () => {
       await vi.waitFor(() => expect(card.dataset.state).toBe("available"));
     });
     expect(view.state.doc.firstChild?.attrs.name).toBe("正常.md");
+  });
+});
+
+describe("F-022 Markdown and toggle", () => {
+  function domText(view: EditorView, text: string, meta?: string) {
+    view.dom.dispatchEvent(
+      new InputEvent("beforeinput", {
+        bubbles: true,
+        inputType: "insertText",
+        data: text,
+      }),
+    );
+    const tr = view.state.tr.insertText(text);
+    if (meta) tr.setMeta(meta, true);
+    view.dispatch(tr);
+  }
+
+  it.each(["> ", "》 ", "＞ ", ">　", "》　", "＞　", ">\u00a0"])(
+    "AC-022-03 creates a quote for %j",
+    (marker) => {
+      const view = mountView();
+      typeText(view, marker);
+      expect(view.state.doc.firstChild?.type.name).toBe("blockquote");
+      expect(view.state.doc.textContent).toBe("");
+    },
+  );
+
+  it.each([
+    ["#　", "heading"],
+    ["-　", "bullet_list"],
+    ["2.　", "ordered_list"],
+    ["[x]　", "task_list"],
+    ["```rust　", "code_block"],
+    ["$$　", "math_block"],
+  ])("AC-022-03 accepts full-width spaces in %s", (marker, type) => {
+    const view = mountView();
+    typeText(view, marker);
+    expect(view.state.doc.firstChild?.type.name).toBe(type);
+  });
+
+  it("AC-022-04 converts local DOM transactions and reverses one conversion with Backspace", () => {
+    const view = mountView(paragraphs(">"));
+    select(view, 2);
+    domText(view, " ");
+    expect(view.state.doc.firstChild?.type.name).toBe("blockquote");
+    expect(press(view, "Backspace").defaultPrevented).toBe(true);
+    expect(view.state.doc.firstChild?.type.name).toBe("paragraph");
+    expect(view.state.doc.textContent).toBe("> ");
+
+    const inline = mountView(paragraphs("**加粗*"));
+    select(inline, 6);
+    domText(inline, "*");
+    expect(inline.state.doc.firstChild?.firstChild?.marks[0]?.type.name).toBe(
+      "bold",
+    );
+    expect(press(inline, "Backspace").defaultPrevented).toBe(true);
+    expect(inline.state.doc.textContent).toBe("**加粗**");
+  });
+
+  it.each([
+    ["》　正文", "blockquote"],
+    ["**中文**", "paragraph"],
+  ])(
+    "AC-022-04 applies committed IME input in the same microtask checkpoint for %s",
+    async (text, type) => {
+      const view = mountView();
+      view.dom.dispatchEvent(
+        new CompositionEvent("compositionstart", { bubbles: true }),
+      );
+      domText(view, text);
+      expect(view.state.doc.firstChild?.type.name).toBe("paragraph");
+      expect(view.state.doc.textContent).toBe(text);
+      view.dom.dispatchEvent(
+        new CompositionEvent("compositionend", { bubbles: true }),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+      const result = view.state.doc.firstChild;
+      expect(result?.type.name).toBe(type);
+      expect(result?.textContent).toBe(type === "paragraph" ? "中文" : "正文");
+      if (type === "paragraph")
+        expect(result?.firstChild?.marks[0]?.type.name).toBe("bold");
+    },
+  );
+
+  it("AC-022-04 limits fallback to typing and leaves code and paste literal", () => {
+    const view = mountView(parseMarkdown("```\n\n```"));
+    typeText(view, "**literal**");
+    domText(view, " > ");
+    expect(view.state.doc.firstChild?.type.name).toBe("code_block");
+    expect(view.state.doc.textContent).toBe("**literal** > ");
+
+    const pasted = mountView();
+    domText(pasted, "> ", "paste");
+    expect(pasted.state.doc.firstChild?.type.name).toBe("paragraph");
+
+    const imported = mountView();
+    imported.dispatch(imported.state.tr.insertText("> "));
+    expect(imported.state.doc.firstChild?.type.name).toBe("paragraph");
+  });
+
+  it("AC-022-05 inserts and edits a toggle, moves focus and undoes the disclosure", async () => {
+    const mounted = mountLyoEditor({ docId: "toggle" });
+    await hydrate();
+    const view = mounted.view();
+    act(() => {
+      typeText(view, "/toggle");
+      press(view, "Enter");
+    });
+    const toggle = view.dom.querySelector<HTMLDivElement>(
+      'div[data-type="toggle"]',
+    );
+    const summary = toggle?.querySelector<HTMLInputElement>("input");
+    const button = toggle?.querySelector<HTMLButtonElement>("button");
+    const body = toggle?.querySelector<HTMLElement>("[data-toggle-body]");
+    if (!toggle || !summary || !button || !body)
+      throw new Error("Toggle controls missing");
+    expect(view.dom.querySelector("details")).toBeNull();
+    expect(summary.placeholder).toBe("折叠标题");
+    expect(document.activeElement).toBe(summary);
+    act(() => {
+      summary.value = "标题";
+      summary.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    });
+    expect(view.state.doc.firstChild?.attrs.summary).toBe("标题");
+    act(() => button.click());
+    expect(body.hidden).toBe(true);
+    expect(view.state.selection).toBeInstanceOf(NodeSelection);
+    act(() => {
+      press(view, "z", { metaKey: true });
+    });
+    expect(view.state.doc.firstChild?.attrs.open).toBe(true);
+    expect(body.hidden).toBe(false);
+
+    act(() => {
+      summary.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(document.activeElement).toBe(view.dom);
+    expect(view.state.selection.$from.parent.type.name).toBe("paragraph");
+    act(() => {
+      press(view, "Backspace");
+    });
+    expect(document.activeElement).toBe(summary);
+    expect(view.state.doc.firstChild?.type.name).toBe("toggle");
+
+    act(() => {
+      view.dispatch(
+        view.state.tr.setSelection(NodeSelection.create(view.state.doc, 0)),
+      );
+      press(view, "Delete");
+    });
+    expect(view.state.doc.firstChild?.type.name).toBe("paragraph");
+  });
+
+  it("AC-022-05 parses legacy and editable toggle DOM and serializes an accessible summary", () => {
+    const dom = document.createElement("div");
+    dom.innerHTML =
+      '<details data-type="toggle" data-summary="旧标题" open><p>旧正文</p></details><div data-type="toggle" data-summary="新标题" data-open="false"><div data-toggle-body><p>新正文</p></div></div>';
+    const parsed = DOMParser.fromSchema(editorSchema).parse(dom);
+    expect(parsed.child(0).attrs).toMatchObject({
+      open: true,
+      summary: "旧标题",
+    });
+    expect(parsed.child(1).attrs).toMatchObject({
+      open: false,
+      summary: "新标题",
+    });
+    const html = document.createElement("div");
+    html.append(
+      DOMSerializer.fromSchema(editorSchema).serializeFragment(parsed.content),
+    );
+    expect(html.querySelector("details > summary")?.textContent).toBe("旧标题");
+    expect(DOMParser.fromSchema(editorSchema).parse(html).eq(parsed)).toBe(
+      true,
+    );
+  });
+
+  it("AC-022-07 routes editor selection formats and block conversion through the bridge", async () => {
+    const showContextMenu = vi
+      .fn<NonNullable<LyoEditorProps["showContextMenu"]>>()
+      .mockResolvedValue("bold");
+    const mounted = mountLyoEditor({ docId: "editor-menu", showContextMenu });
+    await hydrate();
+    const view = mounted.view();
+    await act(async () => {
+      typeText(view, "选中文本");
+      select(view, 1, 5);
+      const event = new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        clientX: 20,
+        clientY: 30,
+      });
+      view.dom.querySelector("p")?.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
+    });
+    expect(showContextMenu).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({ label: "剪切", enabled: true }),
+        expect.objectContaining({ label: "粘贴" }),
+        expect.objectContaining({ label: "加粗" }),
+        expect.objectContaining({
+          label: "转换为",
+          submenu: expect.arrayContaining([
+            expect.objectContaining({ label: "引用" }),
+          ]),
+        }),
+        expect.objectContaining({ label: "删除块" }),
+      ]),
+      { x: 20, y: 30 },
+    );
+    expect(view.state.doc.firstChild?.firstChild?.marks[0]?.type.name).toBe(
+      "bold",
+    );
   });
 });

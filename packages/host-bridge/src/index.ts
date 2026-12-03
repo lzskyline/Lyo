@@ -43,7 +43,74 @@ export type UpdateOrigin = "local" | "vps" | "koofr" | "import" | "restore";
 export const MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024;
 export const ATTACHMENT_TOO_LARGE = "附件超过 50 MB 上限";
 
+export type ClipboardMenuAction = "cut" | "copy" | "paste";
+
+export type ContextMenuItem = {
+  id: string;
+  label: string;
+  accelerator?: string;
+  enabled?: boolean;
+  checked?: boolean;
+  separator?: boolean;
+  clipboardAction?: ClipboardMenuAction;
+  submenu?: ContextMenuItem[];
+};
+
+export type ShowContextMenu = (
+  items: ContextMenuItem[],
+  at: { x: number; y: number },
+) => Promise<string | null>;
+
+export const clipboardMenuItems = [
+  {
+    id: "cut",
+    label: "剪切",
+    accelerator: "CmdOrCtrl+X",
+    clipboardAction: "cut",
+  },
+  {
+    id: "copy",
+    label: "复制",
+    accelerator: "CmdOrCtrl+C",
+    clipboardAction: "copy",
+  },
+  {
+    id: "paste",
+    label: "粘贴",
+    accelerator: "CmdOrCtrl+V",
+    clipboardAction: "paste",
+  },
+  { id: "selectAll", label: "全选", accelerator: "CmdOrCtrl+A" },
+] satisfies ContextMenuItem[];
+
+// Native edit menu items send their clipboard event directly to the focused
+// control. DOM menus return the action for the caller to execute.
+export async function chooseContextMenuAction(
+  show: ShowContextMenu,
+  items: ContextMenuItem[],
+  at: { x: number; y: number },
+  target: HTMLElement,
+): Promise<string | null> {
+  const completed = new Set<string>();
+  const onClipboard = (event: Event) => {
+    const item = items.find(
+      ({ clipboardAction }) => clipboardAction === event.type,
+    );
+    if (item) completed.add(item.id);
+  };
+  const events = ["cut", "copy", "paste"] as const;
+  for (const event of events) target.addEventListener(event, onClipboard, true);
+  try {
+    const selected = await show(items, at);
+    return selected && !completed.has(selected) ? selected : null;
+  } finally {
+    for (const event of events)
+      target.removeEventListener(event, onClipboard, true);
+  }
+}
+
 export interface LyoHostBridge {
+  showContextMenu: ShowContextMenu;
   defaultExportDir(): Promise<string>;
   exportMarkdown(
     docId: string | null,
@@ -144,6 +211,7 @@ type AttachmentCommands = {
 
 type StructuredCommand = Exclude<
   keyof LyoHostBridge,
+  | "showContextMenu"
   | "loadDocumentSnapshotBytes"
   | "applyDocumentUpdateBytes"
   | "putAttachment"
@@ -170,6 +238,7 @@ export class TauriHostBridge implements LyoHostBridge {
   constructor(
     private readonly bindings: CommandBindings,
     private readonly invoke: RawInvoke,
+    readonly showContextMenu: ShowContextMenu = async () => null,
   ) {}
   defaultExportDir() {
     return this.bindings.defaultExportDir();

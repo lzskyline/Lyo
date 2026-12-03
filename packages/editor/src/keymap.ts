@@ -10,8 +10,9 @@ import {
 } from "prosemirror-state";
 import { canJoin, canSplit } from "prosemirror-transform";
 import fixtureTextSource from "../../../tests/fixtures/editor/keymatrix.yaml?raw";
-import { applyMarkdownBlockOnEnter } from "./inputRules";
+import { applyMarkdownBlockOnEnter, undoMarkdownInput } from "./inputRules";
 import { editorSchema } from "./schema";
+import { returnToToggleSummary } from "./toggleView";
 
 export type EditorKey =
   | "Enter"
@@ -28,6 +29,7 @@ export type KeyMatrixExpected = {
   listExit?: boolean;
   indent?: number;
   changed?: boolean;
+  focus?: "summary" | "body";
 };
 export type KeyMatrixCase = {
   id: string;
@@ -90,6 +92,11 @@ function parseFixture(source: string): FixtureCase[] {
         else if (field === "listExit") parsed.listExit = Boolean(scalar);
         else if (field === "indent") parsed.indent = Number(scalar);
         else if (field === "changed") parsed.changed = Boolean(scalar);
+        else if (
+          field === "focus" &&
+          (scalar === "summary" || scalar === "body")
+        )
+          parsed.focus = scalar;
       }
       current.expected = parsed;
     } else if (["key", "block", "position"].includes(key))
@@ -524,7 +531,24 @@ export function createEditorKeymap(): Plugin {
           return false;
         const mod = event.metaKey || event.ctrlKey;
         if (mod && !["Enter", "a"].includes(event.key)) return false;
+        const selection = view.state.selection;
+        if (
+          view.editable &&
+          !mod &&
+          !event.shiftKey &&
+          (event.key === "Delete" || event.key === "Backspace") &&
+          selection instanceof NodeSelection &&
+          selection.node.type.name === "toggle"
+        ) {
+          view.dispatch(view.state.tr.deleteSelection().scrollIntoView());
+          return true;
+        }
         const key = `${mod ? "Mod-" : ""}${event.shiftKey ? "Shift-" : ""}${event.key}`;
+        if (
+          key === "Backspace" &&
+          (undoMarkdownInput(view) || returnToToggleSummary(view))
+        )
+          return true;
         let handled = false;
         const accepted = runKeyAction(key, view.state, (tr) => {
           handled = true;

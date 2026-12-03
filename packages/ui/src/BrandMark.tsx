@@ -19,12 +19,7 @@ export function BrandMark() {
       </defs>
       <rect width="20" height="20" rx="4.5" fill={`url(#${gradient})`} />
       <path
-        d="M7 4.5h4.5L14 7v7.5a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1Z"
-        fill="var(--lyo-fg-on-accent)"
-        opacity=".32"
-      />
-      <path
-        d="M8 7.5a1 1 0 0 1 2 0v4h2a1 1 0 0 1 0 2H9a1 1 0 0 1-1-1Z"
+        d="M8 5a1.5 1.5 0 0 1 1.5 1.5V12h3a1.5 1.5 0 0 1 0 3H8a1.5 1.5 0 0 1-1.5-1.5v-7A1.5 1.5 0 0 1 8 5Z"
         fill="var(--lyo-fg-on-accent)"
       />
     </svg>

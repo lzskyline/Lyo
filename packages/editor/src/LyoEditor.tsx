@@ -3,7 +3,11 @@
 
 import {
   ATTACHMENT_TOO_LARGE,
+  type ContextMenuItem,
+  chooseContextMenuAction,
+  clipboardMenuItems,
   MAX_ATTACHMENT_BYTES,
+  type ShowContextMenu,
 } from "@lyo/host-bridge/src/index";
 import {
   type LoroDocType,
@@ -110,6 +114,7 @@ import {
   toggleHeaderColumn,
   toggleHeaderRow,
 } from "./tables";
+import { focusToggleSummary, toggleView } from "./toggleView";
 import "./editor.css";
 
 export type EditorWidthMode = "standard" | "wide";
@@ -140,6 +145,7 @@ export type LyoEditorProps = {
   onQueryPages?: PageQuery;
   onOutlineChange?: (outline: EditorHeading[]) => void;
   attachments?: AttachmentActions;
+  showContextMenu?: ShowContextMenu;
   renderDiagramSlot?: (node: ProseMirrorNode) => ReactNode;
   renderDiagram?: (
     request: DiagramRenderRequest,
@@ -827,6 +833,7 @@ export function LyoEditor({
   onQueryPages,
   onOutlineChange,
   attachments,
+  showContextMenu,
   renderDiagramSlot,
   renderDiagram,
 }: LyoEditorProps) {
@@ -840,6 +847,7 @@ export function LyoEditor({
     onOutlineChange,
     onQueryPages,
     attachments,
+    showContextMenu,
     renderDiagramSlot,
     renderDiagram,
     readOnly,
@@ -849,6 +857,7 @@ export function LyoEditor({
     onOutlineChange,
     onQueryPages,
     attachments,
+    showContextMenu,
     renderDiagramSlot,
     renderDiagram,
     readOnly,
@@ -883,7 +892,6 @@ export function LyoEditor({
   >(undefined);
   const [pages, setPages] = useState<PageResult[]>([]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: A new page owns a new local peer even if its snapshot is unchanged.
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
@@ -1056,6 +1064,131 @@ export function LyoEditor({
         return false;
       },
       handleDOMEvents: {
+        contextmenu(view, event) {
+          const show = callbacks.current.showContextMenu;
+          if (
+            !show ||
+            !(event.target instanceof Element) ||
+            event.target.closest(
+              "input, textarea, button, select, [contenteditable=false]",
+            )
+          )
+            return false;
+          event.preventDefault();
+          const block = event.target.closest(".ProseMirror > *");
+          if (!block) return true;
+          const original = view.state;
+          const position = posAtCoords(view, event.clientX, event.clientY);
+          if (
+            position !== null &&
+            (original.selection.empty ||
+              position < original.selection.from ||
+              position > original.selection.to)
+          ) {
+            view.dispatch(
+              original.tr.setSelection(
+                TextSelection.near(original.doc.resolve(position)),
+              ),
+            );
+          }
+          const state = view.state;
+          const hasSelection = !state.selection.empty;
+          const index = Array.from(view.dom.children).indexOf(block);
+          const node = state.doc.maybeChild(index);
+          const items: ContextMenuItem[] = clipboardMenuItems.map((item) => ({
+            ...item,
+            enabled:
+              item.id === "selectAll" ||
+              (item.id === "paste"
+                ? view.editable
+                : hasSelection && (item.id === "copy" || view.editable)),
+          }));
+          if (
+            hasSelection &&
+            view.editable &&
+            !state.selection.$from.parent.type.spec.code
+          ) {
+            items.push(
+              { id: "format-separator", label: "", separator: true },
+              { id: "bold", label: "加粗", checked: markActive(view, "bold") },
+              {
+                id: "code",
+                label: "行内代码",
+                checked: markActive(view, "code"),
+              },
+              { id: "link", label: "链接", checked: markActive(view, "link") },
+            );
+          }
+          const conversions = conversionOptions.slice(0, -1);
+          if (node) {
+            items.push({ id: "block-separator", label: "", separator: true });
+            if (
+              view.editable &&
+              conversions.some(({ type }) => type === node.type.name)
+            )
+              items.push({
+                id: "convert",
+                label: "转换为",
+                submenu: conversions.map((option, i) => ({
+                  id: `convert-${i}`,
+                  label:
+                    (
+                      {
+                        paragraph: "正文",
+                        bullet_list: "无序列表",
+                        ordered_list: "有序列表",
+                      } as Record<string, string>
+                    )[option.type] ?? option.label,
+                })),
+              });
+            items.push({ id: "copy-block", label: "复制块链接" });
+            if (view.editable)
+              items.push({ id: "delete-block", label: "删除块" });
+          }
+          view.focus();
+          void chooseContextMenuAction(
+            show,
+            items,
+            { x: event.clientX, y: event.clientY },
+            view.dom,
+          )
+            .then((id) => {
+              if (!id || view.isDestroyed || view.state.doc !== state.doc)
+                return;
+              view.focus();
+              if (clipboardMenuItems.some((item) => item.id === id)) {
+                if (id === "selectAll" || id === "copy" || view.editable)
+                  document.execCommand?.(id);
+              } else if (id === "copy-block") {
+                return navigator.clipboard?.writeText(
+                  copyBlockLink(state, index, docId),
+                );
+              } else if (view.editable) {
+                if (id === "bold" || id === "code") toggleMark(view, id);
+                else if (id === "link") {
+                  if (markActive(view, "link")) linkMark(view);
+                  else setLinkEditor("");
+                } else {
+                  const option = id.startsWith("convert-")
+                    ? conversions[Number(id.slice(8))]
+                    : undefined;
+                  const tr = option
+                    ? convertBlockTransaction(
+                        view.state,
+                        index,
+                        option.type,
+                        option.attrs,
+                      )
+                    : id === "delete-block"
+                      ? deleteBlockTransaction(view.state, index)
+                      : undefined;
+                  if (tr?.docChanged) view.dispatch(tr);
+                }
+              }
+            })
+            .catch(() => {});
+          return true;
+        },
         drop(view, event) {
           if (!event.dataTransfer?.files.length) return false;
           if (
@@ -1100,7 +1233,9 @@ export function LyoEditor({
         const plainText = clipboard.getData("text/plain");
         if (view.state.selection.$from.parent.type.spec.code && plainText) {
           view.dispatch(
-            view.state.tr.insertText(plainText.replace(/\r\n?/g, "\n")),
+            view.state.tr
+              .insertText(plainText.replace(/\r\n?/g, "\n"))
+              .setMeta("uiEvent", "paste"),
           );
           return true;
         }
@@ -1111,7 +1246,11 @@ export function LyoEditor({
           },
           schema,
         );
-        view.dispatch(view.state.tr.replaceSelection(result.slice));
+        view.dispatch(
+          view.state.tr
+            .replaceSelection(result.slice)
+            .setMeta("uiEvent", "paste"),
+        );
         return true;
       },
       nodeViews: {
@@ -1127,6 +1266,7 @@ export function LyoEditor({
           return attachment;
         },
         task_item: taskItemView,
+        toggle: toggleView,
         code_block: codeBlockView,
         diagram(node, view, getPos) {
           const slot = callbacks.current.renderDiagramSlot;
@@ -1185,6 +1325,8 @@ export function LyoEditor({
               session.doc.export({ mode: "update" }),
             );
         }
+        const toggleAt: unknown = transaction.getMeta("focusToggleAt");
+        if (typeof toggleAt === "number") focusToggleSummary(view, toggleAt);
         const chooseAt: unknown = transaction.getMeta("chooseAttachmentAt");
         if (typeof chooseAt === "number") {
           const dom = view.nodeDOM(chooseAt);
@@ -1248,6 +1390,11 @@ export function LyoEditor({
 
   useEffect(() => {
     viewRef.current?.setProps({ editable: () => !readOnly });
+    hostRef.current
+      ?.querySelectorAll<HTMLInputElement>(".lyo-toggle__summary")
+      .forEach((summary) => {
+        summary.readOnly = readOnly;
+      });
     hostRef.current
       ?.querySelectorAll<HTMLInputElement>('li[data-type="task-item"] > input')
       .forEach((checkbox) => {
@@ -1317,8 +1464,8 @@ export function LyoEditor({
     const view = viewRef.current;
     if (!view?.editable || editorMenuTrigger(view.state)?.kind !== "slash")
       return;
-    if (executeSlashCommand(view.state, (tr) => view.dispatch(tr), label))
-      view.focus();
+    view.focus();
+    executeSlashCommand(view.state, (tr) => view.dispatch(tr), label);
   };
 
   const currentView = viewRef.current;
@@ -1355,6 +1502,9 @@ export function LyoEditor({
   const tableView = currentView;
   const blockIndex = menuIndex ?? selectedBlockIndex(currentView?.state);
   const blockNode = currentView?.state.doc.maybeChild(blockIndex);
+  const toggleHandle =
+    currentView?.state.doc.maybeChild(hoveredBlock.current ?? blockIndex)?.type
+      .name === "toggle";
   const convertible = Boolean(
     blockNode &&
       conversionOptions.some((option) => option.type === blockNode.type.name),
@@ -1716,6 +1866,17 @@ export function LyoEditor({
     if (menu) blockMenu.current?.focus({ preventScroll: true });
   }, [menu]);
 
+  const selectToggleBlock = (index: number) => {
+    const view = viewRef.current;
+    if (view?.state.doc.maybeChild(index)?.type.name !== "toggle") return;
+    let pos = 0;
+    for (let i = 0; i < index; i++) pos += view.state.doc.child(i).nodeSize;
+    const selection = NodeSelection.create(view.state.doc, pos);
+    if (!selection.eq(view.state.selection))
+      view.dispatch(view.state.tr.setSelection(selection));
+    return { view, selection };
+  };
+
   const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     const view = viewRef.current;
     if (!view || readOnly || composing || trigger || menu) return;
@@ -2068,17 +2229,46 @@ export function LyoEditor({
             <button
               className="lyo-editor__block-handle"
               type="button"
-              onMouseDown={(event) => event.preventDefault()}
+              onMouseDown={(event) => {
+                if (!toggleHandle) event.preventDefault();
+              }}
               ref={gutterButton}
               aria-haspopup="menu"
               aria-expanded={menu}
+              draggable={toggleHandle}
+              onDragStart={(event) => {
+                const index =
+                  hoveredBlock.current ??
+                  selectedBlockIndex(viewRef.current?.state);
+                const target = selectToggleBlock(index);
+                if (!target) {
+                  event.preventDefault();
+                  return;
+                }
+                const { view, selection } = target;
+                const { dom, text, slice } = view.serializeForClipboard(
+                  selection.content(),
+                );
+                event.dataTransfer.setData("text/html", dom.innerHTML);
+                event.dataTransfer.setData("text/plain", text);
+                event.dataTransfer.effectAllowed = "copyMove";
+                view.dragging = { slice, move: !event.altKey };
+              }}
+              onDragEnd={() => {
+                const view = viewRef.current;
+                if (view) view.dragging = null;
+              }}
               onClick={() => {
-                if (menu) closeBlockMenu();
-                else
-                  setMenuIndex(
-                    hoveredBlock.current ??
-                      selectedBlockIndex(viewRef.current?.state),
-                  );
+                if (menu) {
+                  closeBlockMenu();
+                  viewRef.current?.focus();
+                  return;
+                }
+                const index =
+                  hoveredBlock.current ??
+                  selectedBlockIndex(viewRef.current?.state);
+                selectToggleBlock(index);
+                setMenuIndex(index);
               }}
               aria-label="块操作"
             >

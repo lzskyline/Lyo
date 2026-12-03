@@ -1,10 +1,13 @@
+import { loroSyncPluginKey } from "loro-prosemirror";
 import type { Node as ProseMirrorNode, Schema } from "prosemirror-model";
 import {
   type EditorState,
   Plugin,
+  PluginKey,
   TextSelection,
   type Transaction,
 } from "prosemirror-state";
+import { ReplaceStep, type Step } from "prosemirror-transform";
 import type { EditorView } from "prosemirror-view";
 import { normalizeMarkdownPaste } from "./markdownPaste";
 import { editorSchema, parseDocumentJson } from "./schema";
@@ -15,7 +18,7 @@ export type MarkdownRule = {
   kind: "block" | "inline";
 };
 
-const TASK_PREFIX = /^(?:[-*–—]\s+)?\[[ xX]?\] /;
+const TASK_PREFIX = /^(?:[-*–—][ \u00a0　]+)?\[[ \u00a0　xX]?\][ \u00a0　]/;
 const INLINE_RULES = [
   { name: "bold", pattern: /\*\*([^*]+)\*\*$/, mark: "bold" },
   { name: "italic", pattern: /(?:^|[^*])(\*([^*]+)\*)$/, mark: "italic" },
@@ -25,18 +28,18 @@ const INLINE_RULES = [
   { name: "math", pattern: /\$([^$]+)\$$/, mark: "math_inline" },
 ];
 const BLOCK_RULES: MarkdownRule[] = [
-  { name: "heading", pattern: /^#{1,4} $/, kind: "block" },
-  { name: "bullet", pattern: /^[-*–—] $/, kind: "block" },
-  { name: "ordered", pattern: /^\d+\. $/, kind: "block" },
+  { name: "heading", pattern: /^#{1,4}[ \u00a0　]$/, kind: "block" },
+  { name: "bullet", pattern: /^[-*–—][ \u00a0　]$/, kind: "block" },
+  { name: "ordered", pattern: /^\d+\.[ \u00a0　]$/, kind: "block" },
   {
     name: "task",
     pattern: new RegExp(`${TASK_PREFIX.source}$`),
     kind: "block",
   },
-  { name: "blockquote", pattern: /^> $/, kind: "block" },
-  { name: "horizontal_rule", pattern: /^--- ?$/, kind: "block" },
-  { name: "fence", pattern: /^```[\w-]* $/, kind: "block" },
-  { name: "math_block", pattern: /^\$\$ $/, kind: "block" },
+  { name: "blockquote", pattern: /^[>》＞][ \u00a0　]$/, kind: "block" },
+  { name: "horizontal_rule", pattern: /^---[ \u00a0　]?$/, kind: "block" },
+  { name: "fence", pattern: /^```[\w-]*[ \u00a0　]$/, kind: "block" },
+  { name: "math_block", pattern: /^\$\$[ \u00a0　]$/, kind: "block" },
 ];
 
 export function markdownInputRules(): MarkdownRule[] {
@@ -280,69 +283,217 @@ export function parseMarkdown(
   );
 }
 
+type InputRuleUndo = {
+  steps: Step[];
+  cursor: number;
+  marks: EditorState["storedMarks"];
+};
+const markdownKey = new PluginKey<InputRuleUndo | null>("lyo-markdown");
+
+export function undoMarkdownInput(view: EditorView): boolean {
+  const undo = markdownKey.getState(view.state);
+  if (!undo) return false;
+  const tr = view.state.tr;
+  for (const step of undo.steps) tr.step(step);
+  view.dispatch(
+    tr
+      .setSelection(TextSelection.create(tr.doc, undo.cursor))
+      .setStoredMarks(undo.marks),
+  );
+  return true;
+}
+
+function convertInput(tr: Transaction, allowCommittedPrefix = false): boolean {
+  const { $from, empty } = tr.selection;
+  if (!empty || !$from.parent.isTextblock || $from.parent.type.spec.code)
+    return false;
+
+  const candidate = tr.doc.textBetween($from.start(), $from.pos, "\0", "\0");
+  // An IME may commit a block marker and its body in the same operation.
+  const prefix = allowCommittedPrefix
+    ? (TASK_PREFIX.exec(candidate)?.[0] ??
+      /^(?:#{1,4}|[-*–—]|\d+\.|[>》＞]|```[\w-]*|\$\$)[ \u00a0　]/.exec(
+        candidate,
+      )?.[0])
+    : undefined;
+  const blockText = prefix ?? candidate;
+  const rule = BLOCK_RULES.find(({ pattern }) => pattern.test(blockText));
+  const originalSteps = tr.steps.length;
+  const cursor = $from.pos;
+  const marks = tr.storedMarks;
+  const converted =
+    rule &&
+    applyBlockRule(
+      tr,
+      $from.start(),
+      $from.start() + blockText.length,
+      rule.name,
+      blockText,
+    );
+  if (converted) {
+    const committedLength = candidate.length - blockText.length;
+    if (committedLength)
+      tr.setSelection(
+        TextSelection.near(tr.doc.resolve(tr.selection.from + committedLength)),
+      );
+  } else {
+    const inline = INLINE_RULES.find(({ pattern }) => pattern.test(candidate));
+    const match = inline?.pattern.exec(candidate);
+    if (!inline || !match) return false;
+    const full = inline.name === "italic" ? match[1] : match[0];
+    const text = inline.name === "italic" ? match[2] : match[1];
+    const { schema } = tr.doc.type;
+    const mark = schema.marks[inline.mark];
+    if (!full || !text || full.includes("\0") || !mark) return false;
+    const attrs =
+      inline.name === "link"
+        ? { href: match[2] }
+        : inline.name === "math"
+          ? { source: text }
+          : undefined;
+    const start = $from.pos - full.length;
+    const node = schema.text(
+      text,
+      mark.create(attrs).addToSet(tr.doc.resolve(start).marks()),
+    );
+    tr.replaceWith(start, $from.pos, node);
+    tr.setSelection(TextSelection.create(tr.doc, start + node.nodeSize));
+    tr.setStoredMarks([]);
+  }
+  const steps = tr.steps
+    .slice(originalSteps)
+    .map((step, index) => step.invert(tr.docs[originalSteps + index]))
+    .reverse();
+  tr.setMeta(markdownKey, { steps, cursor, marks } satisfies InputRuleUndo);
+  return true;
+}
+
+function isInlineInsertion(tr: Transaction): boolean {
+  if (
+    !tr.docChanged ||
+    tr.getMeta(markdownKey) ||
+    tr.getMeta("uiEvent") ||
+    tr.getMeta("paste") ||
+    tr.getMeta(loroSyncPluginKey)
+  )
+    return false;
+  const step = tr.steps[0];
+  if (
+    tr.steps.length !== 1 ||
+    !(step instanceof ReplaceStep) ||
+    step.slice.openStart ||
+    step.slice.openEnd ||
+    !step.slice.size ||
+    !step.slice.content.content.every((node) => node.isText)
+  )
+    return false;
+  const from = tr.before.resolve(step.from);
+  return (
+    from.parent.isTextblock &&
+    !from.parent.type.spec.code &&
+    from.sameParent(tr.before.resolve(step.to)) &&
+    tr.selection.empty &&
+    tr.selection.from === step.from + step.slice.size
+  );
+}
+
 export function createMarkdownInputRulesPlugin(
   schema: Schema = editorSchema,
   guard = new ImeInputRuleGuard(),
 ): Plugin {
   setActiveImeGuard(guard);
-  return new Plugin({
+  let view: EditorView | undefined;
+  let pendingInput: object | undefined;
+  let composedDoc: ProseMirrorNode | undefined;
+
+  return new Plugin<InputRuleUndo | null>({
+    key: markdownKey,
+    state: {
+      init: () => null,
+      apply(tr, previous) {
+        return (
+          tr.getMeta(markdownKey) ??
+          (tr.docChanged || tr.selectionSet ? null : previous)
+        );
+      },
+    },
+    view(editor) {
+      view = editor;
+      return {
+        destroy: () => {
+          view = undefined;
+        },
+      };
+    },
+    appendTransaction(transactions, _oldState, state) {
+      const changes = transactions.filter((tr) => tr.docChanged);
+      if (!changes.length) return null;
+      const [transaction] = changes;
+      const composing = !guard.shouldRun() || view?.composing;
+      const committed = transaction.getMeta("composition") !== undefined;
+      const local = pendingInput || composing || committed;
+      pendingInput = undefined;
+      composedDoc = undefined;
+      if (
+        !view?.editable ||
+        changes.length !== 1 ||
+        !local ||
+        !isInlineInsertion(transaction)
+      )
+        return null;
+      if (composing) {
+        composedDoc = state.doc;
+        return null;
+      }
+      const tr = state.tr;
+      return convertInput(tr, committed) ? tr : null;
+    },
     props: {
       handleDOMEvents: {
-        compositionstart: () => {
+        beforeinput(_view, event) {
+          if (
+            event.inputType === "insertText" ||
+            event.inputType === "insertReplacementText"
+          ) {
+            const input = {};
+            pendingInput = input;
+            // MutationObserver can report this input after the browser returns.
+            setTimeout(() => {
+              if (pendingInput === input) pendingInput = undefined;
+            }, 0);
+          } else pendingInput = undefined;
+          return false;
+        },
+        compositionstart() {
+          composedDoc = undefined;
           guard.compositionStart();
           return false;
         },
-        compositionend: (view) => {
-          guard.compositionEnd();
-          // ProseMirror reads the committed DOM change after the event handler.
-          setTimeout(() => {
-            if (view.isDestroyed || view.composing || !guard.shouldRun())
-              return;
-            const { selection, doc } = view.state;
-            const { $from } = selection;
-            if (
-              !selection.empty ||
-              $from.parent.type !== schema.nodes.paragraph
-            )
-              return;
-            const before = doc.textBetween(
-              $from.start(),
-              $from.pos,
-              "\0",
-              "\0",
-            );
-            const prefix = /^(?:#{1,4}|[-*–—]|\d+\.|>) /.exec(before)?.[0];
-            const task = TASK_PREFIX.exec(before)?.[0];
-            const candidate = task ?? prefix;
-            if (!candidate) return;
-            const rule = BLOCK_RULES.find((entry) =>
-              entry.pattern.test(candidate),
-            );
-            if (!rule) return;
-            const tr = view.state.tr;
-            if (
-              applyBlockRule(
-                tr,
-                $from.start(),
-                $from.start() + candidate.length,
-                rule.name,
-                candidate,
-              ) &&
-              tr.docChanged
-            ) {
-              // Preserve the insertion point after any text committed with the prefix.
-              const cursor =
-                tr.selection.from + before.length - candidate.length;
-              view.dispatch(
-                tr.setSelection(TextSelection.near(tr.doc.resolve(cursor))),
-              );
-            }
-          }, 0);
+        compositionend(view) {
+          // ProseMirror clears its composition flag and may queue a DOM flush
+          // after this handler returns. Inspect the resulting state within the checkpoint.
+          queueMicrotask(() =>
+            queueMicrotask(() => {
+              if (view.isDestroyed || view.composing) return;
+              guard.compositionEnd();
+              const doc = composedDoc;
+              composedDoc = undefined;
+              if (!view.editable || !doc || view.state.doc !== doc) return;
+              const tr = view.state.tr;
+              if (convertInput(tr, true)) view.dispatch(tr);
+            }),
+          );
           return false;
         },
       },
       handleTextInput(view, from, to, text) {
-        if (view.composing || !guard.shouldRun()) return false;
+        if (
+          !view.editable ||
+          view.composing ||
+          !guard.shouldRun() ||
+          view.state.schema !== schema
+        )
+          return false;
         const { doc } = view.state;
         const $from = doc.resolve(from);
         if (
@@ -351,25 +502,11 @@ export function createMarkdownInputRulesPlugin(
           !$from.sameParent(doc.resolve(to))
         )
           return false;
-        const before = doc.textBetween($from.start(), from, "\0", "\0");
-        const candidate = before + text;
-        const rule = BLOCK_RULES.find((entry) => entry.pattern.test(candidate));
-        if (rule)
-          return applyInputRule(view, from, to, candidate, rule, schema);
-        const inline = INLINE_RULES.find((entry) =>
-          entry.pattern.test(candidate),
-        );
-        return inline
-          ? applyInputRule(
-              view,
-              from,
-              to,
-              candidate,
-              { ...inline, kind: "inline" },
-              schema,
-              text.length,
-            )
-          : false;
+        const tr = view.state.tr.insertText(text, from, to);
+        tr.setSelection(TextSelection.create(tr.doc, from + text.length));
+        if (!convertInput(tr)) return false;
+        view.dispatch(tr);
+        return true;
       },
     },
   });
@@ -513,55 +650,6 @@ export function applyMarkdownBlockOnEnter(
         text,
       )
     : false;
-}
-
-export function applyInputRule(
-  view: EditorView,
-  from: number,
-  to: number,
-  candidate: string,
-  rule: MarkdownRule,
-  schema: Schema,
-  inputLength = 0,
-): boolean {
-  const tr = view.state.tr;
-  if (rule.kind === "block") {
-    if (!applyBlockRule(tr, from, to, rule.name, candidate)) return false;
-  } else {
-    const inline = INLINE_RULES.find((entry) => entry.name === rule.name);
-    const match = inline?.pattern.exec(candidate);
-    if (!inline || !match) return false;
-    const full = inline.name === "italic" ? match[1] : match[0];
-    const text = inline.name === "italic" ? match[2] : match[1];
-    const mark = schema.marks[inline.mark];
-    if (!full || !text || full.includes("\0") || !mark) return false;
-    const attrs =
-      inline.name === "link"
-        ? { href: match[2] }
-        : inline.name === "math"
-          ? { source: text }
-          : undefined;
-    const start = from - Math.max(0, full.length - inputLength);
-    const newPrefix = candidate.slice(
-      candidate.length - inputLength,
-      candidate.length - full.length,
-    );
-    const node = schema.text(
-      text,
-      mark.create(attrs).addToSet(tr.doc.resolve(start).marks()),
-    );
-    tr.replaceWith(
-      start,
-      to,
-      newPrefix ? [schema.text(newPrefix), node] : node,
-    );
-    tr.setSelection(
-      TextSelection.create(tr.doc, start + newPrefix.length + node.nodeSize),
-    );
-    tr.setStoredMarks([]);
-  }
-  view.dispatch(tr);
-  return true;
 }
 
 export type MarkdownTransaction = Transaction;

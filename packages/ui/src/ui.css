@@ -238,8 +238,9 @@ body {
   align-items: center;
   flex: none;
   gap: var(--lyo-space-2);
-  block-size: calc(var(--lyo-size-titlebar) + var(--lyo-space-2));
-  padding-inline: var(--lyo-size-titlebar-inset) var(--lyo-space-4);
+  block-size: calc(var(--lyo-size-traffic-light-center) * 2);
+  padding-inline: calc(var(--lyo-size-titlebar-inset) + var(--lyo-space-2))
+    var(--lyo-space-4);
   font:
     var(--lyo-weight-semibold) var(--lyo-type-15) / var(--lyo-leading-15)
     var(--lyo-font-ui);
@@ -1864,4 +1865,50 @@ body {
   .lyo-sync-hero [data-spinning="true"] > svg {
     animation: none;
   }
+}
+
+.lyo-context-menu {
+  position: fixed;
+  z-index: var(--lyo-z-popover);
+  box-sizing: border-box;
+  display: grid;
+  inline-size: var(--lyo-size-menu);
+  max-inline-size: 100vw;
+  max-block-size: 100dvh;
+  overflow: auto;
+  padding: var(--lyo-space-1);
+  border: 1px solid var(--lyo-border-default);
+  border-radius: var(--lyo-radius-lg);
+  background: var(--lyo-surface-elevated);
+  color: var(--lyo-fg-primary);
+  box-shadow: var(--lyo-shadow-md);
+  font:
+    var(--lyo-weight-regular) var(--lyo-type-13) / var(--lyo-leading-13)
+    var(--lyo-font-ui);
+}
+
+.lyo-context-menu > button {
+  display: flex;
+  justify-content: space-between;
+  min-block-size: var(--lyo-size-control);
+  padding: var(--lyo-space-1) var(--lyo-space-2);
+  border: 0;
+  border-radius: var(--lyo-radius-sm);
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  text-align: start;
+}
+
+.lyo-context-menu > button:enabled:is(:hover, :focus) {
+  background: var(--lyo-surface-hover);
+}
+
+.lyo-context-menu > button:disabled {
+  opacity: var(--lyo-opacity-disabled);
+}
+
+.lyo-context-menu button {
+  -webkit-user-drag: none;
+  user-select: none;
 }

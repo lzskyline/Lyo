@@ -4,6 +4,9 @@
   "windows": ["main"],
   "permissions": [
     "core:event:default",
+    "core:menu:allow-new",
+    "core:menu:allow-popup",
+    "core:resources:allow-close",
     "core:window:allow-destroy",
     "core:window:allow-start-dragging"
   ]

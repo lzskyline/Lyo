@@ -517,6 +517,87 @@ describe("F-018 dialogs & overlays", () => {
     }
   });
 
+  it("AC-022-07 shows matching page and input menus and suppresses the blank-area menu", async () => {
+    const bridge = memory();
+    const id = await bridge.createPage(null, "菜单测试");
+    const ui = await mount(bridge);
+    const open = vi.spyOn(bridge, "showContextMenu");
+    const context = async (target: Element) => {
+      const event = new ui.window.MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        clientX: 123,
+        clientY: 54,
+      });
+      await act(async () => {
+        target.dispatchEvent(event);
+      });
+      expect(event.defaultPrevented).toBe(true);
+    };
+
+    await context(ui.get("[data-context-page] .lyo-nav-label"));
+    const menu = ui.get('[aria-label="右键菜单"]');
+    expect(menu.textContent).toContain("新建子页面");
+    expect(menu.textContent).toContain("重命名");
+    expect(menu.textContent).toContain("移动到…");
+    expect(menu.textContent).toContain("复制链接");
+    expect(open).toHaveBeenLastCalledWith(expect.any(Array), { x: 123, y: 54 });
+    expect(ui.window.document.activeElement?.textContent).toBe("新建子页面");
+    await ui.key(ui.window.document.activeElement ?? menu, "ArrowDown");
+    expect(ui.window.document.activeElement?.textContent).toBe("置顶收藏");
+    await ui.click(ui.button("置顶收藏", menu));
+    expect(
+      (await bridge.listPages()).find((page) => page.doc_id === id)?.pinned,
+    ).toBe(true);
+
+    await ui.click(ui.get(".lyo-search-trigger"));
+    const field = ui.get<HTMLInputElement>("dialog .lyo-search-input");
+    await context(field);
+    const inputMenu = ui.get('[aria-label="右键菜单"]');
+    expect(
+      [...inputMenu.querySelectorAll("button")].map((item) => item.textContent),
+    ).toEqual(["剪切", "复制", "粘贴", "全选"]);
+    await ui.key(ui.window.document.activeElement ?? inputMenu, "Escape");
+    expect(ui.window.document.querySelector(".lyo-context-menu")).toBeNull();
+    expect(open).toHaveBeenCalledTimes(2);
+    await context(ui.get(".lyo-status"));
+    expect(open).toHaveBeenCalledTimes(2);
+  });
+
+  it("AC-022-07 returns submenu selection or null on Escape and grants only popup permissions", async () => {
+    const bridge = memory();
+    const ui = await mount(bridge);
+    const items = [
+      {
+        id: "convert",
+        label: "转换为",
+        submenu: [{ id: "quote", label: "引用" }],
+      },
+    ];
+    const selection = bridge.showContextMenu(items, { x: 1000, y: 700 });
+    await ui.key(ui.window.document.activeElement ?? ui.host, "ArrowRight");
+    await ui.click(ui.button("引用"));
+    await expect(selection).resolves.toBe("quote");
+    const dismissed = bridge.showContextMenu(items, { x: 0, y: 0 });
+    await ui.key(ui.window.document.activeElement ?? ui.host, "Escape");
+    await expect(dismissed).resolves.toBeNull();
+    const { readFileSync } = await import("node:fs");
+    const capability = JSON.parse(
+      readFileSync(
+        new URL(
+          "../apps/lyo-app/src-tauri/capabilities/main.json",
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+    expect(
+      capability.permissions.filter((permission: string) =>
+        permission.startsWith("core:menu:"),
+      ),
+    ).toEqual(["core:menu:allow-new", "core:menu:allow-popup"]);
+  });
+
   it("AC-021-02 and AC-021-03 wire the editor attachment adapter and reveal the downloaded copy from the toast", async () => {
     const bridge = memory();
     const docId = await bridge.createPage(null, "附件测试");
@@ -865,6 +946,156 @@ describe("F-018 dialogs & overlays", () => {
     await ui.click(ui.button("忽略", ui.get('[role="status"]', region)));
     expect(dismiss).toHaveBeenCalledExactlyOnceWith("dismiss");
     expect(ui.host.querySelector(".lyo-toast")).toBeNull();
+  });
+});
+
+describe("F-022 release WebView", () => {
+  it("AC-022-07 resolves native menu action IDs, releases handles and uses the native clipboard event", async () => {
+    const { showNativeContextMenu } = await import(
+      "../apps/lyo-app/src/nativeContextMenu"
+    );
+    const { chooseContextMenuAction } = await import(
+      "../packages/host-bridge/src"
+    );
+    const { window } = new JSDOM("<input>");
+    vi.stubGlobal("window", window);
+    vi.stubGlobal("document", window.document);
+    const input = window.document.querySelector("input");
+    if (!input) throw new Error("Missing native clipboard target");
+    input.focus();
+    const callbacks = new Map<
+      number,
+      (message: { index: number; message: string }) => void
+    >();
+    let nextCallback = 0;
+    let nextResource = 0;
+    let pick: "format" | "paste" | null = "format";
+    let formatCallback = 0;
+    const closed: number[] = [];
+    const invoke = vi.fn(
+      async (
+        command: string,
+        args: {
+          kind?: string;
+          options?: { text?: string; item?: string };
+          handler?: { id: number };
+          rid?: number;
+        },
+      ) => {
+        if (command === "plugin:menu|new") {
+          const id = ++nextResource;
+          if (args.options?.text === "加粗")
+            formatCallback = args.handler?.id ?? 0;
+          return [id, String(id)];
+        }
+        if (command === "plugin:menu|popup") {
+          if (pick === "format")
+            callbacks.get(formatCallback)?.({ index: 0, message: "format" });
+          if (pick === "paste") input.dispatchEvent(new window.Event("paste"));
+          return;
+        }
+        if (command === "plugin:resources|close" && args.rid)
+          closed.push(args.rid);
+      },
+    );
+    Object.defineProperty(window, "__TAURI_INTERNALS__", {
+      value: {
+        invoke,
+        transformCallback(
+          callback: (message: { index: number; message: string }) => void,
+        ) {
+          const id = ++nextCallback;
+          callbacks.set(id, callback);
+          return id;
+        },
+      },
+    });
+    const at = { x: 16, y: 24 };
+    try {
+      await expect(
+        showNativeContextMenu(
+          [{ id: "format", label: "加粗", checked: false }],
+          at,
+        ),
+      ).resolves.toBe("format");
+      expect(closed).toEqual([2, 1]);
+      const popup = invoke.mock.calls.find(
+        ([command]) => command === "plugin:menu|popup",
+      );
+      expect(JSON.parse(JSON.stringify(popup?.[1]))).toMatchObject({
+        at: { Logical: at },
+      });
+      pick = "paste";
+      const items = [
+        { id: "paste", label: "粘贴", clipboardAction: "paste" },
+      ] as const;
+      await expect(showNativeContextMenu([...items], at)).resolves.toBe(
+        "paste",
+      );
+      await expect(
+        chooseContextMenuAction(showNativeContextMenu, [...items], at, input),
+      ).resolves.toBeNull();
+      expect(
+        invoke.mock.calls.some(
+          ([command, args]) =>
+            command === "plugin:menu|new" &&
+            args.kind === "Predefined" &&
+            args.options?.item === "Paste",
+        ),
+      ).toBe(true);
+      pick = null;
+      await expect(showNativeContextMenu([...items], at)).resolves.toBeNull();
+    } finally {
+      window.close();
+    }
+  });
+
+  it("AC-022-08 blocks release reload and inspector shortcuts while preserving regular copy", async () => {
+    const { blockReleaseWebviewShortcuts } = await import(
+      "../apps/lyo-app/src/nativeContextMenu"
+    );
+    const { readFileSync } = await import("node:fs");
+    const config = JSON.parse(
+      readFileSync(
+        new URL("../apps/lyo-app/src-tauri/tauri.conf.json", import.meta.url),
+        "utf8",
+      ),
+    );
+    const main = readFileSync(
+      new URL("../apps/lyo-app/src/main.tsx", import.meta.url),
+      "utf8",
+    );
+    expect(config.app.windows[0].devtools).toBe(false);
+    expect(main).toMatch(
+      /if \(import.meta.env.PROD\)\s*document.addEventListener\("keydown", blockReleaseWebviewShortcuts, true\)/,
+    );
+    const { window } = new JSDOM();
+    try {
+      for (const options of [
+        { key: "F5" },
+        { key: "F12" },
+        { key: "r", metaKey: true },
+        { key: "r", ctrlKey: true, shiftKey: true },
+        { key: "i", metaKey: true, altKey: true },
+        { key: "j", ctrlKey: true, shiftKey: true },
+      ]) {
+        const event = new window.KeyboardEvent("keydown", {
+          cancelable: true,
+          ...options,
+        });
+        blockReleaseWebviewShortcuts(event);
+        expect(event.defaultPrevented).toBe(true);
+      }
+      const event = new window.KeyboardEvent("keydown", {
+        key: "c",
+        metaKey: true,
+        cancelable: true,
+      });
+      blockReleaseWebviewShortcuts(event);
+      expect(event.defaultPrevented).toBe(false);
+    } finally {
+      window.close();
+    }
   });
 });
 

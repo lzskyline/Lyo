@@ -27,6 +27,7 @@
 }
 
 .lyo-editor .ProseMirror {
+  white-space: pre-wrap;
   position: relative;
   overflow-wrap: anywhere;
   outline: none;
@@ -484,21 +485,46 @@
   );
 }
 
-.lyo-editor .ProseMirror details[data-type="toggle"] > summary {
-  display: none;
+.lyo-toggle__header {
+  display: flex;
+  align-items: center;
+  gap: var(--lyo-space-1);
 }
 
-.lyo-editor .ProseMirror details[data-type="toggle"]::before {
-  content: "";
-  display: inline-block;
-  border-block: var(--lyo-space-1) solid transparent;
-  border-inline-start: calc(var(--lyo-space-1) * 1.5) solid
-    var(--lyo-fg-secondary);
+.lyo-toggle__chevron {
+  display: grid;
+  place-items: center;
+  inline-size: var(--lyo-size-control);
+  block-size: var(--lyo-size-control);
+  color: var(--lyo-fg-secondary);
+}
+
+.lyo-toggle__chevron svg {
   transition: transform var(--lyo-duration-fast);
 }
 
-.lyo-editor .ProseMirror details[data-type="toggle"][open]::before {
+.lyo-toggle__chevron[aria-expanded="true"] svg {
   transform: rotate(90deg);
+}
+
+.lyo-toggle__summary {
+  flex: 1;
+  min-inline-size: 0;
+  border: 0;
+  background: transparent;
+  padding-block: var(--lyo-space-1);
+}
+
+.lyo-toggle__summary::placeholder {
+  color: var(--lyo-fg-disabled);
+}
+
+.lyo-toggle__body {
+  padding-inline-start: calc(var(--lyo-size-control) + var(--lyo-space-1));
+}
+
+.lyo-toggle__body[hidden] {
+  display: none;
 }
 
 .lyo-editor [data-type="page-mention"] {
@@ -679,8 +705,11 @@
   inline-size: var(--lyo-size-gutter);
 }
 
-.lyo-menu,
-.lyo-slash {
+.lyo-editor__shell .lyo-editor__block-handle[draggable="true"] {
+  -webkit-user-drag: element;
+}
+
+.lyo-editor__shell :is(.lyo-menu, .lyo-slash) {
   position: fixed;
   visibility: hidden;
   z-index: var(--lyo-z-popover);
@@ -1076,7 +1105,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .lyo-editor .ProseMirror details[data-type="toggle"]::before,
+  .lyo-toggle__chevron svg,
   .lyo-code__actions,
   .lyo-diagram-block[data-mode="preview"] > .lyo-diagram-block__controls {
     transition: none;

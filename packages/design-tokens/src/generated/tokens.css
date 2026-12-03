@@ -197,6 +197,7 @@
   --lyo-size-menu-max-h: 360px;
   --lyo-size-doc-tail: 240px;
   --lyo-size-titlebar-inset: 80px;
+  --lyo-size-traffic-light-center: 18px;
 }
 [data-theme="dark"] {
   --lyo-semantic-default-text: #FFFFFF;

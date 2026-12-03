@@ -8,6 +8,10 @@ import {
   TauriHostBridge,
 } from "../../../packages/host-bridge/src";
 import { LyoWorkspaceApp } from "../../../packages/ui/src";
+import {
+  blockReleaseWebviewShortcuts,
+  showNativeContextMenu,
+} from "./nativeContextMenu";
 import "@lyo/design-tokens/src/generated/tokens.css";
 import "@lyo/ui/src/ui.css";
 
@@ -20,7 +24,9 @@ const Editor = lazy(() =>
 async function start(element: HTMLElement) {
   const root = createRoot(element);
   if (isTauri()) {
-    const bridge = new TauriHostBridge(commands, invoke);
+    if (import.meta.env.PROD)
+      document.addEventListener("keydown", blockReleaseWebviewShortcuts, true);
+    const bridge = new TauriHostBridge(commands, invoke, showNativeContextMenu);
     const registerCloseGuard = (flush: () => Promise<void>) => {
       const window = getCurrentWindow();
       return window.onCloseRequested(async (event) => {

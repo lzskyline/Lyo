@@ -530,6 +530,36 @@
         "date": "2026-12-03"
       },
       "notes": "源自用户实机 12 项反馈 + Claude Opus 5.5 最终定稿方案 Phase C（v1 单文件上限 50MB）"
+    },
+    {
+      "id": "F-022",
+      "title": "原生质感与输入精修（品牌对齐、即时 Markdown、折叠块、菜单可用、原生右键）（Phase D）",
+      "phase": "P3",
+      "spec": "docs/specs/022-native-feel-markdown-toggle.md",
+      "status": "done",
+      "depends_on": ["F-021"],
+      "acceptance": [
+        "AC-022-01",
+        "AC-022-02",
+        "AC-022-03",
+        "AC-022-04",
+        "AC-022-05",
+        "AC-022-06",
+        "AC-022-07",
+        "AC-022-08"
+      ],
+      "evidence": {
+        "executor": "codex/icodeproxy/gpt-6.2-sol",
+        "commands": [
+          "just verify",
+          "node scripts/harness/check-specs.mjs --verify-ac F-022",
+          "node scripts/gen-app-icon.mjs",
+          "just release mac"
+        ],
+        "summary": "Brand mark centered on AppKit traffic-light center via size.traffic-light-center token; icon redrawn as single white L on blue squircle (3 PNGs regenerated); Markdown rules now fire immediately via handleTextInput fast path + beforeinput-tagged appendTransaction fallback + compositionend microtask, accept 》/＞ and full-width/NBSP spaces, Backspace reverts, skip code/paste/sync; toggle rebuilt as NodeView (chevron, editable summary input, undoable open, NodeSelection, legacy details parse); menus root cause = lazily loaded editor.css hid shared .lyo-menu (visibility:hidden), scoped to editor shell, verified in Playwright WebKit; global contextmenu suppression + HostBridge showContextMenu with Tauri Menu.popup native NSMenu (minimal core:menu permissions, main-agent fix for action-after-popup race) and InMemory DOM fallback; release devtools off + reload/inspector shortcuts blocked; 172 Vitest + 70 Rust + 5 fuzz + 10/10 harness + Vite build",
+        "date": "2026-12-04"
+      },
+      "notes": "源自用户实机 7 项反馈（2026-12-04）"
     }
   ],
   "backlog": [

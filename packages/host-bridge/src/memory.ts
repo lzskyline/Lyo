@@ -9,6 +9,7 @@ import type {
   PageEntry,
   Revision,
   SearchHit,
+  ShowContextMenu,
   SyncConfigView,
   SyncRunSummary,
   UpdateOrigin,
@@ -123,6 +124,162 @@ export class InMemoryHostBridge implements LyoHostBridge {
     private readonly createReplica: () => DocumentReplica,
     private readonly clock: () => number = Date.now,
   ) {}
+
+  private dismissContextMenu: (() => void) | undefined;
+
+  showContextMenu: ShowContextMenu = (items, at) => {
+    this.dismissContextMenu?.();
+    if (!items.length || typeof document === "undefined")
+      return Promise.resolve(null);
+
+    const previousFocus = document.activeElement;
+    const workspace = document.querySelector(".lyo-workspace");
+    const layer = document.createElement("div");
+    layer.className = "lyo-context-layer";
+    // A native dialog has its own top layer.
+    (
+      workspace?.querySelector("dialog[open]") ??
+      workspace ??
+      document.body
+    ).append(layer);
+
+    return new Promise((resolve) => {
+      const finish = (id: string | null, restore = true) => {
+        const hadFocus = layer.contains(document.activeElement);
+        layer.remove();
+        document.removeEventListener("pointerdown", outside, true);
+        window.removeEventListener("blur", dismiss);
+        this.dismissContextMenu = undefined;
+        if (restore && hadFocus && previousFocus instanceof HTMLElement)
+          previousFocus.focus({ preventScroll: true });
+        resolve(id);
+      };
+      const dismiss = () => finish(null);
+      const outside = (event: PointerEvent) => {
+        if (event.target instanceof Node && !layer.contains(event.target))
+          finish(null, false);
+      };
+      this.dismissContextMenu = dismiss;
+      document.addEventListener("pointerdown", outside, true);
+      window.addEventListener("blur", dismiss);
+
+      const open = (
+        entries: typeof items,
+        point: typeof at,
+        parent?: HTMLButtonElement,
+      ) => {
+        const menu = document.createElement("div");
+        menu.className = "lyo-context-menu lyo-scroll";
+        menu.setAttribute("role", "menu");
+        menu.setAttribute("aria-label", parent?.textContent ?? "右键菜单");
+        menu.tabIndex = -1;
+        const priorMenu = parent?.closest(".lyo-context-menu");
+        const closeChildren = () => {
+          while (layer.lastElementChild !== menu)
+            layer.lastElementChild?.remove();
+          for (const expanded of menu.querySelectorAll(
+            '[aria-expanded="true"]',
+          ))
+            expanded.setAttribute("aria-expanded", "false");
+        };
+        for (const item of entries) {
+          if (item.separator) {
+            const separator = document.createElement("div");
+            separator.setAttribute("role", "separator");
+            separator.className = "lyo-menu-separator";
+            menu.append(separator);
+            continue;
+          }
+          const button = document.createElement("button");
+          button.type = "button";
+          button.tabIndex = -1;
+          button.disabled = item.enabled === false;
+          button.setAttribute(
+            "role",
+            item.checked === undefined ? "menuitem" : "menuitemcheckbox",
+          );
+          if (item.checked !== undefined)
+            button.setAttribute("aria-checked", String(item.checked));
+          button.textContent = item.checked ? `✓ ${item.label}` : item.label;
+          if (item.submenu) {
+            button.setAttribute("aria-haspopup", "menu");
+            button.setAttribute("aria-expanded", "false");
+            const arrow = document.createElement("span");
+            arrow.textContent = "›";
+            arrow.setAttribute("aria-hidden", "true");
+            button.append(arrow);
+          }
+          button.addEventListener("click", () => {
+            if (item.submenu?.length) {
+              const expanded = button.getAttribute("aria-expanded") === "true";
+              closeChildren();
+              if (expanded) return;
+              button.setAttribute("aria-expanded", "true");
+              const rect = button.getBoundingClientRect();
+              open(item.submenu, { x: rect.right, y: rect.top }, button);
+            } else finish(item.id);
+          });
+          menu.append(button);
+        }
+        menu.addEventListener("keydown", (event) => {
+          if (event.key === "Escape" || event.key === "Tab") {
+            event.preventDefault();
+            event.stopPropagation();
+            dismiss();
+            return;
+          }
+          if (event.key === "ArrowLeft" && parent && priorMenu) {
+            event.preventDefault();
+            closeChildren();
+            menu.remove();
+            parent.setAttribute("aria-expanded", "false");
+            parent.focus();
+            return;
+          }
+          const buttons = Array.from(
+            menu.querySelectorAll<HTMLButtonElement>("button:enabled"),
+          );
+          const focused = buttons.indexOf(
+            document.activeElement as HTMLButtonElement,
+          );
+          if (
+            event.key === "ArrowRight" &&
+            buttons[focused]?.hasAttribute("aria-haspopup")
+          ) {
+            event.preventDefault();
+            buttons[focused].click();
+            return;
+          }
+          const last = buttons.length - 1;
+          const next = {
+            ArrowDown: focused === last ? 0 : focused + 1,
+            ArrowUp: focused <= 0 ? last : focused - 1,
+            Home: 0,
+            End: last,
+          }[event.key];
+          if (next !== undefined) {
+            event.preventDefault();
+            buttons[next]?.focus();
+          }
+        });
+        layer.append(menu);
+        const width = menu.offsetWidth;
+        const height = menu.offsetHeight;
+        const anchor = parent?.getBoundingClientRect();
+        const x =
+          anchor && point.x + width > window.innerWidth
+            ? anchor.left - width
+            : point.x;
+        menu.style.left = `${Math.max(0, Math.min(x, window.innerWidth - width))}px`;
+        menu.style.top = `${Math.max(0, Math.min(point.y, window.innerHeight - height))}px`;
+        (
+          menu.querySelector<HTMLButtonElement>("button:enabled") ?? menu
+        ).focus();
+      };
+
+      open(items, at);
+    });
+  };
 
   async defaultExportDir() {
     return ".";

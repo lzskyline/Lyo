@@ -196,6 +196,7 @@
 #let lyo-size-menu-max-h = "360px"
 #let lyo-size-doc-tail = "240px"
 #let lyo-size-titlebar-inset = "80px"
+#let lyo-size-traffic-light-center = "18px"
 #let lyo-dark-semantic-default-text = "#FFFFFF"
 #let lyo-dark-semantic-default-bg = "#1F2329"
 #let lyo-dark-semantic-gray-text = "#B7BCC5"

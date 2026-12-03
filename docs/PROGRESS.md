@@ -2,6 +2,11 @@
 
 > 仅滚动保留最近 20 条，更早记录留在 git 历史。
 
+- **2026-12-04** | 主控：Claude Opus 5.5 | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-022
+  - 完成用户实机 7 项反馈（`F-022` 原生质感与输入精修）：新增 `size.traffic-light-center` Token 让侧栏品牌图标与 AppKit 红绿灯中心对齐；应用图标与 `BrandMark` 改为蓝色圆角方块 + 居中白色 L；Markdown 规则改为即时生效（`handleTextInput` 快速路径 + `beforeinput` 标记的 `appendTransaction` 兜底 + `compositionend` 微任务），支持 `》`/`＞` 与全角空格，转换后 Backspace 还原，代码块/粘贴/同步事务不触发；折叠块重做为 NodeView（chevron 可撤销展开、可编辑摘要、块选中、兼容旧 `details`）；菜单点不开的根因为延迟加载的 `editor.css` 把共用 `.lyo-menu` 设为 `visibility: hidden`，已限定作用域并经 Playwright WebKit 复现验证；全局拦截 WebView 右键，经 HostBridge `showContextMenu` 弹出原生 NSMenu（编辑器/页面行/输入框中文菜单，空白处不弹），release 关闭 devtools 并拦截刷新/检查器快捷键。
+  - 主控审查 diff，修补原生菜单「点击事件晚于 popup 返回导致选择丢失」竞态（150ms 等待窗口）；复跑 `just verify`（172 Vitest + 70 Rust + 5 fuzz + 10/10 harness + Vite build）、`check-specs --verify-ac F-022` 全绿，`just release mac` 重新签名输出 `dist/mac/Lyo.app`。
+  - 下一步：请用户实机验收原生右键与菜单（本机无辅助功能/录屏权限，主控无法自动点击 NSMenu）。
+
 - **2026-12-03** | 主控：Gemini 4 Neon | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-021
   - 完成用户实机反馈 + Claude Opus 5.5 定稿方案最终阶段 Phase C（`F-021` 附件块全栈落地）：在 `crates/lyo-core/src/blobs.rs` 实现文件名净化（含 Windows 保留设备名防护与 UTF-8 255 字节边界截断）、缓存幂等物化、`hard_link` 并发防覆盖自动编号下载及 `VaultStorage::get_blob_meta`；在 `apps/lyo-app/src-tauri/src/lib.rs` 注册 5 条 `tauri-specta` 强类型 IPC（`attachment_put` 50 MiB 硬上限零残留拒收、`attachment_meta`、`attachment_open` 使用 `/usr/bin/open --` 防参数注入、`attachment_download`、`attachment_reveal` canonicalize 路径越界拦截）并生成零漂移绑定；`tauri.conf.json` 设 `dragDropEnabled: false` 统一 HTML5 拖放与文件选择路径；在 `packages/host-bridge` 与 `InMemoryHostBridge` 补齐 WebCrypto SHA-256 附件桥接；落地 4 态交互式 `fileAttachmentView.ts`（空态主动弹选文件/拖拽上传、上传中进度条、已上传类型色块 + 保留扩展名截断 + 打开/下载/替换/Finder 定位/复制/删除、本机缺失态）及正文拖放/粘贴文件直接插入，配合下载完成 Toast 一键在 Finder 中显示。
   - 主控独立安全与代码审计并复跑 `just verify`（145 Vitest + 70 Rust + 5 fuzz + 10/10 harness + Biome 0 errors + Vite build）、`cargo deny check` 与 `check-specs --verify-ac F-021` 全绿。
@@ -105,8 +110,3 @@
   - 首轮审查拦截占位测试与伪绑定并打回返工；二轮复核全通过。
   - 主控复跑门禁：`just doctor`、`just verify`（check + check-harness 10/10 + Vitest 7/7 + nextest + Vite build）、`check-specs --verify-ac F-001` 全绿。
   - 下一步：推进 `F-002`（P0.5 四项 macOS 主线技术验证 Spike 并锁定 ADR）。
-
-- **2026-12-01** | 主控：Gemini 4 Neon | 执行：none | Feature：none
-  - 完成 Layer 1 宪章与契约落地：拆分 `docs/prd/PRD.md` 与 `docs/arch/ARCHITECTURE.md`，建立根/子目录 `AGENTS.md` 与软链、12 份基础 ADR、7 份 Playbook、Spec 001 及 `docs/roadmap/features.json`。
-  - 环境工具链齐备：`just 1.59.0`、`lefthook 2.2.4`、`rclone 1.76.0`、`restic 0.20.0`、`cargo-nextest 0.9.152`、`cargo-deny 0.22.2`。
-  - 下一步：委派 GPT-6.2 Sol 执行 `F-001`（P0 工程底座与全部静态门禁）。

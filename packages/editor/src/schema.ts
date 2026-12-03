@@ -132,9 +132,25 @@ const nodeSpecs: Record<string, NodeSpec> = {
       {
         tag: "details[data-type=toggle]",
         getAttrs: (dom) => ({
-          open: (dom as HTMLDetailsElement).open,
-          summary: (dom as HTMLElement).dataset.summary ?? null,
+          open: dom.hasAttribute("open"),
+          summary:
+            dom.dataset.summary ??
+            (dom.querySelector(":scope > summary")?.textContent || null),
         }),
+        contentElement: (dom) => {
+          const copy = dom.cloneNode(true) as HTMLElement;
+          copy.querySelector(":scope > summary")?.remove();
+          return copy.querySelector(":scope > [data-toggle-body]") ?? copy;
+        },
+      },
+      {
+        tag: "div[data-type=toggle]",
+        getAttrs: (dom) => ({
+          open: dom.dataset.open === "true",
+          summary: dom.dataset.summary ?? null,
+        }),
+        contentElement: (dom) =>
+          dom.querySelector(":scope > [data-toggle-body]") ?? dom,
       },
     ],
     toDOM: (node) => [
@@ -144,7 +160,8 @@ const nodeSpecs: Record<string, NodeSpec> = {
         ...(node.attrs.open ? { open: "" } : {}),
         ...(node.attrs.summary ? { "data-summary": node.attrs.summary } : {}),
       },
-      0,
+      ["summary", node.attrs.summary ?? ""],
+      ["div", { "data-toggle-body": "" }, 0],
     ],
   },
   horizontal_rule: {

@@ -104,6 +104,16 @@
   block: toggle
   position: end
   expected: {block: toggle, nextBlock: paragraph}
+- id: toggle-summary-enter
+  key: Enter
+  block: toggle
+  position: empty
+  expected: {block: toggle, focus: body, changed: false}
+- id: toggle-body-backspace
+  key: Backspace
+  block: toggle
+  position: empty
+  expected: {block: toggle, focus: summary, changed: false}
 - id: code-enter
   key: Enter
   block: code_block
