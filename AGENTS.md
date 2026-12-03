@@ -4,7 +4,7 @@ Lyo 是 local-first 的个人多端笔记（Tauri v2 + Rust `lyo-core` + ProseMi
 
 ## 会话协议（必须执行）
 - 开始：1) `just doctor` 2) 读 `docs/PROGRESS.md` 最后 3 条和 `docs/roadmap/features.json` 3) `just status` 取下一个任务 4) 读对应 spec 和相关子目录 `AGENTS.md`。
-- 执行：主控 Agent 细化 spec、接口契约与文件边界，通过 T3 `delegate_task` 委派 GPT-6.2 Sol（`codex` / `icodeproxy/gpt-6.2-sol`）落地代码与测试；主控独立审查 diff 并复跑门禁验收。
+- 执行：主控 Agent 细化 spec、接口契约与文件边界，通过 T3 `delegate_task` 委派 GPT-6.2 Sol（`codex` / `icodeproxy/gpt-6.2-sol`）落地代码与测试；委派后立即结束本轮，等待 T3 完成回调自动唤醒，禁止 `sleep`/`task_status` 轮询；主控独立审查 diff 并复跑门禁验收。
 - 结束：1) 主控跑与改动匹配的门禁并逐条核验 AC 2) 更新 `features.json`（状态和证据）3) 追加 `docs/PROGRESS.md` 一条（滚动保留最近 20 条）4) 主控执行 `git commit`（带 `Feature:` / `Executor:` / 必要时 `Risk-Review:` trailer）。
 - 一次会话只推进一个 feature。发现的新问题记到 `features.json` 的 backlog，不要顺手修。
 
