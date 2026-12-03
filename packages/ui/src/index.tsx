@@ -899,7 +899,10 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
             aria-label="历史版本"
             data-tooltip="历史版本"
             disabled={!doc}
-            onClick={() => safely(showHistory())}
+            onClick={(event) => {
+              event.currentTarget.focus();
+              safely(showHistory());
+            }}
           >
             <Icon name="history" />
             <span className="lyo-sr-only">历史版本</span>
@@ -910,7 +913,10 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
             type="button"
             aria-label="导入/导出"
             data-tooltip="导入/导出"
-            onClick={() => setPanel("transfer")}
+            onClick={(event) => {
+              event.currentTarget.focus();
+              setPanel("transfer");
+            }}
           >
             <Icon name="transfer" />
             <span className="lyo-sr-only">导入/导出</span>
@@ -1010,7 +1016,10 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
             ref={searchTriggerRef}
             className="lyo-search-trigger"
             type="button"
-            onClick={() => setPanel("search")}
+            onClick={(event) => {
+              event.currentTarget.focus();
+              setPanel("search");
+            }}
           >
             <Icon name="search" /> 搜索页面 <kbd className="lyo-kbd">⌘ K</kbd>
           </button>
@@ -1066,7 +1075,10 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
             <button
               type="button"
               className="lyo-tree-row lyo-trash-button"
-              onClick={() => setPanel("trash")}
+              onClick={(event) => {
+                event.currentTarget.focus();
+                setPanel("trash");
+              }}
             >
               <Icon name="trash" /> <span>回收站</span>
               {trash.length > 0 && (
@@ -1080,46 +1092,6 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
         </nav>
         <article ref={editorRoot} className="lyo-document lyo-scroll">
           <div className="lyo-document-body" data-width={width}>
-            {error && (
-              <div className="lyo-notice" role="alert">
-                {error}{" "}
-                <button type="button" onClick={() => setError("")}>
-                  关闭提示
-                </button>
-              </div>
-            )}
-            {bulkAlerts
-              .filter((alert) => !alert.dismissed)
-              .map((alert) => (
-                <div className="lyo-notice" role="status" key={alert.alert_id}>
-                  检测到大批量删除，影响 {alert.deleted_pages} 个页面、
-                  {alert.chars_removed} 个字。
-                  <button
-                    type="button"
-                    onClick={() =>
-                      safely(
-                        bridge
-                          .undoBulkDeleteAlert(alert.alert_id)
-                          .then(refresh),
-                      )
-                    }
-                  >
-                    一键撤销恢复
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      safely(
-                        bridge
-                          .dismissBulkDeleteAlert(alert.alert_id)
-                          .then(refresh),
-                      )
-                    }
-                  >
-                    忽略
-                  </button>
-                </div>
-              ))}
             {doc ? (
               <>
                 <input
@@ -1252,7 +1224,10 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
                   ? "synced"
                   : "offline"
           }
-          onClick={() => setPanel("backup")}
+          onClick={(event) => {
+            event.currentTarget.focus();
+            setPanel("backup");
+          }}
         >
           <span className="lyo-status-dot" />
           {syncLabel}
@@ -1274,6 +1249,66 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
           <span>备份 {clock(status?.last_backup_at)}</span>
         </span>
       </footer>
+      {(error || bulkAlerts.some((alert) => !alert.dismissed)) && (
+        <div className="lyo-toast-region">
+          {error && (
+            <div className="lyo-toast" data-tone="danger" role="alert">
+              <Icon name="alert" />
+              <span>{error}</span>
+              <button
+                type="button"
+                className="lyo-icon-btn"
+                aria-label="关闭提示"
+                onClick={() => setError("")}
+              >
+                <Icon name="close" />
+              </button>
+            </div>
+          )}
+          {bulkAlerts
+            .filter((alert) => !alert.dismissed)
+            .map((alert) => (
+              <div
+                className="lyo-toast"
+                data-tone="warning"
+                role="status"
+                key={alert.alert_id}
+              >
+                <Icon name="alert" />
+                <span>
+                  检测到大批量删除，影响 {alert.deleted_pages} 个页面、
+                  {alert.chars_removed} 个字。
+                </span>
+                <button
+                  type="button"
+                  className="lyo-btn"
+                  data-variant="primary"
+                  onClick={() =>
+                    safely(
+                      bridge.undoBulkDeleteAlert(alert.alert_id).then(refresh),
+                    )
+                  }
+                >
+                  一键撤销恢复
+                </button>
+                <button
+                  type="button"
+                  className="lyo-btn"
+                  data-variant="ghost"
+                  onClick={() =>
+                    safely(
+                      bridge
+                        .dismissBulkDeleteAlert(alert.alert_id)
+                        .then(refresh),
+                    )
+                  }
+                >
+                  忽略
+                </button>
+              </div>
+            ))}
+        </div>
+      )}
       {panel === "search" && (
         <SearchDialog
           search={queryPages}
@@ -1286,35 +1321,51 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
         />
       )}
       {panel === "trash" && (
-        <Dialog label="回收站" drawer close={() => setPanel(null)}>
+        <Dialog label="回收站" variant="drawer" close={() => setPanel(null)}>
           {trash.length ? (
             trash.map((page) => (
               <div className="lyo-record" key={page.doc_id}>
+                <Icon name="doc" />
                 <div>
                   <strong>{page.title}</strong>
                   {page.edited_after_delete && (
-                    <span className="lyo-badge">删除后有修改</span>
+                    <span className="lyo-badge" data-tone="warning">
+                      删除后有修改
+                    </span>
                   )}
                 </div>
                 <button
                   type="button"
+                  className="lyo-btn"
+                  data-variant="ghost"
                   onClick={() =>
                     safely(bridge.restorePage(page.doc_id).then(refresh))
                   }
                 >
+                  <Icon name="restore" />
                   恢复
                 </button>
               </div>
             ))
           ) : (
-            <p className="lyo-muted">回收站为空。</p>
+            <div className="lyo-overlay-empty">
+              <Icon name="trash" size={32} />
+              <p className="lyo-muted">回收站为空。</p>
+            </div>
           )}
         </Dialog>
       )}
       {panel === "transfer" && (
-        <Dialog label="导入与导出" close={() => setPanel(null)}>
-          <section className="lyo-transfer-section">
-            <h3>导出</h3>
+        <Dialog
+          label="导入与导出"
+          subtitle="所有文件仅在本机读写"
+          close={() => setPanel(null)}
+        >
+          <section className="lyo-card lyo-transfer-section">
+            <div className="lyo-card__head">
+              <Icon name="export" />
+              <h3>导出</h3>
+            </div>
             <label className="lyo-transfer-field">
               导出路径
               <input
@@ -1328,86 +1379,142 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
               Markdown 使用目录路径。PDF 可输入 .pdf
               文件路径，也可输入目录并按页面标题生成文件名。
             </p>
-            <div className="lyo-transfer-actions">
+            <div className="lyo-tiles">
               <button
+                className="lyo-tile"
                 type="button"
                 disabled={!doc}
+                aria-describedby="lyo-export-md-desc"
                 onClick={() => safely(exportMarkdown(false))}
               >
+                <Icon name="doc" />
                 当前页 Markdown
               </button>
               <button
+                className="lyo-tile"
                 type="button"
                 disabled={!doc}
+                aria-describedby="lyo-export-tree-desc"
                 onClick={() => safely(exportMarkdown(true))}
               >
+                <Icon name="outline" />
                 页面树 Markdown
               </button>
               <button
+                className="lyo-tile"
                 type="button"
                 disabled={!doc}
+                aria-describedby="lyo-export-pdf-desc"
                 onClick={() => safely(exportPdf())}
               >
+                <Icon name="export" />
                 当前页 PDF
               </button>
             </div>
+            <div className="lyo-tiles__desc">
+              <span id="lyo-export-md-desc">.md + 附件</span>
+              <span id="lyo-export-tree-desc">含所有子页面</span>
+              <span id="lyo-export-pdf-desc">排版后的 PDF</span>
+            </div>
             {!doc && <p className="lyo-muted">打开页面后可导出当前内容。</p>}
           </section>
-          <section className="lyo-transfer-section">
-            <h3>导入</h3>
-            <label className="lyo-transfer-field">
-              Markdown 文件、目录或 ZIP 路径
-              <input
-                aria-label="Markdown 导入路径"
-                value={importPath}
-                placeholder="输入 .md、目录或 .zip 路径"
-                onChange={(event) => setImportPath(event.target.value)}
-              />
-            </label>
-            <button
-              type="button"
-              className="lyo-primary"
-              disabled={busy || !importPath.trim()}
-              onClick={() => safely(importMarkdown())}
-            >
-              导入 Markdown
-            </button>
-            <label className="lyo-transfer-field">
-              wolai 导出路径
-              <input
-                aria-label="wolai 导出路径"
-                value={wolaiPath}
-                placeholder="输入目录、.zip 或 .json 路径"
-                onChange={(event) => setWolaiPath(event.target.value)}
-              />
-            </label>
-            <button
-              type="button"
-              className="lyo-primary"
-              disabled={busy || !wolaiPath.trim()}
-              onClick={() => confirm(importWolai)}
-            >
-              导入 wolai
-            </button>
+          <section className="lyo-card lyo-transfer-section">
+            <div className="lyo-card__head">
+              <Icon name="import" />
+              <h3>导入</h3>
+            </div>
+            <div className="lyo-inline-field">
+              <label className="lyo-transfer-field">
+                Markdown 文件、目录或 ZIP 路径
+                <input
+                  aria-label="Markdown 导入路径"
+                  value={importPath}
+                  placeholder="输入 .md、目录或 .zip 路径"
+                  onChange={(event) => setImportPath(event.target.value)}
+                />
+              </label>
+              <button
+                type="button"
+                className="lyo-btn"
+                data-variant="secondary"
+                disabled={busy || !importPath.trim()}
+                onClick={() => safely(importMarkdown())}
+              >
+                导入 Markdown
+              </button>
+            </div>
+            <div className="lyo-inline-field">
+              <label className="lyo-transfer-field">
+                wolai 导出路径
+                <input
+                  aria-label="wolai 导出路径"
+                  value={wolaiPath}
+                  placeholder="输入目录、.zip 或 .json 路径"
+                  onChange={(event) => setWolaiPath(event.target.value)}
+                />
+              </label>
+              <button
+                type="button"
+                className="lyo-btn"
+                data-variant="secondary"
+                disabled={busy || !wolaiPath.trim()}
+                onClick={() => confirm(importWolai)}
+              >
+                导入 wolai
+              </button>
+            </div>
           </section>
           {transferResult && <TransferSummary result={transferResult} />}
         </Dialog>
       )}
       {panel === "history" && docId && (
-        <Dialog label="历史版本" drawer close={() => setPanel(null)}>
-          <button
-            type="button"
-            disabled={doc.meta.read_only || busy}
-            onClick={() =>
-              confirm(async () => {
-                await saves.current?.queue.flush();
-                await bridge.createRevision(docId, "manual");
-                setRevisions(await bridge.listRevisions(docId));
-              })
-            }
-          >
-            创建版本
-          </button>
+        <Dialog
+          label="历史版本"
+          variant="drawer"
+          actions={
+            <button
+              className="lyo-btn"
+              data-variant="secondary"
+              type="button"
+              disabled={doc.meta.read_only || busy}
+              onClick={() =>
+                confirm(async () => {
+                  await saves.current?.queue.flush();
+                  await bridge.createRevision(docId, "manual");
+                  setRevisions(await bridge.listRevisions(docId));
+                })
+              }
+            >
+              <Icon name="history" />
+              创建版本
+            </button>
+          }
+          {...(selectedRevision
+            ? {
+                footer: (
+                  <>
+                    <span>
+                      {clock(
+                        revisions.find(
+                          (item) => item.rev_id === selectedRevision,
+                        )?.created_at,
+                      )}
+                    </span>
+                    <button
+                      type="button"
+                      className="lyo-btn"
+                      data-variant="primary"
+                      disabled={doc.meta.read_only || busy}
+                      onClick={() => confirm(restoreRevision)}
+                    >
+                      恢复此版本
+                    </button>
+                  </>
+                ),
+              }
+            : {})}
+          close={() => setPanel(null)}
+        >
           <ol className="lyo-revisions">
             {revisions.map((rev) => (
               <li key={rev.rev_id}>
@@ -1447,15 +1554,13 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
                   </p>
                 ))}
               </div>
-              <button
-                type="button"
-                disabled={doc.meta.read_only || busy}
-                className="lyo-primary"
-                onClick={() => confirm(restoreRevision)}
-              >
-                恢复此版本
-              </button>
             </>
+          )}
+          {!revisions.length && (
+            <div className="lyo-overlay-empty">
+              <Icon name="history" size={32} />
+              <p>尚无历史版本。编辑会自动生成版本，也可手动创建。</p>
+            </div>
           )}
           {error && (
             <p role="alert" className="lyo-notice">
@@ -1465,183 +1570,21 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
         </Dialog>
       )}
       {panel === "backup" && (
-        <Dialog label="同步与备份" close={() => setPanel(null)}>
-          <form
-            className="lyo-backup-form"
-            onSubmit={(event) => {
-              event.preventDefault();
-              const fields = new FormData(event.currentTarget);
-              confirm(async () => {
-                const config = await bridge.pairVps(
-                  String(fields.get("vpsUrl") ?? ""),
-                  String(fields.get("pairingCode") ?? ""),
-                  String(fields.get("deviceName") ?? ""),
-                );
-                setSyncConfig(config);
-              });
-            }}
-          >
-            <label>
-              VPS 地址
-              <input
-                name="vpsUrl"
-                placeholder="https://sync.lyo.local"
-                defaultValue={syncConfig?.vps_url ?? ""}
-              />
-            </label>
-            <label>
-              CLI 配对码
-              <input name="pairingCode" type="password" autoComplete="off" />
-            </label>
-            <label>
-              设备名
-              <input name="deviceName" defaultValue="Mac" />
-            </label>
-            <button className="lyo-primary" type="submit" disabled={busy}>
-              配对 VPS
-            </button>
-          </form>
-          <form
-            className="lyo-backup-form"
-            onSubmit={(event) => {
-              event.preventDefault();
-              const fields = new FormData(event.currentTarget);
-              confirm(async () => {
-                const config = await bridge.saveKoofrSyncConfig(
-                  String(fields.get("koofrUsername") ?? ""),
-                  String(fields.get("koofrPassword") ?? ""),
-                  String(fields.get("koofrWorkspace") ?? ""),
-                  String(fields.get("koofrWebdav") ?? "") || null,
-                );
-                setSyncConfig(config);
-              });
-            }}
-          >
-            <label>
-              Koofr 用户名
-              <input
-                name="koofrUsername"
-                type="email"
-                autoComplete="username"
-                defaultValue={syncConfig?.koofr_username ?? ""}
-              />
-            </label>
-            <label>
-              Koofr 应用密码
-              <input name="koofrPassword" type="password" autoComplete="off" />
-            </label>
-            <label>
-              工作区 ID
-              <input
-                name="koofrWorkspace"
-                defaultValue={syncConfig?.workspace_id ?? ""}
-              />
-            </label>
-            <label>
-              WebDAV 地址
-              <input name="koofrWebdav" placeholder="可选" />
-            </label>
-            <button type="submit" disabled={busy}>
-              保存 Koofr 配置
-            </button>
-          </form>
-          <button
-            className="lyo-primary"
-            type="button"
-            disabled={busy}
-            onClick={() =>
-              confirm(async () => {
-                const result = await bridge.triggerSync();
-                setSyncRun(result);
-                await refresh();
-              })
-            }
-          >
-            立即双向同步
-          </button>
-          {syncRun && (
-            <p className="lyo-notice" role="status">
-              {syncRun.detail}，VPS {syncRun.vps_healthy ? "正常" : "不可用"}
-              ，Koofr {syncRun.koofr_healthy ? "正常" : "不可用"}，已推送{" "}
-              {syncRun.pushed}，已拉取 {syncRun.pulled}
-              {syncRun.read_only ? "，当前只读" : ""}
-            </p>
-          )}
-          <dl className="lyo-status-details">
-            <dt>同步</dt>
-            <dd>{syncLabel}</dd>
-            <dt>最后同步</dt>
-            <dd>{clock(status?.last_sync_at)}</dd>
-            <dt>本地快照</dt>
-            <dd>{clock(status?.last_snapshot_at)}</dd>
-            <dt>Koofr 备份</dt>
-            <dd>{clock(status?.last_backup_at)}</dd>
-            <dt>VPS</dt>
-            <dd>{status?.vps_healthy ? "正常" : "未连接"}</dd>
-            <dt>设备</dt>
-            <dd>{status?.device_id}</dd>
-          </dl>
-          <button
-            disabled={busy}
-            type="button"
-            onClick={() =>
-              confirm(async () => {
-                await saves.current?.queue.flush();
-                await bridge.createLocalSnapshot();
-                await refresh();
-              })
-            }
-          >
-            立即本地快照
-          </button>
-          <form
-            className="lyo-backup-form"
-            onSubmit={(event: FormEvent<HTMLFormElement>) => {
-              event.preventDefault();
-              const fields = new FormData(event.currentTarget);
-              const form = event.currentTarget;
-              confirm(async () => {
-                await bridge.uploadSnapshotToKoofr({
-                  username: String(fields.get("username") ?? ""),
-                  password: String(fields.get("password") ?? ""),
-                });
-                form.reset();
-                await refresh();
-              });
-            }}
-          >
-            <label>
-              Koofr 用户名
-              <input
-                name="username"
-                type="email"
-                autoComplete="username"
-                required
-              />
-            </label>
-            <label>
-              Koofr 应用密码
-              <input
-                name="password"
-                type="password"
-                autoComplete="off"
-                required
-              />
-            </label>
-            <button
-              className="lyo-primary"
-              type="submit"
-              disabled={busy || status?.last_snapshot_at == null}
-            >
-              上传快照到 Koofr
-            </button>
-          </form>
-          {error && (
-            <p role="alert" className="lyo-notice">
-              {error}
-            </p>
-          )}
-        </Dialog>
+        <SyncDialog
+          bridge={bridge}
+          status={status}
+          syncConfig={syncConfig}
+          syncLabel={syncLabel}
+          syncRun={syncRun}
+          busy={busy}
+          error={error}
+          confirm={confirm}
+          refresh={refresh}
+          setSyncConfig={setSyncConfig}
+          setSyncRun={setSyncRun}
+          setError={setError}
+          close={() => setPanel(null)}
+        />
       )}
       <div className="lyo-layer" ref={layerRef}>
         {menuPage && (
@@ -1843,8 +1786,16 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
 }
 
 function TransferSummary({ result }: { result: TransferResult }) {
+  const warning =
+    result.kind === "import" &&
+    (result.summary.skipped_files.length > 0 ||
+      result.summary.warnings.length > 0);
   return (
-    <section className="lyo-transfer-result" aria-live="polite">
+    <section
+      className="lyo-transfer-result"
+      data-tone={warning ? "warning" : "success"}
+      aria-live="polite"
+    >
       <h3>操作结果</h3>
       {result.kind === "markdown" && (
         <dl>
@@ -1916,46 +1867,513 @@ function TransferSummary({ result }: { result: TransferResult }) {
   );
 }
 
+function SyncDialog({
+  bridge,
+  status,
+  syncConfig,
+  syncLabel,
+  syncRun,
+  busy,
+  error,
+  confirm,
+  refresh,
+  setSyncConfig,
+  setSyncRun,
+  setError,
+  close,
+}: {
+  bridge: LyoHostBridge;
+  status: VaultStatus | null;
+  syncConfig: SyncConfigView | null;
+  syncLabel: string;
+  syncRun: SyncRunSummary | null;
+  busy: boolean;
+  error: string;
+  confirm: (operation: () => Promise<void>) => void;
+  refresh: () => Promise<void>;
+  setSyncConfig: (value: SyncConfigView) => void;
+  setSyncRun: (value: SyncRunSummary) => void;
+  setError: (value: string) => void;
+  close: () => void;
+}) {
+  const [tab, setTab] = useState(0);
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const tabs = ["状态与同步", "VPS 服务器", "Koofr 容灾备份"];
+  const activate = (next: number) => setTab((next + tabs.length) % tabs.length);
+  const pair = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    confirm(async () => {
+      setSyncConfig(
+        await bridge.pairVps(
+          String(fields.get("vpsUrl") ?? ""),
+          String(fields.get("pairingCode") ?? ""),
+          String(fields.get("deviceName") ?? ""),
+        ),
+      );
+    });
+  };
+  const saveKoofr = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    confirm(async () => {
+      setSyncConfig(
+        await bridge.saveKoofrSyncConfig(
+          String(fields.get("koofrUsername") ?? ""),
+          String(fields.get("koofrPassword") ?? ""),
+          String(fields.get("koofrWorkspace") ?? ""),
+          String(fields.get("koofrWebdav") ?? "") || null,
+        ),
+      );
+    });
+  };
+  return (
+    <Dialog
+      label="同步与备份"
+      subtitle="本地优先：数据始终先写入本机，再同步到 VPS 与 Koofr"
+      size="lg"
+      close={close}
+    >
+      {error && (
+        <p className="lyo-notice" role="alert">
+          <Icon name="alert" />
+          {error}
+          <button
+            type="button"
+            className="lyo-icon-btn"
+            aria-label="关闭提示"
+            onClick={() => setError("")}
+          >
+            <Icon name="close" />
+          </button>
+        </p>
+      )}
+      <div className="lyo-tabs" role="tablist" aria-label="同步与备份设置">
+        {tabs.map((label, index) => (
+          <button
+            key={label}
+            ref={(element) => {
+              tabRefs.current[index] = element;
+            }}
+            type="button"
+            role="tab"
+            id={`sync-tab-${index}`}
+            aria-controls={`sync-panel-${index}`}
+            aria-selected={tab === index}
+            tabIndex={tab === index ? 0 : -1}
+            onClick={() => activate(index)}
+            onKeyDown={(event) => {
+              const next =
+                event.key === "ArrowRight"
+                  ? tab + 1
+                  : event.key === "ArrowLeft"
+                    ? tab - 1
+                    : event.key === "Home"
+                      ? 0
+                      : event.key === "End"
+                        ? tabs.length - 1
+                        : -1;
+              if (next >= 0) {
+                event.preventDefault();
+                activate(next);
+                queueMicrotask(() =>
+                  tabRefs.current[(next + tabs.length) % tabs.length]?.focus(),
+                );
+              }
+            }}
+          >
+            {label}
+            {index === 1 && !syncConfig?.vps_paired && (
+              <span className="lyo-status-dot" />
+            )}
+          </button>
+        ))}
+      </div>
+      <div
+        role="tabpanel"
+        id="sync-panel-0"
+        aria-labelledby="sync-tab-0"
+        hidden={tab !== 0}
+      >
+        <div className="lyo-sync-hero lyo-card">
+          <span className="lyo-sync-hero__icon" data-state={status?.sync_state}>
+            <Icon
+              name={
+                status?.sync_state === "synced"
+                  ? "check-circle"
+                  : status?.sync_state === "error"
+                    ? "alert"
+                    : "sync"
+              }
+            />
+          </span>
+          <div>
+            <strong>{syncLabel}</strong>
+            <span>最后同步 {clock(status?.last_sync_at)}</span>
+          </div>
+          <button
+            className="lyo-btn"
+            data-variant="primary"
+            data-size="lg"
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              confirm(async () => {
+                const result = await bridge.triggerSync();
+                setSyncRun(result);
+                await refresh();
+              })
+            }
+          >
+            <Icon name="sync" />
+            立即双向同步
+          </button>
+        </div>
+        {!syncConfig?.vps_paired && (
+          <p className="lyo-banner">
+            尚未配对 VPS，当前仅本机保存。{" "}
+            <button
+              type="button"
+              className="lyo-btn"
+              data-variant="ghost"
+              onClick={() => {
+                activate(1);
+                queueMicrotask(() =>
+                  document
+                    .querySelector<HTMLInputElement>('input[name="vpsUrl"]')
+                    ?.focus(),
+                );
+              }}
+            >
+              前往配对 VPS
+            </button>
+          </p>
+        )}
+        <dl className="lyo-status-details lyo-kv-grid">
+          {[
+            ["同步", syncLabel],
+            ["最后同步", clock(status?.last_sync_at)],
+            ["本地快照", clock(status?.last_snapshot_at)],
+            ["Koofr 备份", clock(status?.last_backup_at)],
+            ["VPS", status?.vps_healthy ? "正常" : "未连接"],
+            ["设备", status?.device_id ?? "未知"],
+          ].map(([dt, dd]) => (
+            <div key={dt}>
+              <dt>{dt}</dt>
+              <dd className={dt === "设备" ? "lyo-mono" : undefined}>
+                {dd}
+                {dt === "设备" && (
+                  <button
+                    type="button"
+                    className="lyo-icon-btn"
+                    aria-label="复制设备 ID"
+                    onClick={() => {
+                      const id = status?.device_id ?? "";
+                      void navigator.clipboard?.writeText?.(id).catch(() => {});
+                    }}
+                  >
+                    <Icon name="copy" />
+                  </button>
+                )}
+              </dd>
+            </div>
+          ))}
+        </dl>
+        <div className="lyo-sync-actions">
+          <button
+            type="button"
+            className="lyo-btn"
+            data-variant="secondary"
+            disabled={busy}
+            onClick={() =>
+              confirm(async () => {
+                await bridge.createLocalSnapshot();
+                await refresh();
+              })
+            }
+          >
+            <Icon name="camera" />
+            立即本地快照
+          </button>
+          {syncRun && (
+            <p className="lyo-notice" role="status">
+              {syncRun.detail}，VPS {syncRun.vps_healthy ? "正常" : "不可用"}
+              ，Koofr {syncRun.koofr_healthy ? "正常" : "不可用"}，已推送{" "}
+              {syncRun.pushed}，已拉取 {syncRun.pulled}
+              {syncRun.read_only ? "，当前只读" : ""}
+            </p>
+          )}
+        </div>
+      </div>
+      <div
+        role="tabpanel"
+        id="sync-panel-1"
+        aria-labelledby="sync-tab-1"
+        hidden={tab !== 1}
+      >
+        <p
+          className="lyo-banner"
+          data-tone={syncConfig?.vps_paired ? "success" : "info"}
+        >
+          {syncConfig?.vps_paired
+            ? `已配对：${syncConfig.vps_url ?? ""}`
+            : "未配对：在服务器端用 CLI 生成一次性配对码后填写"}
+        </p>
+        <form className="lyo-backup-form" onSubmit={pair}>
+          <div className="lyo-form-grid">
+            <label className="lyo-field--full">
+              VPS 地址
+              <input
+                name="vpsUrl"
+                placeholder="https://sync.lyo.local"
+                defaultValue={syncConfig?.vps_url ?? ""}
+              />
+            </label>
+            <label>
+              CLI 配对码
+              <input name="pairingCode" type="password" autoComplete="off" />
+            </label>
+            <label>
+              设备名
+              <input name="deviceName" defaultValue="Mac" />
+            </label>
+            <div className="lyo-form-actions">
+              <button
+                className="lyo-btn"
+                data-variant="primary"
+                type="submit"
+                disabled={busy}
+              >
+                配对 VPS
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+      <div
+        role="tabpanel"
+        id="sync-panel-2"
+        aria-labelledby="sync-tab-2"
+        hidden={tab !== 2}
+      >
+        <section className="lyo-card">
+          <h3>同步配置</h3>
+          <p className="lyo-muted">用于 Koofr 增量同步</p>
+          <form className="lyo-backup-form" onSubmit={saveKoofr}>
+            <div className="lyo-form-grid">
+              <label>
+                Koofr 用户名
+                <input
+                  name="koofrUsername"
+                  type="email"
+                  defaultValue={syncConfig?.koofr_username ?? ""}
+                />
+              </label>
+              <label>
+                Koofr 应用密码
+                <input
+                  name="koofrPassword"
+                  type="password"
+                  autoComplete="off"
+                />
+              </label>
+              <label>
+                工作区 ID
+                <input
+                  name="koofrWorkspace"
+                  defaultValue={syncConfig?.workspace_id ?? ""}
+                />
+              </label>
+              <label>
+                WebDAV 地址
+                <input
+                  name="koofrWebdav"
+                  placeholder="可选"
+                  defaultValue={syncConfig?.koofr_webdav_url ?? ""}
+                />
+              </label>
+              <div className="lyo-form-actions">
+                <button
+                  className="lyo-btn"
+                  data-variant="primary"
+                  type="submit"
+                  disabled={busy}
+                >
+                  保存 Koofr 配置
+                </button>
+              </div>
+            </div>
+          </form>
+        </section>
+        <section className="lyo-card">
+          <h3>上传本地快照</h3>
+          <p className="lyo-muted">
+            最近快照：{clock(status?.last_snapshot_at)}
+          </p>
+          <form
+            className="lyo-backup-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const fields = new FormData(event.currentTarget);
+              confirm(async () => {
+                await bridge.uploadSnapshotToKoofr({
+                  username: String(fields.get("username") ?? ""),
+                  password: String(fields.get("password") ?? ""),
+                });
+                await refresh();
+              });
+            }}
+          >
+            <div className="lyo-form-grid">
+              <label>
+                Koofr 用户名
+                <input name="username" type="email" required />
+              </label>
+              <label>
+                Koofr 应用密码
+                <input name="password" type="password" required />
+              </label>
+              <div className="lyo-form-actions">
+                <button
+                  className="lyo-btn"
+                  data-variant="primary"
+                  type="submit"
+                  disabled={busy || status?.last_snapshot_at == null}
+                >
+                  上传快照到 Koofr
+                </button>
+              </div>
+            </div>
+          </form>
+        </section>
+      </div>
+    </Dialog>
+  );
+}
+
 function Dialog({
   label,
   close,
   children,
-  drawer = false,
+  variant = "dialog",
+  size = "md",
+  subtitle,
+  actions,
+  footer,
 }: {
   label: string;
   close: () => void;
   children: ReactNode;
-  drawer?: boolean;
+  variant?: "dialog" | "drawer" | "palette";
+  size?: "md" | "lg";
+  subtitle?: string;
+  actions?: ReactNode;
+  footer?: ReactNode;
 }) {
   const id = useId();
+  const subtitleId = useId();
   const ref = useRef<HTMLDialogElement>(null);
+  const backdropDown = useRef(false);
+
   useEffect(() => {
     const dialog = ref.current;
-    if (dialog?.showModal) dialog.showModal();
-    else dialog?.setAttribute("open", "");
+    if (!dialog) return;
+    const previous = dialog.ownerDocument.activeElement;
+    const initial = Array.from(
+      dialog.querySelectorAll<HTMLElement>(
+        'input:enabled, button:enabled:not([aria-label="关闭"]):not([tabindex="-1"])',
+      ),
+    ).find((element) => !element.closest("[hidden]"));
+    initial?.setAttribute("autofocus", "");
+    if (typeof dialog.showModal === "function") dialog.showModal();
+    else dialog.setAttribute("open", "");
+    initial?.focus();
+    initial?.removeAttribute("autofocus");
+    return () => {
+      if (dialog.open && typeof dialog.close === "function") dialog.close();
+      else dialog.removeAttribute("open");
+      if (previous instanceof HTMLElement && previous.isConnected) {
+        previous.focus();
+      }
+    };
   }, []);
+
   return (
     <dialog
       ref={ref}
       aria-labelledby={id}
-      className={drawer ? "lyo-dialog lyo-drawer" : "lyo-dialog"}
+      {...(subtitle ? { "aria-describedby": subtitleId } : {})}
+      className="lyo-dialog"
+      data-variant={variant}
+      data-size={size}
+      onMouseDown={(event) => {
+        backdropDown.current = event.target === event.currentTarget;
+      }}
+      onClick={(event) => {
+        if (backdropDown.current && event.target === event.currentTarget)
+          close();
+        backdropDown.current = false;
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+        event.stopPropagation();
+        if (typeof event.currentTarget.showModal !== "function") {
+          event.preventDefault();
+          close();
+        }
+      }}
       onCancel={(event) => {
         event.preventDefault();
         close();
       }}
     >
-      <header>
-        <h2 id={id}>{label}</h2>
-        <button
-          type="button"
-          className="lyo-icon-btn"
-          aria-label="关闭"
-          onClick={close}
-        >
-          <Icon name="close" />
-        </button>
-      </header>
-      <div className="lyo-dialog-body">{children}</div>
+      <div
+        className={
+          variant === "palette"
+            ? "lyo-dialog__panel lyo-palette"
+            : "lyo-dialog__panel"
+        }
+      >
+        {variant === "palette" ? (
+          <>
+            <h2 id={id} className="lyo-sr-only">
+              {label}
+            </h2>
+            {actions}
+          </>
+        ) : (
+          <header className="lyo-dialog__header">
+            <div className="lyo-dialog__titles">
+              <h2 id={id}>{label}</h2>
+              {subtitle && (
+                <p id={subtitleId} className="lyo-dialog__subtitle">
+                  {subtitle}
+                </p>
+              )}
+            </div>
+            {actions && <div className="lyo-dialog__actions">{actions}</div>}
+            <button
+              type="button"
+              className="lyo-icon-btn"
+              aria-label="关闭"
+              onClick={close}
+            >
+              <Icon name="close" />
+            </button>
+          </header>
+        )}
+        <div className="lyo-dialog__body lyo-dialog-body lyo-scroll">
+          {children}
+        </div>
+        {footer &&
+          (variant === "palette" ? (
+            <footer className="lyo-palette__footer" aria-hidden="true">
+              {footer}
+            </footer>
+          ) : (
+            <footer className="lyo-dialog__footer">{footer}</footer>
+          ))}
+      </div>
     </dialog>
   );
 }
@@ -1976,16 +2394,12 @@ function SearchDialog({
   const [results, setResults] = useState<SearchHit[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-  const input = useRef<HTMLInputElement>(null);
   const listId = useId();
   const term = query.trim();
   const rows = term
     ? results
     : recent.map((page) => ({ ...page, snippet: "" }));
 
-  useEffect(() => {
-    input.current?.focus();
-  }, []);
   useEffect(() => {
     if (!term) return;
     let current = true;
@@ -2009,48 +2423,68 @@ function SearchDialog({
   }, [search, term]);
 
   return (
-    <Dialog label="搜索页面" close={close}>
-      <input
-        className="lyo-search-input"
-        ref={input}
-        aria-label="搜索关键词"
-        role="combobox"
-        aria-expanded="true"
-        aria-controls={listId}
-        aria-activedescendant={
-          rows[selected] ? `${listId}-${selected}` : undefined
-        }
-        value={query}
-        placeholder="输入标题或正文关键词"
-        onChange={(event) => {
-          setQuery(event.target.value);
-          setResults([]);
-          setError("");
-          setLoading(Boolean(event.target.value.trim()));
-          setSelected(0);
-        }}
-        onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing) return;
-          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-            event.preventDefault();
-            if (!rows.length) return;
-            const change = event.key === "ArrowDown" ? 1 : -1;
-            const next = (selected + change + rows.length) % rows.length;
-            setSelected(next);
-            document
-              .getElementById(`${listId}-${next}`)
-              ?.scrollIntoView?.({ block: "nearest" });
-          }
-          if (event.key === "Enter") {
-            const row = rows[selected];
-            if (row) {
-              event.preventDefault();
-              select(row.doc_id);
+    <Dialog
+      label="搜索页面"
+      variant="palette"
+      close={close}
+      actions={
+        <div className="lyo-palette__input-row">
+          <Icon name="search" />
+          <input
+            className="lyo-search-input"
+            aria-label="搜索关键词"
+            role="combobox"
+            aria-expanded="true"
+            aria-controls={listId}
+            aria-activedescendant={
+              rows[selected] ? `${listId}-${selected}` : undefined
             }
-          }
-        }}
-      />
-      {!term && <h3>最近访问</h3>}
+            value={query}
+            placeholder="输入标题或正文关键词"
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setResults([]);
+              setError("");
+              setLoading(Boolean(event.target.value.trim()));
+              setSelected(0);
+            }}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                event.preventDefault();
+                if (!rows.length) return;
+                const change = event.key === "ArrowDown" ? 1 : -1;
+                const next = (selected + change + rows.length) % rows.length;
+                setSelected(next);
+                document
+                  .getElementById(`${listId}-${next}`)
+                  ?.scrollIntoView?.({ block: "nearest" });
+              }
+              if (event.key === "Enter") {
+                const row = rows[selected];
+                if (row) {
+                  event.preventDefault();
+                  select(row.doc_id);
+                }
+              }
+            }}
+          />
+          {loading && (
+            <span className="lyo-spinner" role="status" aria-label="加载中" />
+          )}
+          <button
+            type="button"
+            className="lyo-kbd-btn"
+            aria-label="关闭"
+            onClick={close}
+          >
+            esc
+          </button>
+        </div>
+      }
+      footer="↑↓ 选择 · ↵ 打开 · esc 关闭"
+    >
+      {!term && <h3 className="lyo-palette__caption">最近访问</h3>}
       <div
         role="listbox"
         id={listId}
@@ -2064,12 +2498,14 @@ function SearchDialog({
             role="option"
             tabIndex={-1}
             aria-selected={index === selected}
+            onMouseEnter={() => setSelected(index)}
           >
             <button
               type="button"
               tabIndex={-1}
               onClick={() => select(row.doc_id)}
             >
+              <Icon name="doc" />
               <strong>{row.title}</strong>
               {row.snippet && (
                 <span>
@@ -2081,7 +2517,10 @@ function SearchDialog({
         ))}
       </div>
       {error ? (
-        <p role="alert">{error}</p>
+        <p className="lyo-notice" role="alert">
+          <Icon name="alert" />
+          {error}
+        </p>
       ) : (
         !rows.length && (
           <p className="lyo-muted">

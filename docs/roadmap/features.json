@@ -430,7 +430,7 @@
       "title": "统一弹窗、抽屉与 Spotlight 命令面板体系（3 Tab 同步健康、卡片式导入导出、⌘K 面板、历史/回收站抽屉与 Toast 通知栈）",
       "phase": "P3",
       "spec": "docs/specs/018-dialogs-overlays.md",
-      "status": "todo",
+      "status": "done",
       "depends_on": ["F-016"],
       "acceptance": [
         "AC-018-01",
@@ -440,8 +440,16 @@
         "AC-018-05",
         "AC-018-06"
       ],
-      "evidence": null,
-      "notes": "源自 Claude Opus 5.5 (xhigh) UI/UX 美学重构蓝图第三阶段"
+      "evidence": {
+        "executor": "codex/icodeproxy/gpt-6.2-sol",
+        "commands": [
+          "just verify",
+          "node scripts/harness/check-specs.mjs --verify-ac F-018"
+        ],
+        "summary": "Unified Dialog/Drawer/Palette skeleton with dark-mode-safe dialog-owned scrim, deliberate backdrop click-to-close guard, Escape handling, and focus restoration; 3-Tab Sync & Backup Health modal (persistent mounted tabpanels toggled via hidden, keyboard Arrow/Home/End roving tabindex, top sync hero card, unpaired VPS jump CTA, 3x2 kv grid with Device ID copy, 2-col forms preserving all 9 input names, 6 dt labels & 5 buttons); non-tab dual-card Import/Export modal with 3 export tiles & warning/success feedback card; Spotlight Cmd+K command palette with combobox/listbox navigation, active left bar, <mark> highlights & footer hints; History timeline & Trash drawers; persistent fixed bottom .lyo-toast-region inside main.lyo-workspace for errors & bulk-delete undo; 6 real JSDOM interaction tests covering AC-018-01..AC-018-06 (119/119 Vitest + 65/65 Rust + 10/10 harness + Biome 0 warnings + Vite build passed)",
+        "date": "2026-12-03"
+      },
+      "notes": "源自 Claude Opus 5.5 (xhigh) UI/UX 美学重构蓝图第三阶段（全部 UI 重构闭环完成）"
     }
   ],
   "backlog": [

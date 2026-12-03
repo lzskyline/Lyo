@@ -32,6 +32,56 @@ async function updateText(
   return bytes;
 }
 
+let workspace: Promise<typeof LyoWorkspaceApp> | undefined;
+
+function loadWorkspace() {
+  workspace ??= bundleWorkspace();
+  return workspace;
+}
+
+async function bundleWorkspace() {
+  const appRequire = createRequire(
+    new URL("../apps/lyo-app/package.json", import.meta.url),
+  );
+  const bundle = await build({
+    configFile: false,
+    logLevel: "silent",
+    build: {
+      ssr: fileURLToPath(
+        new URL("../packages/ui/src/index.tsx", import.meta.url),
+      ),
+      write: false,
+      rollupOptions: {
+        external: (id) => id.startsWith("@lyo/diagrams/"),
+      },
+    },
+    plugins: [
+      {
+        name: "app-react",
+        enforce: "pre",
+        resolveId(id) {
+          if (id === "react" || id.startsWith("react/")) {
+            return {
+              id: pathToFileURL(appRequire.resolve(id)).href,
+              external: true,
+            };
+          }
+        },
+      },
+    ],
+  });
+  if (!("output" in bundle)) throw new Error("missing workspace bundle");
+  const chunk = bundle.output.find(
+    (file) => file.type === "chunk" && file.isEntry,
+  );
+  if (chunk?.type !== "chunk") throw new Error("missing workspace entry");
+  const entry = `data:text/javascript;base64,${Buffer.from(chunk.code).toString("base64")}`;
+  const { LyoWorkspaceApp: Workspace } = (await import(
+    /* @vite-ignore */ entry
+  )) as { LyoWorkspaceApp: typeof LyoWorkspaceApp };
+  return Workspace;
+}
+
 afterEach(() => vi.useRealTimers());
 
 describe("F-007 app shell", () => {
@@ -205,44 +255,6 @@ describe("F-010 wolai migration", () => {
     expect(await tauri.importWolai("test.zip", "parent")).toEqual(blankSummary);
     expect(binding).toHaveBeenCalledExactlyOnceWith("test.zip", "parent");
 
-    const appRequire = createRequire(
-      new URL("../apps/lyo-app/package.json", import.meta.url),
-    );
-    const bundle = await build({
-      configFile: false,
-      logLevel: "silent",
-      build: {
-        ssr: fileURLToPath(
-          new URL("../packages/ui/src/index.tsx", import.meta.url),
-        ),
-        write: false,
-        rollupOptions: {
-          external: (id) => id.startsWith("@lyo/diagrams/"),
-        },
-      },
-      plugins: [
-        {
-          name: "app-react",
-          enforce: "pre",
-          resolveId(id) {
-            if (id === "react" || id.startsWith("react/")) {
-              return {
-                id: pathToFileURL(appRequire.resolve(id)).href,
-                external: true,
-              };
-            }
-          },
-        },
-      ],
-    });
-    if (!("output" in bundle)) throw new Error("missing workspace bundle");
-    const chunk = bundle.output.find(
-      (file) => file.type === "chunk" && file.isEntry,
-    );
-    if (chunk?.type !== "chunk") throw new Error("missing workspace entry");
-    const entry =
-      "data:text/javascript;base64," +
-      Buffer.from(chunk.code).toString("base64");
     const { window } = new JSDOM("<!doctype html><body></body>");
     vi.stubGlobal("localStorage", { getItem: () => null, setItem: vi.fn() });
     for (const key of [
@@ -253,6 +265,7 @@ describe("F-010 wolai migration", () => {
     ] as const)
       vi.stubGlobal(key, window[key]);
     vi.stubGlobal("window", window);
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem: vi.fn() });
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const host = window.document.createElement("div");
     window.document.body.append(host);
@@ -265,9 +278,7 @@ describe("F-010 wolai migration", () => {
         (item) => item.textContent?.trim() === name,
       );
     try {
-      const { LyoWorkspaceApp: Workspace } = (await import(
-        /* @vite-ignore */ entry
-      )) as { LyoWorkspaceApp: typeof LyoWorkspaceApp };
+      const Workspace = await loadWorkspace();
       await act(async () => {
         root.render(
           createElement(Workspace, {
@@ -381,5 +392,401 @@ describe("F-013 sync and bulk-delete host bridge", () => {
     await expect(
       bridge.dismissBulkDeleteAlert("missing-alert"),
     ).resolves.toBeUndefined();
+  });
+});
+
+describe("F-018 dialogs & overlays", () => {
+  async function mount(bridge = memory()) {
+    const { window } = new JSDOM("<!doctype html><body></body>", {
+      pretendToBeVisual: true,
+    });
+    for (const key of [
+      "document",
+      "Event",
+      "FormData",
+      "HTMLElement",
+      "HTMLInputElement",
+      "Node",
+      "navigator",
+    ] as const)
+      vi.stubGlobal(key, window[key]);
+    vi.stubGlobal("window", window);
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem: vi.fn() });
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("matchMedia", () => ({
+      matches: true,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    const host = document.createElement("div");
+    document.body.append(host);
+    const { createRoot } = await import(
+      "../apps/lyo-app/node_modules/react-dom/client"
+    );
+    const root = createRoot(host);
+    cleanup = async () => {
+      await act(async () => root.unmount());
+      window.close();
+    };
+    const Workspace = await loadWorkspace();
+    await act(async () => {
+      root.render(
+        createElement(Workspace, {
+          bridge,
+          Editor: ({ docId }) => createElement("div", { "data-page": docId }),
+        }),
+      );
+    });
+    function get<T extends Element = HTMLElement>(
+      selector: string,
+      scope: ParentNode = host,
+    ) {
+      const found = scope.querySelector<T>(selector);
+      if (!found) throw new Error(`Missing ${selector}`);
+      return found;
+    }
+    function button(text: string, scope: ParentNode = host) {
+      const found = [...scope.querySelectorAll("button")].find(
+        (item) => item.textContent?.trim() === text,
+      );
+      if (!found) throw new Error(`Missing button ${text}`);
+      return found;
+    }
+    const click = (item: HTMLElement) => act(async () => item.click());
+    const key = (
+      target: EventTarget,
+      value: string,
+      options?: KeyboardEventInit,
+    ) =>
+      act(async () => {
+        target.dispatchEvent(
+          new window.KeyboardEvent("keydown", {
+            key: value,
+            bubbles: true,
+            cancelable: true,
+            ...options,
+          }),
+        );
+      });
+    const type = (item: HTMLInputElement, value: string) =>
+      act(async () => {
+        Object.getOwnPropertyDescriptor(
+          window.HTMLInputElement.prototype,
+          "value",
+        )?.set?.call(item, value);
+        item.dispatchEvent(new window.Event("input", { bubbles: true }));
+      });
+    const dialog = () =>
+      get<HTMLDialogElement>("main.lyo-workspace dialog[open]");
+    return { host, window, get, button, click, key, type, dialog };
+  }
+
+  let cleanup: (() => Promise<void>) | undefined;
+  afterEach(async () => {
+    try {
+      await cleanup?.();
+    } finally {
+      cleanup = undefined;
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("AC-018-01 closes from Escape, the close button and deliberate backdrop clicks and restores focus", async () => {
+    const ui = await mount();
+    const trigger = ui.button("导入/导出");
+    await ui.click(trigger);
+    const dialog = ui.dialog();
+    expect(dialog.dataset.variant).toBe("dialog");
+    expect(dialog.dataset.size).toBe("md");
+    expect(document.activeElement).toBe(
+      ui.get('input[aria-label="导出路径"]', dialog),
+    );
+    const panel = ui.get(".lyo-dialog__panel", dialog);
+    await act(async () => {
+      panel.dispatchEvent(
+        new ui.window.MouseEvent("mousedown", { bubbles: true }),
+      );
+      dialog.click();
+    });
+    expect(ui.dialog()).toBe(dialog);
+    await act(async () => {
+      dialog.dispatchEvent(
+        new ui.window.MouseEvent("mousedown", { bubbles: true }),
+      );
+      dialog.click();
+    });
+    expect(dialog.isConnected).toBe(false);
+    expect(document.activeElement).toBe(trigger);
+
+    await ui.click(trigger);
+    await ui.key(document.activeElement ?? ui.dialog(), "Escape");
+    expect(ui.host.querySelector("dialog")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    await ui.click(trigger);
+    await ui.click(
+      ui.get('button.lyo-icon-btn[aria-label="关闭"]', ui.dialog()),
+    );
+    expect(ui.host.querySelector("dialog")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    await ui.click(trigger);
+    await act(async () => {
+      ui.dialog().dispatchEvent(
+        new ui.window.Event("cancel", { cancelable: true }),
+      );
+    });
+    expect(ui.host.querySelector("dialog")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("AC-018-02 keeps three tab panels mounted and preserves form inputs and actions", async () => {
+    const bridge = memory();
+    const ui = await mount(bridge);
+    await ui.click(ui.get(".lyo-sync-pill"));
+    const dialog = ui.dialog();
+    expect(dialog.dataset.size).toBe("lg");
+    const tabs = [
+      ...ui
+        .get('[role="tablist"][aria-label="同步与备份设置"]')
+        .querySelectorAll<HTMLButtonElement>('[role="tab"]'),
+    ];
+    expect(tabs.map((tab) => tab.textContent?.trim())).toEqual([
+      "状态与同步",
+      "VPS 服务器",
+      "Koofr 容灾备份",
+    ]);
+    const panels = [
+      ...dialog.querySelectorAll<HTMLElement>('[role="tabpanel"]'),
+    ];
+    const [status, vps, koofr] = tabs;
+    if (!status || !vps || !koofr) throw new Error("Missing sync tabs");
+    expect(panels.map((panel) => panel.hidden)).toEqual([false, true, true]);
+    expect(document.activeElement).toBe(status);
+    await ui.key(status, "ArrowRight");
+    expect(document.activeElement).toBe(vps);
+    expect(tabs.map((tab) => tab.tabIndex)).toEqual([-1, 0, -1]);
+    expect(panels.map((panel) => panel.hidden)).toEqual([true, false, true]);
+    const url = ui.get<HTMLInputElement>('input[name="vpsUrl"]', dialog);
+    await ui.type(url, "https://sync.lyo.local");
+    await ui.key(vps, "End");
+    expect(document.activeElement).toBe(koofr);
+    await ui.key(koofr, "ArrowLeft");
+    expect(document.activeElement).toBe(vps);
+    expect(
+      [...dialog.querySelectorAll("input")].map((input) => input.name),
+    ).toEqual([
+      "vpsUrl",
+      "pairingCode",
+      "deviceName",
+      "koofrUsername",
+      "koofrPassword",
+      "koofrWorkspace",
+      "koofrWebdav",
+      "username",
+      "password",
+    ]);
+    expect(
+      [...dialog.querySelectorAll("dl.lyo-status-details > div > dt")].map(
+        (dt) => dt.textContent,
+      ),
+    ).toEqual(["同步", "最后同步", "本地快照", "Koofr 备份", "VPS", "设备"]);
+    expect(ui.get(".lyo-sync-hero.lyo-card")).toBeTruthy();
+    expect(ui.get('button[aria-label="复制设备 ID"]')).toBeTruthy();
+    for (const name of [
+      "配对 VPS",
+      "保存 Koofr 配置",
+      "立即双向同步",
+      "立即本地快照",
+    ]) {
+      expect(ui.button(name, dialog).disabled).toBe(false);
+    }
+    expect(ui.button("上传快照到 Koofr", dialog).disabled).toBe(true);
+    await ui.click(status);
+    await ui.click(ui.button("立即本地快照", dialog));
+    expect(ui.button("上传快照到 Koofr", dialog).disabled).toBe(false);
+    await ui.click(ui.button("前往配对 VPS", dialog));
+    expect(document.activeElement).toBe(url);
+    expect(url.value).toBe("https://sync.lyo.local");
+  });
+
+  it("AC-018-03 exposes both transfer cards and reports skipped files as warnings", async () => {
+    const bridge = memory();
+    await bridge.createPage(null, "导出页");
+    const initialSummary = await bridge.importWolai("example.zip", null);
+    vi.spyOn(bridge, "importWolai").mockResolvedValue({
+      ...initialSummary,
+      skipped_files: ["附件"],
+      warnings: [],
+    });
+    const ui = await mount(bridge);
+    await ui.click(ui.button("导入/导出"));
+    const dialog = ui.dialog();
+    expect(dialog.querySelector('[role="tablist"]')).toBeNull();
+    expect(
+      dialog.querySelectorAll(".lyo-card.lyo-transfer-section"),
+    ).toHaveLength(2);
+    const wolai = ui.get<HTMLInputElement>(
+      'input[aria-label="wolai 导出路径"]',
+      dialog,
+    );
+    expect(wolai.closest("[hidden]")).toBeNull();
+    const tiles = [...dialog.querySelectorAll(".lyo-tiles button")];
+    expect(tiles.map((tile) => tile.textContent?.trim())).toEqual([
+      "当前页 Markdown",
+      "页面树 Markdown",
+      "当前页 PDF",
+    ]);
+    for (const tile of tiles) {
+      expect(tile.childNodes).toHaveLength(2);
+      expect(
+        document
+          .getElementById(tile.getAttribute("aria-describedby") ?? "")
+          ?.closest("button"),
+      ).toBeNull();
+    }
+    expect(ui.button("导入 Markdown", dialog).disabled).toBe(true);
+    const importButton = ui.button("导入 wolai", dialog);
+    expect(importButton.disabled).toBe(true);
+    await ui.type(wolai, "example.zip");
+    expect(importButton.disabled).toBe(false);
+    await ui.click(importButton);
+    expect(ui.get(".lyo-transfer-result").dataset.tone).toBe("warning");
+  });
+
+  it("AC-018-04 opens Spotlight with Cmd+K, navigates results and opens a highlighted match", async () => {
+    const bridge = memory();
+    const first = await bridge.createPage(null, "甲页");
+    const second = await bridge.createPage(null, "乙页");
+    await updateText(bridge, first, "共同关键词 第一条", "first");
+    await updateText(bridge, second, "共同关键词 第二条", "second");
+    const ui = await mount(bridge);
+    await ui.key(document, "k", { metaKey: true });
+    const dialog = ui.dialog();
+    expect(dialog.dataset.variant).toBe("palette");
+    const input = ui.get<HTMLInputElement>(
+      '.lyo-palette__input-row input[role="combobox"]',
+      dialog,
+    );
+    expect(document.activeElement).toBe(input);
+    expect(ui.get(".lyo-kbd-btn[aria-label=关闭]", dialog).textContent).toBe(
+      "esc",
+    );
+    expect(
+      ui.get('.lyo-palette__footer[aria-hidden="true"]', dialog).textContent,
+    ).toBe("↑↓ 选择 · ↵ 打开 · esc 关闭");
+    await ui.type(input, "共同关键词");
+    const list = ui.get('[role="listbox"]', dialog);
+    expect(list.id).toBe(input.getAttribute("aria-controls"));
+    expect(list.querySelectorAll("mark")).toHaveLength(2);
+    expect(list.querySelector("mark")?.textContent).toBe("共同关键词");
+    const before = input.getAttribute("aria-activedescendant");
+    await ui.key(input, "ArrowDown");
+    const after = input.getAttribute("aria-activedescendant");
+    expect(after).not.toBe(before);
+    const selected = ui.get('[role="option"][aria-selected="true"]', list);
+    expect(selected.id).toBe(after);
+    const target =
+      selected.querySelector("strong")?.textContent === "甲页" ? first : second;
+    await ui.key(input, "ArrowUp");
+    expect(input.getAttribute("aria-activedescendant")).toBe(before);
+    await ui.key(input, "ArrowDown");
+    await ui.key(input, "Enter");
+    expect(dialog.isConnected).toBe(false);
+    expect(ui.get("[data-page]").dataset.page).toBe(target);
+  });
+
+  it("AC-018-05 creates and restores a revision and restores a trashed page from drawers", async () => {
+    const bridge = memory();
+    const page = await bridge.createPage(null, "历史页");
+    const trash = await bridge.createPage(null, "已删除页");
+    await updateText(bridge, page, "旧正文", "old");
+    await bridge.softDeletePage(trash);
+    await updateText(bridge, trash, "删除后编辑", "trash-edit");
+    const ui = await mount(bridge);
+    await ui.click(ui.get('button[aria-label="历史版本"]'));
+    expect(ui.dialog().dataset.variant).toBe("drawer");
+    expect(ui.get(".lyo-overlay-empty").textContent).toContain("尚无历史版本");
+    await ui.click(ui.button("创建版本", ui.get(".lyo-dialog__actions")));
+    await updateText(bridge, page, "新正文", "new");
+    await ui.click(ui.get(".lyo-revisions button"));
+    expect(ui.get('.lyo-diff p[data-kind="added"]').textContent).toContain(
+      "新正文",
+    );
+    expect(ui.get('.lyo-diff p[data-kind="removed"]').textContent).toContain(
+      "旧正文",
+    );
+    const restore = ui.button("恢复此版本", ui.get(".lyo-dialog__footer"));
+    expect(restore.disabled).toBe(false);
+    await ui.click(restore);
+    expect((await bridge.getDocumentMeta(page)).plain_text).toBe("旧正文");
+    await ui.click(ui.get(".lyo-trash-button"));
+    expect(ui.dialog().dataset.variant).toBe("drawer");
+    expect(
+      ui.get('.lyo-record .lyo-badge[data-tone="warning"]').textContent,
+    ).toBe("删除后有修改");
+    await ui.click(ui.button("恢复", ui.get(".lyo-record")));
+    expect(await bridge.listTrash()).toEqual([]);
+    expect(ui.get(".lyo-overlay-empty").textContent).toBe("回收站为空。");
+  });
+
+  it("AC-018-06 keeps errors and bulk-delete actions in persistent workspace toasts", async () => {
+    const bridge = memory();
+    let alerts = ["undo", "dismiss"].map((id) => ({
+      alert_id: id,
+      kind: "page",
+      affected_doc_ids: [],
+      deleted_pages: 20,
+      chars_removed: 500,
+      created_at: 0,
+      dismissed: false,
+    }));
+    vi.spyOn(bridge, "listBulkDeleteAlerts").mockImplementation(
+      async () => alerts,
+    );
+    const undo = vi
+      .spyOn(bridge, "undoBulkDeleteAlert")
+      .mockImplementation(async (id) => {
+        alerts = alerts.filter((alert) => alert.alert_id !== id);
+      });
+    const dismiss = vi
+      .spyOn(bridge, "dismissBulkDeleteAlert")
+      .mockImplementation(async (id) => {
+        alerts = alerts.map((alert) =>
+          alert.alert_id === id ? { ...alert, dismissed: true } : alert,
+        );
+      });
+    vi.spyOn(bridge, "defaultExportDir").mockRejectedValue(
+      new Error("目录不可用"),
+    );
+    const ui = await mount(bridge);
+    await ui.click(ui.button("导入/导出"));
+    await ui.click(ui.get('button[aria-label="关闭"]', ui.dialog()));
+    const region = ui.get("main.lyo-workspace .lyo-toast-region");
+    expect(
+      ui
+        .get(".lyo-document-body")
+        .querySelector('[role="alert"], [role="status"]'),
+    ).toBeNull();
+    expect(
+      ui.get('.lyo-toast[data-tone="danger"][role="alert"]', region)
+        .textContent,
+    ).toBe("目录不可用");
+    expect(
+      region.querySelectorAll('.lyo-toast[data-tone="warning"][role="status"]'),
+    ).toHaveLength(2);
+    vi.useFakeTimers();
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    expect(region.querySelectorAll(".lyo-toast")).toHaveLength(3);
+    vi.useRealTimers();
+    await ui.click(ui.get('button[aria-label="关闭提示"]', region));
+    expect(region.querySelector('[role="alert"]')).toBeNull();
+    await ui.click(
+      ui.button("一键撤销恢复", ui.get('[role="status"]', region)),
+    );
+    expect(undo).toHaveBeenCalledExactlyOnceWith("undo");
+    await ui.click(ui.button("忽略", ui.get('[role="status"]', region)));
+    expect(dismiss).toHaveBeenCalledExactlyOnceWith("dismiss");
+    expect(ui.host.querySelector(".lyo-toast")).toBeNull();
   });
 });

@@ -2,6 +2,11 @@
 
 > 仅滚动保留最近 20 条，更早记录留在 git 历史。
 
+- **2026-12-03** | 主控：Gemini 4 Neon | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-018
+  - 完成基于 Claude Opus 5.5（`xhigh`）蓝图的收官阶段 `F-018`（统一弹窗、抽屉与 Spotlight 命令面板体系）：重构统一 `Dialog` 骨架（支持 `dialog`/`drawer`/`palette` 变体与 `md`/`lg` 尺寸，`<dialog>` 自绘暗色兼容遮罩、防拖选误关遮罩守卫、`Esc`/关闭按钮与焦点自动归还）；将超长同步与备份弹窗拆分为 3 Tab（状态与同步 / VPS 服务器 / Koofr 容灾备份，面板常驻 DOM 以 `hidden` 切换、键盘方向键导航、顶部同步健康概览卡 + 3×2 状态栅格与设备 ID 复制 + 2 列紧凑表单）；卡片化无 Tab 导入与导出弹窗（3 列磁贴导出 + 并排次按钮导入 + 成功/警告色反馈条）；升级 ⌘K 为 Spotlight 命令面板（52px 搜索行、左蓝条高亮、`mark` 命中与底部键盘提示）；统一历史版本（竖向时间线 + 绿红 Diff + footer 恢复）与回收站抽屉；将错误提示与大批量删除撤销横幅迁至 `main.lyo-workspace` 内固定底部 `.lyo-toast-region`（不占文档流、永不自动消失）。
+  - 在 `tests/app-shell.test.ts` 新增 6 项真实 JSDOM 交互测试完整覆盖 `AC-018-01`…`AC-018-06`；主控逐行审计一次通过，独立复跑 `just verify`（119 Vitest + 65 Rust + 10/10 harness + Biome 0 error/0 warning + Vite build）与 `check-specs --verify-ac F-018` 全绿。
+  - 下一步：执行全量实机视觉对比（浅色/深色主工作区 + 3 Tab 同步弹窗 + 导入导出卡片 + ⌘K Spotlight）、验证 `just doctor` / `just verify-recovery` / `cargo deny check` 并执行 `just release mac` 输出签名版 `Lyo.app` 与 `lyo-sync-server` 完成最终交付。
+
 - **2026-12-03** | 主控：Gemini 4 Neon | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-017
   - 完成基于 Claude Opus 5.5（`xhigh`）蓝图的第二阶段 `F-017`（飞书级所见即所得编辑器悬浮层与全块级排版）：新增 `floating.ts` / `blockHandle.ts` / `colors.ts` / `Icon.tsx`；落地零布局位移的选区悬浮 Pill（含原位链接输入与浮动圆形语义色板）、上下文单行悬浮表格栏（真实表格节点锚定 + 7 色 `td/th[data-background]` 双主题渲染 + 彻底移除英文色名文本按钮）、左槽 `+`/`⋮⋮` 块手柄与全套块菜单；在 `blockActions.ts` 加法新增经 `view.dispatch` 接入 Loro 与撤销栈的 `moveBlockTransaction`（修复下移交换）、`setBlockSemanticColorTransaction` 与 `convertBlockTransaction`；升级 Slash/Mention 菜单支持方向键循环与 `aria-activedescendant` 同步、4 组分组、新增 H2/H3、隐藏内部未知块并修复 Toggle 插入默认展开；全量精修 `editor.css`（15px/1.7 正文、柔和 tint Callout 卡片与图标槽、16px 自定义 TaskList 复选框、圆角代码块与 11px 语言角标、0.875em 行内代码与圆角固定布局表格）。
   - 两轮逐行审查先后拦截并修复视口/shell 坐标混用、工具栏色块平铺溢出、表格表头/底色层级取值错误、`editor.css` 清理回归（TaskList 4px 尺寸、Callout 44px 内边距、误删 `[data-text-color]`/`blockquote`/`ul`/`ol`）、红切蓝误删色、左槽移入 `pointerleave` 消失以及 F-017 占位测试升级为真实挂载断言。
