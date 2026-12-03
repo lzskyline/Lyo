@@ -1,3 +1,4 @@
+import { darkTokens, tokens } from "@lyo/design-tokens";
 import { PlantUmlSandboxHost } from "./plantuml-protocol";
 
 export { PlantUmlSandboxHost } from "./plantuml-protocol";
@@ -40,8 +41,90 @@ const CACHE_VERSION: Record<DiagramEngine, string> = {
   mermaid: "12.4.0",
   plantuml: "1.2026.10",
 };
+export const DIAGRAM_THEME_VERSION = "lyo-base-1";
+
 let mermaidQueue: Promise<unknown> = Promise.resolve();
 let mermaidId = 0;
+
+export function mermaidTheme(theme?: DiagramTheme, fontStack?: string) {
+  const palette = theme === "dark" ? darkTokens : tokens;
+  return {
+    darkMode: theme === "dark",
+    primaryColor: palette["diagram-node-fill"],
+    primaryBorderColor: palette["diagram-node-border"],
+    primaryTextColor: palette["diagram-text"],
+    activeTaskBkgColor: palette["diagram-accent"],
+    textColor: palette["diagram-text"],
+    lineColor: palette["diagram-line"],
+    secondaryColor: palette["diagram-cluster-fill"],
+    tertiaryColor: palette["diagram-cluster-fill"],
+    clusterBkg: palette["diagram-cluster-fill"],
+    clusterBorder: palette["diagram-cluster-border"],
+    edgeLabelBackground: palette["diagram-edge-label-bg"],
+    noteBkgColor: palette["diagram-note-fill"],
+    noteBorderColor: palette["diagram-note-border"],
+    noteTextColor: palette["diagram-text"],
+    actorBkg: palette["diagram-node-fill"],
+    actorBorder: palette["diagram-node-border"],
+    actorTextColor: palette["diagram-text"],
+    actorLineColor: palette["diagram-line"],
+    signalColor: palette["diagram-line"],
+    signalTextColor: palette["diagram-text"],
+    fontFamily:
+      fontStack && fontStack !== "system" && !fontStack.includes("var(")
+        ? fontStack
+        : tokens["font-macos"],
+  };
+}
+
+export function plantumlSkin(theme?: DiagramTheme): string {
+  const palette = theme === "dark" ? darkTokens : tokens;
+  return [
+    "skinparam backgroundColor transparent",
+    "skinparam shadowing false",
+    `skinparam defaultFontColor ${palette["diagram-text"]}`,
+    `skinparam ArrowColor ${palette["diagram-line"]}`,
+    `skinparam LineColor ${palette["diagram-line"]}`,
+    `skinparam BorderColor ${palette["diagram-node-border"]}`,
+    `skinparam NoteBackgroundColor ${palette["diagram-note-fill"]}`,
+    `skinparam NoteBorderColor ${palette["diagram-note-border"]}`,
+    `skinparam SequenceLifeLineBorderColor ${palette["diagram-line"]}`,
+    `skinparam SequenceLifeLineBackgroundColor ${palette["diagram-accent"]}`,
+    ...[
+      "Activity",
+      "Actor",
+      "Class",
+      "Component",
+      "Object",
+      "Participant",
+      "Rectangle",
+      "State",
+      "Usecase",
+    ].flatMap((kind) => [
+      `skinparam ${kind}BackgroundColor ${palette["diagram-node-fill"]}`,
+      `skinparam ${kind}BorderColor ${palette["diagram-node-border"]}`,
+    ]),
+    `skinparam PackageBackgroundColor ${palette["diagram-cluster-fill"]}`,
+    `skinparam PackageBorderColor ${palette["diagram-cluster-border"]}`,
+  ].join("\n");
+}
+
+function styledPlantUml(source: string, theme?: DiagramTheme) {
+  // Later skinparams in the user's source take precedence over these defaults.
+  const skin = plantumlSkin(theme);
+  const start = /^[ \t]*@start\w+[^\r\n]*(?:\r?\n|$)/im.exec(source);
+  const position = start ? start.index + start[0].length : 0;
+  const prefix = source.slice(0, position);
+  const startLine = prefix.split(/\r?\n/).length;
+  const prelude = `${prefix && !prefix.endsWith("\n") ? "\n" : ""}${skin}\n`;
+  return {
+    source: prefix + prelude + source.slice(position),
+    originalLine: (line: number) =>
+      line < startLine
+        ? line
+        : Math.max(startLine, line - skin.split("\n").length),
+  };
+}
 
 function abortIfNeeded(signal?: AbortSignal) {
   if (signal?.aborted)
@@ -72,16 +155,17 @@ export async function renderDiagram(
     const task = mermaidQueue.then(async () => {
       abortIfNeeded(options.signal);
       const { default: mermaid } = await import("mermaid");
+      const themeVariables = mermaidTheme(options.theme, options.fontStack);
       mermaid.initialize({
         startOnLoad: false,
         securityLevel: "strict",
-        theme: options.theme ?? "default",
+        theme: "base",
+        themeVariables,
+        themeCSS: `.node rect { rx: ${tokens["radius-sm"]}; ry: ${tokens["radius-sm"]}; }`,
+        fontFamily: themeVariables.fontFamily,
         htmlLabels: false,
         flowchart: { htmlLabels: false },
         suppressErrorRendering: true,
-        ...(options.fontStack && options.fontStack !== "system"
-          ? { fontFamily: options.fontStack }
-          : {}),
         secure: [
           "secure",
           "securityLevel",
@@ -110,6 +194,7 @@ export async function renderDiagram(
       offline: true,
     };
   }
+  const styled = styledPlantUml(source, options.theme);
   const window = globalThis.window;
   const useSandbox =
     window?.document.body && !/jsdom/i.test(window.navigator.userAgent);
@@ -118,13 +203,13 @@ export async function renderDiagram(
     const host = plantUmlHosts.get(window) ?? new PlantUmlSandboxHost(window);
     plantUmlHosts.set(window, host);
     result = await host.render(
-      source,
+      styled.source,
       options.theme === "dark",
       options.signal,
     );
   } else {
     const { renderPlantUmlJs } = await import("./plantuml-runtime");
-    result = await renderPlantUmlJs(source, options.theme === "dark");
+    result = await renderPlantUmlJs(styled.source, options.theme === "dark");
   }
   abortIfNeeded(options.signal);
   // PlantUML reports syntax errors through the success callback as an error
@@ -133,7 +218,9 @@ export async function renderDiagram(
     /<text\b[^>]*>\[From textarea \(line (\d+)\) \]<\/text>/i,
   )?.[1];
   if (errorLine && /<text\b[^>]*>\s*Syntax Error/i.test(result.svg))
-    throw new Error(`PlantUML syntax error on line ${errorLine}`);
+    throw new Error(
+      `PlantUML syntax error on line ${styled.originalLine(Number(errorLine))}`,
+    );
   return {
     engine,
     svg: await sanitizeSvg(result.svg),
@@ -186,10 +273,18 @@ export async function diagramCacheKey(
 ): Promise<string> {
   const canonical = typeof themeOrOptions === "string" && source !== undefined;
   const payload = canonical
-    ? [engine, versionOrSource, themeOrOptions, fontStack, source].join("|")
+    ? [
+        engine,
+        versionOrSource,
+        DIAGRAM_THEME_VERSION,
+        themeOrOptions,
+        fontStack,
+        source,
+      ].join("|")
     : [
         engine,
         CACHE_VERSION[engine],
+        DIAGRAM_THEME_VERSION,
         typeof themeOrOptions === "string"
           ? themeOrOptions
           : (themeOrOptions.theme ?? "default"),

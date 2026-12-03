@@ -1,16 +1,40 @@
 // biome-ignore-all lint/a11y/useSemanticElements: Toolbar color swatches are intentionally button controls with radio semantics.
 // biome-ignore-all lint/a11y/useAriaPropsForRole: Swatches provide aria-checked at runtime.
+
 import {
   type LoroDocType,
   loroSyncPluginKey,
+  redo,
+  undo,
   updateLoroToPmState,
 } from "loro-prosemirror";
+import { gapCursor } from "prosemirror-gapcursor";
 import type { Node as ProseMirrorNode } from "prosemirror-model";
-import { EditorState, NodeSelection, TextSelection } from "prosemirror-state";
+import {
+  EditorState,
+  NodeSelection,
+  Plugin,
+  TextSelection,
+} from "prosemirror-state";
 import { CellSelection, isInTable } from "prosemirror-tables";
-import { EditorView, type NodeView } from "prosemirror-view";
-import type { ReactNode, PointerEvent as ReactPointerEvent } from "react";
-import { useEffect, useRef, useState } from "react";
+import {
+  Decoration,
+  DecorationSet,
+  EditorView,
+  type NodeView,
+} from "prosemirror-view";
+import type {
+  KeyboardEvent as ReactKeyboardEvent,
+  ReactNode,
+  PointerEvent as ReactPointerEvent,
+} from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   convertBlockTransaction,
   copyBlockLink,
@@ -21,9 +45,22 @@ import {
 } from "./blockActions";
 import { blockHandlePosition } from "./blockHandle";
 import { normalizeClipboardPayload } from "./clipboardNormalizer";
+import {
+  anchoredMenu,
+  codeBlockView,
+  controlButton,
+  copyButton,
+  disableTextCorrection,
+} from "./codeBlockView";
 import { semanticColorLabels, semanticColors } from "./colors";
-import { placeAbove, safeCoords } from "./floating";
-import { Icon } from "./Icon";
+import {
+  type Placement,
+  type Rect,
+  safeCoords,
+  watchFloating,
+} from "./floating";
+import { createHighlightPlugin } from "./highlight/plugin";
+import { Icon, type IconName } from "./Icon";
 import {
   createLoroPlugins,
   createLoroSession,
@@ -329,6 +366,7 @@ function runMention(view: EditorView, page: PageResult): boolean {
 }
 
 type DiagramNodeView = NodeView & { refresh: () => void };
+type DiagramMode = "source" | "split" | "preview";
 
 function diagramView(
   initial: ProseMirrorNode,
@@ -337,84 +375,143 @@ function diagramView(
   callbacks: () => Pick<LyoEditorProps, "readOnly" | "renderDiagram">,
   onDestroy: () => void,
 ): DiagramNodeView {
+  const document = view.dom.ownerDocument;
   const dom = document.createElement("section");
   dom.className = "lyo-diagram-block";
   dom.dataset.type = "diagram-slot";
   dom.contentEditable = "false";
 
-  const controls = document.createElement("div");
+  const controls = document.createElement("header");
   controls.className = "lyo-diagram-block__controls";
-  const engine = document.createElement("select");
-  engine.setAttribute("aria-label", "图表引擎");
-  engine.add(
-    new (document.defaultView?.Option ?? Option)("Mermaid", "mermaid"),
-  );
-  engine.add(
-    new (document.defaultView?.Option ?? Option)("PlantUML", "plantuml"),
-  );
-  const mode = document.createElement("select");
-  mode.setAttribute("aria-label", "图表视图");
-  mode.add(new (document.defaultView?.Option ?? Option)("分栏", "split"));
-  mode.add(new (document.defaultView?.Option ?? Option)("仅预览", "preview"));
-  mode.add(new (document.defaultView?.Option ?? Option)("仅源码", "source"));
-  controls.append(engine, mode);
-
-  const panels = document.createElement("div");
-  panels.className = "lyo-diagram-block__panels";
+  const engineButton = controlButton(document, "");
+  engineButton.setAttribute("aria-label", "图表引擎");
+  const engineMenu = document.createElement("div");
+  engineMenu.className = "lyo-menu lyo-menu--compact";
+  engineMenu.setAttribute("role", "menu");
+  engineMenu.setAttribute("aria-label", "选择图表引擎");
+  const engineChoices = [
+    ["mermaid", "Mermaid"],
+    ["plantuml", "PlantUML"],
+  ] as const;
+  for (const [value, label] of engineChoices) {
+    const item = controlButton(document, label);
+    item.setAttribute("role", "menuitemradio");
+    item.dataset.engine = value;
+    item.addEventListener("click", () => {
+      closeMenu();
+      updateNode({ engine: value });
+      engineButton.focus();
+    });
+    engineMenu.append(item);
+  }
+  const modes = document.createElement("div");
+  modes.className = "lyo-diagram-block__modes";
+  modes.setAttribute("role", "group");
+  modes.setAttribute("aria-label", "图表视图");
+  const modeButtons = new Map<DiagramMode, HTMLButtonElement>();
+  for (const [value, label] of [
+    ["source", "代码"],
+    ["split", "分栏"],
+    ["preview", "预览"],
+  ] as const) {
+    const button = controlButton(document, label);
+    button.addEventListener("click", () => setMode(value));
+    modes.append(button);
+    modeButtons.set(value, button);
+  }
   const source = document.createElement("textarea");
   source.className = "lyo-diagram-block__source";
-  source.spellcheck = false;
+  disableTextCorrection(source);
   source.setAttribute("aria-label", "图表源码");
+  const copy = copyButton(document, "复制源码", () => source.value);
+  controls.append(engineButton, modes, copy.button);
   const preview = document.createElement("div");
   preview.className = "lyo-diagram-block__preview";
   preview.setAttribute("aria-label", "图表预览");
+  const content = document.createElement("div");
+  content.className = "lyo-diagram-block__content";
+  const panels = document.createElement("div");
+  panels.className = "lyo-diagram-block__panels";
   const error = document.createElement("p");
   error.className = "lyo-diagram-block__error";
   error.setAttribute("role", "status");
   error.hidden = true;
   panels.append(source, preview);
-  dom.append(controls, panels, error);
+  content.append(panels);
+  dom.append(controls, content, error);
 
   let node = initial;
+  let mode: DiagramMode = String(node.attrs.source ?? "").trim()
+    ? "preview"
+    : "split";
   let timer: ReturnType<typeof setTimeout> | undefined;
   let generation = 0;
   let visible = false;
   let lastRequest: LyoEditorProps["renderDiagram"];
-  let lastEngine = "";
-  let lastSource = "";
+  let lastKey = "";
+  let succeeded = false;
+  let previewOnSuccess = false;
 
-  const updateVisibility = () => {
-    controls.hidden = Boolean(callbacks().readOnly);
-    const selectedMode = controls.hidden ? "preview" : mode.value;
-    panels.dataset.mode = selectedMode;
-    source.hidden = selectedMode === "preview";
-    preview.hidden = selectedMode === "source";
+  const closeMenu = anchoredMenu(engineButton, engineMenu, view.dom, () =>
+    engineMenu.querySelector('[aria-checked="true"]'),
+  );
+
+  const resizeSource = () => {
+    source.style.height = "auto";
+    source.style.height = `${source.scrollHeight}px`;
   };
-
+  const updateVisibility = () => {
+    const readOnly = callbacks().readOnly;
+    controls.hidden = Boolean(readOnly);
+    const shown = readOnly ? "preview" : mode;
+    dom.dataset.mode = shown;
+    panels.dataset.mode = shown;
+    source.hidden = shown === "preview";
+    preview.hidden = shown === "source";
+    for (const [value, button] of modeButtons)
+      button.setAttribute("aria-pressed", String(value === shown));
+    if (!source.hidden) resizeSource();
+  };
+  const setMode = (next: DiagramMode, focusSource = false) => {
+    mode = next;
+    previewOnSuccess = false;
+    updateVisibility();
+    if (focusSource && !source.hidden) source.focus();
+    if (!timer) void renderNow();
+  };
   const syncAttributes = () => {
-    engine.value = node.attrs.engine === "plantuml" ? "plantuml" : "mermaid";
-    dom.dataset.engine = engine.value;
+    const engine = node.attrs.engine === "plantuml" ? "plantuml" : "mermaid";
+    dom.dataset.engine = engine;
+    engineButton.textContent = `${engine === "plantuml" ? "PlantUML" : "Mermaid"} ▾`;
+    for (const item of engineMenu.querySelectorAll("button"))
+      item.setAttribute("aria-checked", String(item.dataset.engine === engine));
     const value = String(node.attrs.source ?? "");
     if (source.value !== value) source.value = value;
+    if (!source.hidden) resizeSource();
   };
-
   const showError = (message: string) => {
     error.textContent = message;
     error.hidden = !message;
+    dom.toggleAttribute("data-render-error", Boolean(message));
+    if (message && mode !== "split") {
+      mode = "split";
+      updateVisibility();
+    }
   };
-
   const renderNow = async () => {
+    timer = undefined;
     const render = callbacks().renderDiagram;
-    if (!visible || !render || preview.hidden) return;
-    if (
-      lastRequest === render &&
-      lastEngine === engine.value &&
-      lastSource === source.value
-    )
-      return;
+    if (!visible || !render) return;
+    const engine = dom.dataset.engine === "plantuml" ? "plantuml" : "mermaid";
+    const theme =
+      dom.closest("[data-theme]")?.getAttribute("data-theme") === "dark"
+        ? "dark"
+        : "default";
+    const key = JSON.stringify([engine, theme, source.value]);
+    if (lastRequest === render && lastKey === key) return;
     lastRequest = render;
-    lastEngine = engine.value;
-    lastSource = source.value;
+    lastKey = key;
+    succeeded = false;
     const version = ++generation;
     if (!source.value.trim()) {
       preview.replaceChildren();
@@ -422,10 +519,7 @@ function diagramView(
       return;
     }
     try {
-      const result = await render({
-        engine: engine.value === "plantuml" ? "plantuml" : "mermaid",
-        source: source.value,
-      });
+      const result = await render({ engine, source: source.value, theme });
       if (version !== generation) return;
       if (result.error) {
         showError(
@@ -435,21 +529,22 @@ function diagramView(
         );
       } else {
         preview.innerHTML = result.svg;
+        succeeded = true;
         showError("");
+        if (previewOnSuccess) setMode("preview");
       }
     } catch (reason) {
       if (version === generation)
         showError(reason instanceof Error ? reason.message : String(reason));
     }
   };
-
   const schedule = () => {
-    lastRequest = undefined;
+    lastKey = "";
+    succeeded = false;
     generation += 1;
     clearTimeout(timer);
-    if (visible) timer = setTimeout(renderNow, 250);
+    timer = visible ? setTimeout(renderNow, 300) : undefined;
   };
-
   const updateNode = (attrs: Record<string, unknown>) => {
     const position = getPos();
     if (position === undefined || !view.editable || callbacks().readOnly)
@@ -467,19 +562,70 @@ function diagramView(
 
   syncAttributes();
   updateVisibility();
-  source.addEventListener("input", () => updateNode({ source: source.value }));
-  engine.addEventListener("change", () => updateNode({ engine: engine.value }));
-  mode.addEventListener("change", () => {
-    updateVisibility();
-    if (!preview.hidden) void renderNow();
+  source.addEventListener("input", () => {
+    resizeSource();
+    updateNode({ source: source.value });
+  });
+  dom.addEventListener("focusout", (event) => {
+    if (
+      mode === "preview" ||
+      (event.relatedTarget instanceof Node && dom.contains(event.relatedTarget))
+    )
+      return;
+    if (succeeded) setMode("preview");
+    else previewOnSuccess = true;
+  });
+  dom.addEventListener("focusin", () => {
+    previewOnSuccess = false;
+  });
+  preview.addEventListener("dblclick", () => {
+    if (view.editable) setMode("split", true);
+  });
+  source.addEventListener("keydown", (event) => {
+    if (event.isComposing || event.keyCode === 229) return;
+    if (
+      event.key === "Tab" &&
+      !event.shiftKey &&
+      !event.metaKey &&
+      !event.ctrlKey
+    ) {
+      event.preventDefault();
+      source.setRangeText(
+        "  ",
+        source.selectionStart,
+        source.selectionEnd,
+        "end",
+      );
+      resizeSource();
+      updateNode({ source: source.value });
+    }
+  });
+  dom.addEventListener("keydown", (event) => {
+    if (
+      event.defaultPrevented ||
+      event.isComposing ||
+      (event.key !== "Escape" &&
+        !(event.key === "Enter" && (event.metaKey || event.ctrlKey)))
+    )
+      return;
+    const position = getPos();
+    if (position === undefined) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setMode("preview");
+    view.dispatch(
+      view.state.tr.setSelection(
+        NodeSelection.create(view.state.doc, position),
+      ),
+    );
+    view.focus();
   });
 
   const observer =
     typeof IntersectionObserver === "function"
       ? new IntersectionObserver(
           (entries) => {
-            if (visible || !entries.some((entry) => entry.isIntersecting))
-              return;
+            if (!entries.some((entry) => entry.isIntersecting)) return;
             visible = true;
             observer?.disconnect();
             void renderNow();
@@ -487,12 +633,31 @@ function diagramView(
           { rootMargin: "240px" },
         )
       : undefined;
-  if (observer) {
-    observer.observe(dom);
-  } else {
+  if (observer) observer.observe(dom);
+  else {
     visible = true;
-    void renderNow();
+    // The editor attaches the NodeView before this microtask runs.
+    queueMicrotask(() => {
+      if (dom.isConnected) void renderNow();
+    });
   }
+  const themeObserver = new MutationObserver(() => {
+    if (!timer) void renderNow();
+  });
+  queueMicrotask(() => {
+    if (!dom.isConnected) return;
+    const themeRoot = dom.closest("[data-theme]") ?? document.documentElement;
+    themeObserver.observe(themeRoot, {
+      attributes: true,
+      attributeFilter: ["data-theme"],
+    });
+    if (
+      !source.value &&
+      view.editable &&
+      (view.hasFocus() || document.activeElement === document.body)
+    )
+      source.focus();
+  });
 
   return {
     dom,
@@ -509,22 +674,132 @@ function diagramView(
       return true;
     },
     stopEvent: (event) =>
-      event.target === source ||
-      event.target === engine ||
-      event.target === mode,
+      event.target instanceof Node &&
+      (controls.contains(event.target) ||
+        event.target === source ||
+        event.type === "dblclick"),
     ignoreMutation: () => true,
     refresh() {
       updateVisibility();
-      void renderNow();
+      if (!timer) void renderNow();
     },
     destroy() {
+      closeMenu();
+      copy.destroy();
       observer?.disconnect();
+      themeObserver.disconnect();
       clearTimeout(timer);
       generation += 1;
       onDestroy();
     },
   };
 }
+
+function rectValues(
+  rect: Pick<DOMRect, "top" | "left" | "right" | "bottom">,
+): Rect {
+  return {
+    top: rect.top,
+    left: rect.left,
+    right: rect.right,
+    bottom: rect.bottom,
+    width: rect.right - rect.left,
+    height: rect.bottom - rect.top,
+  };
+}
+
+function selectionFirstLine(view: EditorView): Rect | null {
+  const { from, to } = view.state.selection;
+  try {
+    const start = view.domAtPos(from);
+    const end = view.domAtPos(to);
+    const range = view.dom.ownerDocument.createRange();
+    range.setStart(start.node, start.offset);
+    range.setEnd(end.node, end.offset);
+    const first = range.getClientRects?.()[0];
+    if (first) return rectValues(first);
+  } catch {
+    // The view may be rebuilding its DOM after a remote edit.
+  }
+  return safeCoords(view, from);
+}
+
+function tableRect(view: EditorView): Rect | null {
+  const { selection } = view.state;
+  const from =
+    selection instanceof CellSelection
+      ? selection.$anchorCell
+      : selection.$from;
+  for (let depth = from.depth; depth > 0; depth--) {
+    if (from.node(depth).type.name !== "table") continue;
+    const dom = view.nodeDOM(from.before(depth));
+    if (dom instanceof HTMLElement) return dom.getBoundingClientRect();
+  }
+  return safeCoords(view, selection.from);
+}
+
+function selectedBlockIndex(state?: EditorState): number {
+  if (!state) return 0;
+  return Math.min(state.selection.$from.index(0), state.doc.childCount - 1);
+}
+
+function blockColorSupported(
+  node: ProseMirrorNode | null | undefined,
+  kind: "text" | "background",
+): boolean {
+  if (!node) return false;
+  if (node.type.name === "table") return kind === "background";
+  if (node.isAtom) return false;
+  return true;
+}
+
+function blockColorActive(
+  node: ProseMirrorNode | null | undefined,
+  kind: "text" | "background",
+  color: string,
+): boolean {
+  if (!node) return false;
+  const values = new Set<string>();
+  if (node.type.name === "callout" && kind === "background")
+    return (node.attrs.tone ?? "default") === color;
+  node.descendants((child) => {
+    if (
+      node.type.name === "table" &&
+      child.type.spec.tableRole?.includes("cell")
+    ) {
+      values.add(child.attrs.background ?? "default");
+      return false;
+    }
+    if (child.isText) {
+      const mark = child.marks.find(
+        (mark) =>
+          mark.type.name === (kind === "text" ? "text_color" : "bg_color"),
+      );
+      values.add(mark?.attrs.color ?? "default");
+    }
+  });
+  return values.size
+    ? values.size === 1 && values.has(color)
+    : color === "default";
+}
+
+const conversionOptions: ReadonlyArray<{
+  type: string;
+  icon: IconName;
+  label: string;
+  attrs?: { level: number };
+}> = [
+  { type: "paragraph", icon: "text", label: "文本" },
+  { type: "heading", icon: "heading-1", label: "标题 1", attrs: { level: 1 } },
+  { type: "heading", icon: "heading-2", label: "标题 2", attrs: { level: 2 } },
+  { type: "heading", icon: "heading-3", label: "标题 3", attrs: { level: 3 } },
+  { type: "bullet_list", icon: "list-bullet", label: "项目符号列表" },
+  { type: "ordered_list", icon: "list-ordered", label: "编号列表" },
+  { type: "task_list", icon: "task", label: "待办" },
+  { type: "blockquote", icon: "quote", label: "引用" },
+  { type: "code_block", icon: "code-block", label: "代码块" },
+  { type: "callout", icon: "callout", label: "提示框" },
+] as const;
 
 export function LyoEditor({
   docId,
@@ -567,15 +842,22 @@ export function LyoEditor({
   >(null);
   const [hoverHandle, setHoverHandle] =
     useState<ReturnType<typeof blockHandlePosition>>(null);
-  const [menu, setMenu] = useState(false);
+  const [menuIndex, setMenuIndex] = useState<number | null>(null);
+  const menu = menuIndex !== null;
+  const [submenu, setSubmenu] = useState<"convert" | "color" | null>(null);
+  const [blockActive, setBlockActive] = useState(0);
+  const [subActive, setSubActive] = useState(0);
+  const [selecting, setSelecting] = useState(false);
+  const [tableScrolled, setTableScrolled] = useState(false);
+  const [, redraw] = useState(0);
+  const gutterButton = useRef<HTMLButtonElement>(null);
+  const blockMenu = useRef<HTMLDivElement>(null);
+  const submenuTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const hoveredBlock = useRef<number | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const activeIndexRef = useRef(0);
   const menuIdRef = useRef(`lyo-menu-${Math.random().toString(36).slice(2)}`);
-  const [trigger, setTrigger] = useState<{
-    value: MenuTrigger;
-    top: number;
-    left: number;
-  }>();
+  const [trigger, setTrigger] = useState<MenuTrigger>();
   const results = useRef<
     { trigger: MenuTrigger; pages: PageResult[] } | undefined
   >(undefined);
@@ -592,6 +874,12 @@ export function LyoEditor({
     const queue = new ImeRemoteUpdateQueue(session.doc);
     queueRef.current = queue;
     setTrigger(undefined);
+    setMenuIndex(null);
+    setSubmenu(null);
+    setHoverHandle(null);
+    setSelecting(false);
+    setTableScrolled(false);
+    hoveredBlock.current = null;
     results.current = undefined;
     const state = EditorState.create({
       schema,
@@ -603,21 +891,7 @@ export function LyoEditor({
             setActiveIndex(0);
             results.current = undefined;
             setPages([]);
-            if (!value) {
-              setTrigger(undefined);
-              return;
-            }
-            const bounds = (host.parentElement ?? host).getBoundingClientRect();
-            const caret = safeCoords(view, value.from) ?? {
-              top: 0,
-              left: 0,
-              bottom: 0,
-            };
-            setTrigger({
-              value,
-              top: caret.bottom - bounds.top,
-              left: caret.left - bounds.left,
-            });
+            setTrigger(value);
           },
           (value) => {
             if (value.kind === "mention") {
@@ -650,6 +924,34 @@ export function LyoEditor({
           },
         ),
         createEditorKeymap(),
+        gapCursor(),
+        createHighlightPlugin(),
+        new Plugin({
+          props: {
+            decorations(state) {
+              const { $from, $to, empty } = state.selection;
+              if (!$from.depth) return null;
+              if ($from.parent.type.spec.code && $from.sameParent($to)) {
+                return DecorationSet.create(state.doc, [
+                  Decoration.node($from.before(), $from.after(), {
+                    "data-code-active": "true",
+                  }),
+                ]);
+              }
+              if (
+                !empty ||
+                $from.parent.type.name !== "paragraph" ||
+                $from.parent.content.size
+              )
+                return null;
+              return DecorationSet.create(state.doc, [
+                Decoration.node($from.before(), $from.after(), {
+                  class: "lyo-editor__placeholder",
+                }),
+              ]);
+            },
+          },
+        }),
         createMarkdownInputRulesPlugin(schema),
         ...createLoroPlugins(session),
       ],
@@ -664,18 +966,66 @@ export function LyoEditor({
       return counter;
     }
 
+    const runHistory = (view: EditorView, action: typeof undo) => {
+      if (!view.editable || view.composing) return false;
+      const before = peerVersion();
+      if (!action(view.state, (tr) => view.dispatch(tr))) return false;
+      if (before !== peerVersion()) {
+        callbacks.current.onLocalUpdate?.(
+          session.doc.export({ mode: "update" }),
+        );
+      }
+      return true;
+    };
+
     const views = diagramViews.current;
     const view = new EditorView(host, {
       state,
       editable: () => !callbacks.current.readOnly,
+      handleKeyDown(view, event) {
+        if (
+          event.isComposing ||
+          event.keyCode === 229 ||
+          event.altKey ||
+          !(event.metaKey || event.ctrlKey)
+        )
+          return false;
+        const key = event.key.toLowerCase();
+        if (key === "z") return runHistory(view, event.shiftKey ? redo : undo);
+        if (key === "y" && event.ctrlKey && !event.shiftKey)
+          return runHistory(view, redo);
+        return false;
+      },
+      handleDOMEvents: {
+        beforeinput(view, event) {
+          if (
+            event.inputType !== "historyUndo" &&
+            event.inputType !== "historyRedo"
+          )
+            return false;
+          if (
+            !runHistory(view, event.inputType === "historyUndo" ? undo : redo)
+          )
+            return false;
+          event.preventDefault();
+          return true;
+        },
+      },
       handlePaste(view, event) {
         if (!view.editable) return false;
         const clipboard = event.clipboardData;
         if (!clipboard) return false;
+        const plainText = clipboard.getData("text/plain");
+        if (view.state.selection.$from.parent.type.spec.code && plainText) {
+          view.dispatch(
+            view.state.tr.insertText(plainText.replace(/\r\n?/g, "\n")),
+          );
+          return true;
+        }
         const result = normalizeClipboardPayload(
           {
             html: clipboard.getData("text/html"),
-            text: clipboard.getData("text/plain"),
+            text: plainText,
           },
           schema,
         );
@@ -684,6 +1034,7 @@ export function LyoEditor({
       },
       nodeViews: {
         task_item: taskItemView,
+        code_block: codeBlockView,
         diagram(node, view, getPos) {
           const slot = callbacks.current.renderDiagramSlot;
           if (!callbacks.current.renderDiagram && slot) {
@@ -716,10 +1067,24 @@ export function LyoEditor({
           return;
         const before =
           transaction.docChanged && !sync ? peerVersion() : undefined;
-        const next = view.state.apply(transaction);
+        const previous = view.state;
+        const next = previous.apply(transaction);
         view.updateState(next);
         setSelectionActive(!next.selection.empty);
         setTableActive(isInTable(next));
+        if (transaction.docChanged || !next.selection.eq(previous.selection)) {
+          if (transaction.docChanged) {
+            clearTimeout(submenuTimer.current);
+            setMenuIndex(null);
+            setSubmenu(null);
+            setBlockActive(0);
+            setSubActive(0);
+            setHoverHandle(null);
+            hoveredBlock.current = null;
+          }
+          setTableScrolled(false);
+          redraw((version) => version + 1);
+        }
         if (transaction.docChanged) {
           callbacks.current.onOutlineChange?.(outlineOf(next.doc));
           if (!sync && before !== peerVersion())
@@ -747,10 +1112,28 @@ export function LyoEditor({
         }
       }, 0);
     };
+    const startSelection = (event: MouseEvent) => {
+      if (
+        event.button === 0 &&
+        event.target instanceof Node &&
+        view.dom.contains(event.target)
+      )
+        setSelecting(true);
+    };
+    const endSelection = () => {
+      setSelecting(false);
+      redraw((version) => version + 1);
+    };
+    host.addEventListener("mousedown", startSelection);
+    window.addEventListener("mouseup", endSelection);
+    window.addEventListener("blur", endSelection);
     host.addEventListener("compositionstart", onCompositionStart);
     host.addEventListener("compositionend", onCompositionEnd);
     return () => {
       clearTimeout(compositionEnd);
+      host.removeEventListener("mousedown", startSelection);
+      window.removeEventListener("mouseup", endSelection);
+      window.removeEventListener("blur", endSelection);
       host.removeEventListener("compositionstart", onCompositionStart);
       host.removeEventListener("compositionend", onCompositionEnd);
       loroSyncPluginKey.getState(view.state)?.docSubscription?.();
@@ -780,7 +1163,7 @@ export function LyoEditor({
   }, [readOnly, renderDiagram]);
 
   useEffect(() => {
-    const current = trigger?.value;
+    const current = trigger;
     const search = callbacks.current.onQueryPages;
     if (current?.kind !== "mention" || !search) return;
     let stale = false;
@@ -804,7 +1187,13 @@ export function LyoEditor({
   useEffect(() => {
     const dom = viewRef.current?.dom;
     if (!dom) return;
-    if (!trigger || readOnly) {
+    if (
+      !trigger ||
+      readOnly ||
+      !(trigger.kind === "slash"
+        ? visibleSlashMenu(trigger.query).length
+        : pages.length)
+    ) {
       dom.removeAttribute("aria-activedescendant");
       dom.removeAttribute("aria-controls");
       return;
@@ -814,40 +1203,12 @@ export function LyoEditor({
       "aria-activedescendant",
       `${menuIdRef.current}-item-${activeIndex}`,
     );
-  }, [activeIndex, readOnly, trigger]);
+  }, [activeIndex, pages.length, readOnly, trigger]);
 
-  useEffect(() => {
-    if (!menu && !colorPopover) return;
-    const shell = hostRef.current?.parentElement;
-    if (!shell) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      setMenu(false);
-      setColorPopover(null);
-    };
-    const onPointerDown = (event: PointerEvent) => {
-      if (event.target instanceof Node && shell.contains(event.target)) return;
-      setMenu(false);
-      setColorPopover(null);
-    };
-    document.addEventListener("keydown", onKeyDown);
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => {
-      document.removeEventListener("keydown", onKeyDown);
-      document.removeEventListener("pointerdown", onPointerDown);
-    };
-  }, [colorPopover, menu]);
-
-  const selectedBlockIndex = (state: EditorState): number => {
-    let offset = 0;
-    for (let index = 0; index < state.doc.childCount; index += 1) {
-      const node = state.doc.child(index);
-      if (state.selection.from <= offset + node.nodeSize) return index;
-      offset += node.nodeSize;
-    }
-    return Math.max(0, state.doc.childCount - 1);
+  const hoverSlashItem = (index: number) => {
+    activeIndexRef.current = index;
+    setActiveIndex(index);
   };
-
   const runSlash = (label: string) => {
     const view = viewRef.current;
     if (!view?.editable || editorMenuTrigger(view.state)?.kind !== "slash")
@@ -862,6 +1223,7 @@ export function LyoEditor({
       selectionActive &&
       !readOnly &&
       !composing &&
+      !selecting &&
       !trigger &&
       !tableActive &&
       !currentView.state.selection.empty &&
@@ -872,6 +1234,7 @@ export function LyoEditor({
   );
   const showTableBar = Boolean(
     tableActive &&
+      !tableScrolled &&
       !readOnly &&
       !composing &&
       !trigger &&
@@ -884,77 +1247,207 @@ export function LyoEditor({
     (currentView
       ? blockHandlePosition(currentView, currentView.state.selection.from)
       : null);
-  const shellRect = currentView?.dom
-    .closest<HTMLElement>(".lyo-editor__shell")
-    ?.getBoundingClientRect();
-  const toShellBox = (box: ReturnType<typeof safeCoords>) =>
-    box && shellRect
-      ? {
-          ...box,
-          top: box.top - shellRect.top,
-          bottom: box.bottom - shellRect.top,
-          left: box.left - shellRect.left,
-          right: box.right - shellRect.left,
-        }
-      : box;
-  const selectionAnchor =
-    currentView && shouldShowPill
-      ? toShellBox(safeCoords(currentView, currentView.state.selection.from))
-      : null;
-  const shellSize = {
-    width: Math.max(1, shellRect?.width ?? 900),
-    height: Math.max(1, shellRect?.height ?? 900),
-  };
-  const pillPosition = selectionAnchor
-    ? placeAbove(
-        selectionAnchor,
-        { width: 420, height: 42 },
-        shellSize,
-        shellSize,
-      )
-    : { top: 0, left: 0 };
-  const tableAnchor =
-    currentView && showTableBar
-      ? (() => {
-          const selection = currentView.state.selection;
-          const anchorPos =
-            selection instanceof CellSelection
-              ? selection.$anchorCell.pos
-              : selection.from;
-          let table: HTMLTableElement | null = null;
-          try {
-            const domAtAnchor = currentView.domAtPos(anchorPos).node;
-            const anchorElement =
-              domAtAnchor instanceof HTMLElement
-                ? domAtAnchor
-                : domAtAnchor.parentElement;
-            table =
-              anchorElement?.closest("table") ??
-              currentView.dom.querySelector("table");
-          } catch {
-            table = currentView.dom.querySelector("table");
-          }
-          const rect = table?.getBoundingClientRect();
-          if (rect && shellRect) {
-            return {
-              top: rect.top - shellRect.top,
-              bottom: rect.bottom - shellRect.top,
-              left: rect.left - shellRect.left,
-              right: rect.right - shellRect.left,
-              width: rect.width,
-              height: rect.height,
-            };
-          }
-          return toShellBox(
-            safeCoords(currentView, currentView.state.selection.from),
-          );
-        })()
-      : null;
-  const tablePosition = tableAnchor
-    ? placeAbove(tableAnchor, { width: 520, height: 42 }, shellSize, shellSize)
-    : { top: 0, left: 0 };
   const pillView = currentView;
   const tableView = currentView;
+  const blockIndex = menuIndex ?? selectedBlockIndex(currentView?.state);
+  const blockNode = currentView?.state.doc.maybeChild(blockIndex);
+  const convertible = Boolean(
+    blockNode &&
+      conversionOptions.some((option) => option.type === blockNode.type.name),
+  );
+  const swatchKinds = convertible
+    ? (["text", "background"] as const)
+    : (["background"] as const);
+  const blockDom = () => {
+    const view = viewRef.current;
+    if (!view || menuIndex === null || menuIndex >= view.state.doc.childCount)
+      return null;
+    let pos = 0;
+    for (let index = 0; index < menuIndex; index++)
+      pos += view.state.doc.child(index).nodeSize;
+    const node = view.nodeDOM(pos);
+    return node instanceof HTMLElement ? node : null;
+  };
+
+  const closeBlockMenu = useCallback(() => {
+    clearTimeout(submenuTimer.current);
+    setMenuIndex(null);
+    setSubmenu(null);
+    setBlockActive(0);
+    setSubActive(0);
+  }, []);
+  const selectSubmenu = (next: "convert" | "color" | null) => {
+    clearTimeout(submenuTimer.current);
+    setSubmenu(next);
+    setSubActive(0);
+  };
+
+  // Selection and document updates can change anchors without changing which
+  // menus are mounted. Measure the committed DOM before the next paint.
+  useLayoutEffect(() => {
+    const view = viewRef.current;
+    const shell = hostRef.current?.parentElement;
+    if (!view || !shell) return;
+    const stop: (() => void)[] = [];
+    const fit = (
+      selector: string,
+      anchor: () => Rect | null,
+      placement: Placement,
+      fallback: Placement,
+      onOutside?: () => void,
+      offset?: number,
+    ) => {
+      const overlay = shell.querySelector<HTMLElement>(selector);
+      if (overlay)
+        stop.push(
+          watchFloating(
+            overlay,
+            view.dom,
+            anchor,
+            placement,
+            [fallback],
+            onOutside,
+            offset,
+          ),
+        );
+    };
+    fit(".lyo-pill", () => selectionFirstLine(view), "top", "bottom");
+    fit(
+      ".lyo-table-bar",
+      () => tableRect(view),
+      "top-start",
+      "bottom-start",
+      () => setTableScrolled(true),
+    );
+    fit(
+      ".lyo-slash",
+      () => (trigger ? safeCoords(view, trigger.to) : null),
+      "bottom-start",
+      "top-start",
+    );
+    fit(
+      ".lyo-editor__block-menu",
+      () => {
+        const block = blockDom()?.getBoundingClientRect();
+        const gutter = gutterButton.current?.getBoundingClientRect();
+        // Keep the trigger aligned with the block while the document scrolls.
+        return block && gutter
+          ? {
+              ...rectValues(block),
+              left: gutter.left,
+              right: gutter.right,
+              width: gutter.width,
+            }
+          : (block ?? null);
+      },
+      "right-start",
+      "left-start",
+      closeBlockMenu,
+    );
+    fit(
+      ".lyo-editor__block-submenu",
+      () =>
+        shell
+          .querySelector('[role="menuitem"][aria-expanded="true"]')
+          ?.getBoundingClientRect() ?? null,
+      "right-start",
+      "left-start",
+      () => selectSubmenu(null),
+      0,
+    );
+    if (colorPopover) {
+      const root = colorPopover === "cell" ? ".lyo-table-bar" : ".lyo-pill";
+      fit(
+        `${root} .lyo-color-popover`,
+        () => {
+          const toolbar = shell.querySelector<HTMLElement>(root);
+          return toolbar?.style.visibility === "visible"
+            ? toolbar.getBoundingClientRect()
+            : null;
+        },
+        "bottom-start",
+        "top-start",
+      );
+    }
+    return () => {
+      for (const unsubscribe of stop) unsubscribe();
+    };
+  });
+
+  useLayoutEffect(() => {
+    if (trigger)
+      document
+        .getElementById(`${menuIdRef.current}-item-${activeIndex}`)
+        ?.scrollIntoView?.({ block: "nearest" });
+  }, [activeIndex, trigger]);
+
+  useEffect(() => {
+    if (!menu && !colorPopover) return;
+    const shell = hostRef.current?.parentElement;
+    if (!shell) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (!(event.target instanceof Element)) return;
+      if (menu && !event.target.closest(".lyo-editor__block-menu, .lyo-gutter"))
+        closeBlockMenu();
+      if (!shell.contains(event.target)) setColorPopover(null);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && colorPopover) setColorPopover(null);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [menu, colorPopover, closeBlockMenu]);
+
+  const handleMenuKeys = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Escape" || event.key === "ArrowLeft") {
+      if (submenu) {
+        selectSubmenu(null);
+        blockMenu.current?.focus();
+      } else if (event.key === "Escape") {
+        closeBlockMenu();
+        gutterButton.current?.focus();
+      } else return;
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      const active = submenu ? subActive : blockActive;
+      const selector = submenu
+        ? ".lyo-editor__block-submenu button:not(:disabled)"
+        : ".lyo-editor__block-row:not(:disabled)";
+      const items =
+        blockMenu.current?.querySelectorAll<HTMLButtonElement>(selector);
+      if (!items?.length) return;
+      const current = Array.from(items).findIndex(
+        (item) => Number(item.dataset.index) === active,
+      );
+      const delta = event.key === "ArrowDown" ? 1 : -1;
+      const index =
+        current < 0
+          ? delta > 0
+            ? 0
+            : items.length - 1
+          : (current + delta + items.length) % items.length;
+      const next = Number(items[index]?.dataset.index);
+      if (submenu) setSubActive(next);
+      else setBlockActive(next);
+      items[index]?.scrollIntoView?.({ block: "nearest" });
+    } else if (event.key === "Enter" || event.key === "ArrowRight") {
+      if (event.key === "ArrowRight" && submenu) return;
+      const active = submenu ? subActive : blockActive;
+      const selector = submenu
+        ? ".lyo-editor__block-submenu button"
+        : ".lyo-editor__block-row";
+      const item = blockMenu.current?.querySelector<HTMLButtonElement>(
+        `${selector}[data-index="${active}"]`,
+      );
+      if (event.key === "ArrowRight" && !item?.dataset.submenu) return;
+      item?.click();
+    } else return;
+    event.stopPropagation();
+    event.preventDefault();
+  };
 
   const runTableCommand = (
     command: (
@@ -974,10 +1467,10 @@ export function LyoEditor({
   ) => {
     const view = viewRef.current;
     if (!view || readOnly) return;
-    const transaction = action(view.state, selectedBlockIndex(view.state));
+    const transaction = action(view.state, blockIndex);
     if (transaction) view.dispatch(transaction);
     view.focus();
-    setMenu(false);
+    closeBlockMenu();
   };
   const runBlockColor = (
     color: (typeof semanticColors)[number],
@@ -987,17 +1480,18 @@ export function LyoEditor({
     if (!view || readOnly) return;
     const transaction = setBlockSemanticColorTransaction(
       view.state,
-      selectedBlockIndex(view.state),
+      blockIndex,
       color,
       background,
     );
     if (transaction) view.dispatch(transaction);
-    setMenu(false);
+    view.focus();
+    closeBlockMenu();
   };
   const insertGutterBlock = (before = false) => {
     const view = viewRef.current;
     if (!view || readOnly) return;
-    const index = selectedBlockIndex(view.state);
+    const index = hoveredBlock.current ?? selectedBlockIndex(view.state);
     const node = view.state.doc.child(index);
     let offset = 0;
     for (let current = 0; current < index; current += 1)
@@ -1046,30 +1540,97 @@ export function LyoEditor({
       <Icon name={icon} />
     </button>
   );
-  const conversionOptions: ReadonlyArray<{
-    type: string;
+  const blockRows: {
     label: string;
-    attrs?: Record<string, unknown>;
-  }> = [
-    { type: "paragraph", label: "文本" },
-    { type: "heading", label: "标题 1", attrs: { level: 1 } },
-    { type: "heading", label: "标题 2", attrs: { level: 2 } },
-    { type: "heading", label: "标题 3", attrs: { level: 3 } },
-    { type: "bullet_list", label: "项目符号列表" },
-    { type: "ordered_list", label: "编号列表" },
-    { type: "task_list", label: "待办" },
-    { type: "blockquote", label: "引用" },
-    { type: "code_block", label: "代码块" },
-    { type: "callout", label: "提示框" },
-  ] as const;
+    icon: IconName;
+    action: () => void;
+    submenu?: "convert" | "color";
+    separator?: boolean;
+    disabled?: boolean;
+  }[] = [
+    ...(convertible
+      ? [
+          {
+            label: "转换为",
+            icon: "convert" as const,
+            submenu: "convert" as const,
+            action: () =>
+              selectSubmenu(submenu === "convert" ? null : "convert"),
+          },
+        ]
+      : []),
+    {
+      label: "颜色",
+      icon: "palette",
+      submenu: "color",
+      action: () => selectSubmenu(submenu === "color" ? null : "color"),
+    },
+    {
+      label: "复制块链接",
+      icon: "link",
+      separator: true,
+      action: () => {
+        if (currentView)
+          void navigator.clipboard
+            ?.writeText(copyBlockLink(currentView.state, blockIndex, docId))
+            .catch(() => {});
+        closeBlockMenu();
+      },
+    },
+    {
+      label: "创建副本",
+      icon: "duplicate",
+      action: () => runBlockAction(duplicateBlockTransaction),
+    },
+    {
+      label: "上移",
+      icon: "arrow-up",
+      disabled: blockIndex === 0,
+      action: () =>
+        runBlockAction((state, index) =>
+          moveBlockTransaction(state, index, index - 1),
+        ),
+    },
+    {
+      label: "下移",
+      icon: "arrow-down",
+      disabled:
+        !currentView || blockIndex === currentView.state.doc.childCount - 1,
+      action: () =>
+        runBlockAction((state, index) =>
+          moveBlockTransaction(state, index, index + 1),
+        ),
+    },
+    {
+      label: "删除",
+      icon: "trash",
+      separator: true,
+      action: () => runBlockAction(deleteBlockTransaction),
+    },
+  ];
+  useLayoutEffect(() => {
+    if (menu) blockMenu.current?.focus({ preventScroll: true });
+  }, [menu]);
+
   const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     const view = viewRef.current;
-    if (!view || readOnly || composing || trigger) return;
+    if (!view || readOnly || composing || trigger || menu) return;
     const target = event.target as HTMLElement | null;
     const block = target?.closest<HTMLElement>(".ProseMirror > *");
     if (!block || !view.dom.contains(block)) return;
     try {
       const pos = view.posAtDOM(block, 0);
+      for (
+        let index = 0, offset = 0;
+        index < view.state.doc.childCount;
+        index++
+      ) {
+        if (view.nodeDOM(offset) === block) {
+          hoveredBlock.current = index;
+          break;
+        }
+        offset += view.state.doc.child(index).nodeSize;
+      }
       setHoverHandle(blockHandlePosition(view, pos));
     } catch {
       setHoverHandle(null);
@@ -1079,7 +1640,10 @@ export function LyoEditor({
     <div
       className="lyo-editor__shell"
       onPointerLeave={() => {
-        if (!menu) setHoverHandle(null);
+        if (!menu) {
+          setHoverHandle(null);
+          hoveredBlock.current = null;
+        }
       }}
     >
       {shouldShowPill && pillView && (
@@ -1087,11 +1651,6 @@ export function LyoEditor({
           className="lyo-editor__toolbar lyo-pill"
           role="toolbar"
           aria-label="文本格式"
-          data-fallback={!selectionAnchor ? "true" : undefined}
-          style={{
-            insetBlockStart: pillPosition.top,
-            insetInlineStart: pillPosition.left,
-          }}
         >
           {(["bold", "italic", "underline", "strike", "code"] as const).map(
             (mark) => (
@@ -1232,11 +1791,6 @@ export function LyoEditor({
           className="lyo-editor__toolbar lyo-editor__table-toolbar lyo-table-bar"
           role="toolbar"
           aria-label="表格操作"
-          data-fallback={!tableAnchor ? "true" : undefined}
-          style={{
-            insetBlockStart: tablePosition.top,
-            insetInlineStart: tablePosition.left,
-          }}
         >
           {commandButton(addRowBefore, "在上方插入行", "row-above")}
           {commandButton(addRowAfter, "在下方插入行", "row-below")}
@@ -1321,32 +1875,17 @@ export function LyoEditor({
           className="lyo-editor__menu lyo-slash"
           id={menuIdRef.current}
           role="menu"
-          aria-label={trigger.value.kind === "slash" ? "插入块" : "页面引用"}
-          style={{
-            insetBlockStart: trigger.top,
-            insetInlineStart: trigger.left,
-          }}
+          aria-label={trigger.kind === "slash" ? "插入块" : "页面引用"}
         >
-          {trigger.value.kind === "slash"
+          {trigger.kind === "slash"
             ? (() => {
-                const items = visibleSlashMenu(trigger.value.query);
-                const grouped = !trigger.value.query.trim();
-                if (!grouped)
-                  return items.map((item, index) => (
-                    <button
-                      id={`${menuIdRef.current}-item-${index}`}
-                      type="button"
-                      role="menuitem"
-                      key={item.label}
-                      aria-current={index === activeIndex ? "true" : undefined}
-                      onMouseDown={(event) => event.preventDefault()}
-                      onClick={() => runSlash(item.label)}
-                    >
-                      {item.icon && <Icon name={item.icon} />}
-                      <span>{item.label}</span>
-                      {item.hint && <small>{item.hint}</small>}
-                    </button>
-                  ));
+                const items = visibleSlashMenu(trigger.query);
+                if (!items.length)
+                  return (
+                    <div className="lyo-slash__empty" role="status">
+                      没有匹配的块
+                    </div>
+                  );
                 return (["basic", "list", "diagram", "layout"] as const).map(
                   (group) => {
                     const groupItems = items.filter(
@@ -1370,6 +1909,7 @@ export function LyoEditor({
                                 index === activeIndex ? "true" : undefined
                               }
                               onMouseDown={(event) => event.preventDefault()}
+                              onPointerEnter={() => hoverSlashItem(index)}
                               onClick={() => runSlash(item.label)}
                             >
                               {item.icon && <Icon name={item.icon} />}
@@ -1389,6 +1929,8 @@ export function LyoEditor({
                   type="button"
                   role="menuitem"
                   key={JSON.stringify([page.pageId, page.heading])}
+                  aria-current={index === activeIndex || undefined}
+                  onPointerEnter={() => hoverSlashItem(index)}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() =>
                     viewRef.current && runMention(viewRef.current, page)
@@ -1423,7 +1965,17 @@ export function LyoEditor({
               className="lyo-editor__block-handle"
               type="button"
               onMouseDown={(event) => event.preventDefault()}
-              onClick={() => setMenu((current) => !current)}
+              ref={gutterButton}
+              aria-haspopup="menu"
+              aria-expanded={menu}
+              onClick={() => {
+                if (menu) closeBlockMenu();
+                else
+                  setMenuIndex(
+                    hoveredBlock.current ??
+                      selectedBlockIndex(viewRef.current?.state),
+                  );
+              }}
               aria-label="块操作"
             >
               <Icon name="grip" />
@@ -1432,131 +1984,161 @@ export function LyoEditor({
         )}
       {menu && !readOnly && (
         <div
-          className="lyo-popover lyo-editor__block-menu"
+          className="lyo-menu lyo-editor__block-menu"
           role="menu"
-          style={
-            handlePosition
-              ? {
-                  insetBlockStart: handlePosition.top,
-                  insetInlineStart: handlePosition.left + 48,
-                }
-              : undefined
-          }
+          aria-label="块操作菜单"
+          tabIndex={-1}
+          ref={blockMenu}
+          onKeyDown={handleMenuKeys}
           onMouseDown={(event) => {
-            if (event.target instanceof HTMLButtonElement)
+            if (
+              event.target instanceof Element &&
+              event.target.closest("button")
+            )
               event.preventDefault();
           }}
         >
-          <div
-            className="lyo-editor__block-convert"
-            role="group"
-            aria-label="转换为"
-          >
-            {conversionOptions.map((option) => {
-              const view = viewRef.current;
-              const transaction = view
-                ? convertBlockTransaction(
-                    view.state,
-                    selectedBlockIndex(view.state),
-                    option.type,
-                    (option as { attrs?: Record<string, unknown> }).attrs,
-                  )
-                : null;
-              return (
-                <button
-                  key={`${option.type}-${(option as { attrs?: { level?: number } }).attrs?.level ?? ""}`}
-                  type="button"
-                  role="menuitem"
-                  disabled={!transaction}
-                  onClick={() => {
-                    const current = viewRef.current;
-                    if (!current) return;
-                    const next = convertBlockTransaction(
-                      current.state,
-                      selectedBlockIndex(current.state),
-                      option.type,
-                      (option as { attrs?: Record<string, unknown> }).attrs,
+          {blockRows.map((row, index) => (
+            <div key={row.label} className="lyo-editor__block-entry">
+              {row.separator && (
+                <div className="lyo-menu__separator" role="separator" />
+              )}
+              <button
+                className="lyo-editor__block-row"
+                type="button"
+                role="menuitem"
+                tabIndex={-1}
+                data-index={index}
+                data-submenu={row.submenu}
+                data-danger={row.icon === "trash" || undefined}
+                aria-current={blockActive === index || undefined}
+                aria-haspopup={row.submenu ? "menu" : undefined}
+                aria-expanded={
+                  row.submenu ? submenu === row.submenu : undefined
+                }
+                disabled={row.disabled}
+                onPointerEnter={() => {
+                  setBlockActive(index);
+                  clearTimeout(submenuTimer.current);
+                  if (submenu !== row.submenu) {
+                    submenuTimer.current = setTimeout(
+                      () => selectSubmenu(row.submenu ?? null),
+                      120,
                     );
-                    if (next) current.dispatch(next);
-                    setMenu(false);
+                  }
+                }}
+                onPointerLeave={() => clearTimeout(submenuTimer.current)}
+                onClick={row.action}
+              >
+                <Icon name={row.icon} />
+                <span>{row.label}</span>
+                {row.submenu && <Icon name="chevron-right" />}
+              </button>
+              {row.submenu && submenu === row.submenu && (
+                <div
+                  className={`lyo-menu lyo-editor__block-submenu ${submenu === "color" ? "lyo-editor__block-colors" : "lyo-menu--compact"}`}
+                  role="menu"
+                  aria-label={row.label}
+                  onPointerEnter={() => {
+                    clearTimeout(submenuTimer.current);
+                    setBlockActive(index);
                   }}
                 >
-                  转换为{option.label}
-                </button>
-              );
-            })}
-          </div>
-          <div
-            className="lyo-editor__block-colors"
-            role="group"
-            aria-label="块颜色"
-          >
-            {semanticColors.map((color) => (
-              <button
-                key={color}
-                className="lyo-swatch"
-                type="button"
-                role="radio"
-                aria-label={semanticColorLabels[color]}
-                data-color={color}
-                onClick={() => runBlockColor(color)}
-              />
-            ))}
-          </div>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              const view = viewRef.current;
-              if (view)
-                navigator.clipboard?.writeText(
-                  copyBlockLink(
-                    view.state,
-                    selectedBlockIndex(view.state),
-                    docId,
-                  ),
-                );
-              setMenu(false);
-            }}
-          >
-            复制块链接
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => runBlockAction(duplicateBlockTransaction)}
-          >
-            创建副本
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() =>
-              runBlockAction((state, index) =>
-                moveBlockTransaction(state, index, index - 1),
-              )
-            }
-          >
-            上移
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() =>
-              runBlockAction((state, index) =>
-                moveBlockTransaction(state, index, index + 1),
-              )
-            }
-          >
-            下移
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => runBlockAction(deleteBlockTransaction)}
-          >
-            删除
-          </button>
+                  {submenu === "convert"
+                    ? conversionOptions.map((option, index) => {
+                        const active =
+                          blockNode?.type.name === option.type &&
+                          (option.type !== "heading" ||
+                            blockNode?.attrs.level === option.attrs?.level);
+                        const disabled =
+                          !active &&
+                          currentView &&
+                          !convertBlockTransaction(
+                            currentView.state,
+                            blockIndex,
+                            option.type,
+                            option.attrs,
+                          );
+                        return (
+                          <button
+                            type="button"
+                            role="menuitemradio"
+                            tabIndex={-1}
+                            key={option.label}
+                            data-index={index}
+                            aria-checked={active}
+                            aria-current={subActive === index || undefined}
+                            disabled={Boolean(disabled)}
+                            onPointerEnter={() => setSubActive(index)}
+                            onClick={() =>
+                              runBlockAction((state, index) =>
+                                convertBlockTransaction(
+                                  state,
+                                  index,
+                                  option.type,
+                                  option.attrs,
+                                ),
+                              )
+                            }
+                          >
+                            <Icon name={option.icon} />
+                            <span>{option.label}</span>
+                            {active && <Icon name="check" />}
+                          </button>
+                        );
+                      })
+                    : swatchKinds.map((kind, rowIndex) => (
+                        <div
+                          className="lyo-editor__color-group"
+                          key={kind}
+                          role="group"
+                          aria-label={kind === "text" ? "文字颜色" : "背景颜色"}
+                        >
+                          <div className="lyo-slash__group-label">
+                            {kind === "text" ? "文字颜色" : "背景颜色"}
+                          </div>
+                          <div className="lyo-editor__color-grid">
+                            {semanticColors.map((color, index) => {
+                              const item =
+                                rowIndex * semanticColors.length + index;
+                              return (
+                                <button
+                                  key={color}
+                                  className="lyo-editor__block-swatch"
+                                  type="button"
+                                  role="menuitemradio"
+                                  tabIndex={-1}
+                                  data-index={item}
+                                  data-color={color}
+                                  data-kind={kind}
+                                  aria-label={semanticColorLabels[color]}
+                                  aria-current={subActive === item || undefined}
+                                  aria-checked={blockColorActive(
+                                    blockNode,
+                                    kind,
+                                    color,
+                                  )}
+                                  disabled={
+                                    !blockColorSupported(blockNode, kind)
+                                  }
+                                  onPointerEnter={() => setSubActive(item)}
+                                  onClick={() =>
+                                    runBlockColor(color, kind === "background")
+                                  }
+                                >
+                                  {kind === "text" && color !== "default"
+                                    ? "A"
+                                    : null}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ))}
+                </div>
+              )}
+            </div>
+          ))}
         </div>
       )}
       <div
@@ -1567,6 +2149,34 @@ export function LyoEditor({
         onPointerMove={handlePointerMove}
         data-diagram-slot={renderDiagramSlot ? "custom" : "default"}
       />
+      {!readOnly && (
+        <div
+          className="lyo-editor__tail"
+          aria-hidden="true"
+          onMouseDown={(event) => {
+            if (event.button !== 0) return;
+            event.preventDefault();
+            const view = viewRef.current;
+            if (!view?.editable) return;
+            const { doc, schema } = view.state;
+            const last = doc.lastChild;
+            const tr = view.state.tr;
+            const end = doc.content.size;
+            const reuse =
+              last?.type === schema.nodes.paragraph &&
+              !last.content.size &&
+              !Object.values(last.attrs).some(
+                (value) => value && value !== "default",
+              );
+            if (!reuse) tr.insert(end, schema.nodes.paragraph.create());
+            tr.setSelection(
+              TextSelection.create(tr.doc, reuse ? end - 1 : end + 1),
+            );
+            view.dispatch(tr.scrollIntoView());
+            view.focus();
+          }}
+        />
+      )}
     </div>
   );
 }

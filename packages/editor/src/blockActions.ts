@@ -1,6 +1,9 @@
-import { NodeRange, type NodeType } from "prosemirror-model";
+import {
+  Fragment,
+  type NodeType,
+  type Node as ProseMirrorNode,
+} from "prosemirror-model";
 import type { EditorState, Transaction } from "prosemirror-state";
-import { findWrapping } from "prosemirror-transform";
 import type { SemanticColor } from "../../doc-schema/src/generated/schema";
 import { normalizeSemanticColor } from "./schema";
 
@@ -116,7 +119,23 @@ export function setBlockSemanticColorTransaction(
   const node = blockAt(state, index);
   const normalized = normalizeSemanticColor(color);
   const offset = blockOffset(state, index);
-  if (node.type.name === "callout") {
+  if (node.type.name === "table" && background) {
+    const tr = state.tr;
+    node.descendants((child, pos) => {
+      if (
+        child.type.spec.tableRole !== "cell" &&
+        child.type.spec.tableRole !== "header_cell"
+      )
+        return;
+      tr.setNodeMarkup(offset + 1 + pos, undefined, {
+        ...child.attrs,
+        background: normalized,
+      });
+      return false;
+    });
+    return tr;
+  }
+  if (node.type.name === "callout" && background) {
     return state.tr.setNodeMarkup(offset, undefined, {
       ...node.attrs,
       tone: normalized,
@@ -131,6 +150,40 @@ export function setBlockSemanticColorTransaction(
     : state.tr.addMark(from, to, markType.create({ color: normalized }));
 }
 
+const listTypes = new Set(["bullet_list", "ordered_list", "task_list"]);
+const textWrappers = new Set(["blockquote", "callout", "toggle"]);
+
+function convertText(
+  node: ProseMirrorNode,
+  target: NodeType,
+  attrs?: Record<string, unknown>,
+): ProseMirrorNode | null {
+  if (!node.isTextblock) return null;
+  const schema = target.schema;
+  if (target.spec.code) {
+    if (
+      node.content.content.some(
+        (child) => !child.isText && child.type.name !== "hard_break",
+      )
+    )
+      return null;
+    const text = node.textBetween(0, node.content.size, "", "\n");
+    return target.createChecked(attrs, text ? schema.text(text) : null);
+  }
+  if (node.type.spec.code) {
+    const lines = node.textContent.split("\n");
+    const content: ProseMirrorNode[] = [];
+    for (const [index, line] of lines.entries()) {
+      if (index) content.push(schema.nodes.hard_break.create());
+      if (line) content.push(schema.text(line));
+    }
+    return target.createChecked(attrs, content);
+  }
+  return target.validContent(node.content)
+    ? target.createChecked(attrs, node.content)
+    : null;
+}
+
 export function convertBlockTransaction(
   state: EditorState,
   index: number,
@@ -141,28 +194,51 @@ export function convertBlockTransaction(
   const node = blockAt(state, index);
   const target = blockType(state, type);
   if (!target) return null;
+  if (
+    node.type === target &&
+    (!attrs ||
+      Object.entries(attrs).every(([key, value]) => node.attrs[key] === value))
+  )
+    return state.tr;
   const offset = blockOffset(state, index);
-  try {
-    if (target.isTextblock) {
-      if (!node.isTextblock) return null;
+  const sourceList = listTypes.has(node.type.name);
+  const sourceBlocks = sourceList
+    ? node.content.content.flatMap((item) => item.content.content)
+    : textWrappers.has(node.type.name)
+      ? node.content.content
+      : [node];
+  let replacement: Fragment;
+  if (target.isTextblock) {
+    if (node.isTextblock && !target.spec.code && !node.type.spec.code)
       return state.tr.setBlockType(
         offset + 1,
         offset + node.nodeSize - 1,
         target,
-        attrs ?? node.attrs,
+        attrs,
       );
-    }
-    const range = new NodeRange(
-      state.doc.resolve(offset),
-      state.doc.resolve(offset + node.nodeSize),
-      0,
+    const converted = sourceBlocks.map((block) =>
+      convertText(block, target, attrs),
     );
-    const wrapping = findWrapping(range, target, attrs ?? null);
-    if (!wrapping) return null;
-    return state.tr.wrap(range, wrapping);
-  } catch {
+    if (converted.some((block) => block === null)) return null;
+    replacement = Fragment.fromArray(
+      converted.filter((block) => block !== null),
+    );
+  } else if (listTypes.has(type)) {
+    const item =
+      state.schema.nodes[type === "task_list" ? "task_item" : "list_item"];
+    const entries = sourceList
+      ? node.content.content.map((child) =>
+          item.createChecked(child.attrs, child.content),
+        )
+      : sourceBlocks.map((child) => item.createChecked(null, child));
+    replacement = Fragment.from(target.createChecked(attrs, entries));
+  } else if (textWrappers.has(type)) {
+    replacement = Fragment.from(target.createChecked(attrs, sourceBlocks));
+  } else {
     return null;
   }
+  if (!state.doc.canReplace(index, index + 1, replacement)) return null;
+  return state.tr.replaceWith(offset, offset + node.nodeSize, replacement);
 }
 
 export function copyBlockLink(

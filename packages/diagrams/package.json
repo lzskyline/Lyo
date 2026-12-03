@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "type": "module",
   "dependencies": {
+    "@lyo/design-tokens": "workspace:*",
     "@plantuml/core": "1.2026.10",
     "dompurify": "3.2.6",
     "mermaid": "12.4.0"

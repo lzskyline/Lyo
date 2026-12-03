@@ -158,6 +158,7 @@ const nodeSpecs: Record<string, NodeSpec> = {
     content: "text*",
     group: "block",
     code: true,
+    createGapCursor: true,
     parseDOM: [
       {
         tag: "pre",

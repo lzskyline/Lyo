@@ -75,6 +75,7 @@ export const slashMenuItems: readonly SlashMenuItem[] = [
     initials: "xmhb",
     group: "list",
     icon: "list-bullet",
+    hint: "-",
   },
   {
     type: "ordered_list",
@@ -83,6 +84,7 @@ export const slashMenuItems: readonly SlashMenuItem[] = [
     initials: "bhb",
     group: "list",
     icon: "list-ordered",
+    hint: "1.",
   },
   {
     type: "task_list",
@@ -91,6 +93,7 @@ export const slashMenuItems: readonly SlashMenuItem[] = [
     initials: "db",
     group: "list",
     icon: "task",
+    hint: "[]",
   },
   {
     type: "toggle",
@@ -107,6 +110,7 @@ export const slashMenuItems: readonly SlashMenuItem[] = [
     initials: "yy",
     group: "basic",
     icon: "quote",
+    hint: ">",
   },
   {
     type: "callout",
@@ -123,6 +127,7 @@ export const slashMenuItems: readonly SlashMenuItem[] = [
     initials: "dm",
     group: "basic",
     icon: "code-block",
+    hint: "```",
   },
   {
     type: "table",
@@ -391,6 +396,11 @@ export function createSlashMenuPlugin(
   onNavigate?: (delta: 1 | -1, trigger: MenuTrigger) => boolean,
 ): Plugin {
   let active: MenuTrigger | undefined;
+  let suppressed: MenuTrigger | undefined;
+  let firstMiss = "";
+  const sameSlash = (a: MenuTrigger | undefined, b: MenuTrigger | undefined) =>
+    a?.kind === "slash" && b?.kind === "slash" && a.from === b.from;
+
   const close = () => {
     if (!active) return;
     active = undefined;
@@ -417,6 +427,7 @@ export function createSlashMenuPlugin(
         if (event.key === "ArrowUp" && onNavigate)
           return onNavigate(-1, active);
         if (event.key !== "Escape") return false;
+        suppressed = active;
         close();
         return true;
       },
@@ -435,14 +446,42 @@ export function createSlashMenuPlugin(
             return;
           }
           if (view.state.doc.eq(previous.doc)) {
-            if (!view.state.selection.eq(previous.selection)) close();
+            if (!view.state.selection.eq(previous.selection)) {
+              suppressed = undefined;
+              firstMiss = "";
+              close();
+            }
             return;
           }
           const trigger = editorMenuTrigger(view.state);
           if (!trigger) {
+            suppressed = undefined;
+            firstMiss = "";
             close();
             return;
           }
+          if (
+            sameSlash(suppressed, trigger) &&
+            trigger.query.startsWith(suppressed?.query ?? "")
+          )
+            return;
+          suppressed = undefined;
+          if (
+            trigger.kind === "slash" &&
+            visibleSlashMenu(trigger.query).length === 0
+          ) {
+            if (
+              !sameSlash(active, trigger) ||
+              !trigger.query.startsWith(firstMiss) ||
+              !firstMiss
+            )
+              firstMiss = trigger.query;
+            if (Array.from(trigger.query.slice(firstMiss.length)).length >= 3) {
+              suppressed = trigger;
+              close();
+              return;
+            }
+          } else firstMiss = "";
           if (
             trigger.kind === active?.kind &&
             trigger.from === active.from &&

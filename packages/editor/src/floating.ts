@@ -74,3 +74,183 @@ export function placeAbove(
       : clamp(below, gap, Math.max(gap, shell.height - size.height - gap));
   return { top, left };
 }
+
+export type Rect = Box;
+export type Placement =
+  | "top"
+  | "bottom"
+  | "top-start"
+  | "bottom-start"
+  | "right-start"
+  | "left-start";
+
+export function visibleBoundary(element: HTMLElement): Rect {
+  const win = element.ownerDocument.defaultView ?? window;
+  let top = 0;
+  let left = 0;
+  let right = win.innerWidth;
+  let bottom = win.innerHeight;
+  for (
+    let parent = element.parentElement;
+    parent;
+    parent = parent.parentElement
+  ) {
+    const style = win.getComputedStyle(parent);
+    const clips = /^(auto|scroll|overlay|hidden|clip)$/;
+    if (
+      !clips.test(style.overflowX || style.overflow) &&
+      !clips.test(style.overflowY || style.overflow)
+    )
+      continue;
+    const rect = parent.getBoundingClientRect();
+    top = Math.max(top, rect.top);
+    left = Math.max(left, rect.left);
+    right = Math.min(right, rect.right);
+    bottom = Math.min(bottom, rect.bottom);
+  }
+  return {
+    top,
+    left,
+    right,
+    bottom,
+    width: Math.max(0, right - left),
+    height: Math.max(0, bottom - top),
+  };
+}
+
+export function intersectsBoundary(anchor: Rect, boundary: Rect): boolean {
+  return (
+    boundary.width > 0 &&
+    boundary.height > 0 &&
+    anchor.bottom >= boundary.top &&
+    anchor.top <= boundary.bottom &&
+    anchor.right >= boundary.left &&
+    anchor.left <= boundary.right
+  );
+}
+
+export function computePosition({
+  anchor,
+  floating,
+  placement,
+  fallbacks,
+  boundary,
+  offset = 6,
+  padding = 8,
+}: {
+  anchor: Rect;
+  floating: { width: number; height: number };
+  placement: Placement;
+  fallbacks?: readonly Placement[];
+  boundary: Rect;
+  offset?: number;
+  padding?: number;
+}): Point & { placement: Placement; maxHeight?: number } {
+  const minLeft = boundary.left + padding;
+  const maxLeft = boundary.right - padding - floating.width;
+  const minTop = boundary.top + padding;
+  const maxTop = boundary.bottom - padding - floating.height;
+  const candidates = [placement, ...(fallbacks ?? [])].map((candidate) => {
+    const side = candidate === "right-start" || candidate === "left-start";
+    const left =
+      candidate === "right-start"
+        ? anchor.right + offset
+        : candidate === "left-start"
+          ? anchor.left - offset - floating.width
+          : candidate.endsWith("-start")
+            ? anchor.left
+            : anchor.left + (anchor.width - floating.width) / 2;
+    const top = side
+      ? anchor.top
+      : candidate.startsWith("top")
+        ? anchor.top - offset - floating.height
+        : anchor.bottom + offset;
+    return { placement: candidate, side, top, left };
+  });
+  const horizontalFit = ({ left }: { left: number }) =>
+    left >= minLeft && left <= maxLeft;
+  const fit = candidates.find((candidate) =>
+    candidate.side
+      ? maxTop >= minTop && horizontalFit(candidate)
+      : candidate.top >= minTop && candidate.top <= maxTop,
+  );
+  if (fit)
+    return {
+      top: clamp(fit.top, minTop, maxTop),
+      left: clamp(fit.left, minLeft, maxLeft),
+      placement: fit.placement,
+    };
+  const bestSide = candidates.find(
+    (candidate) => candidate.side && horizontalFit(candidate),
+  );
+  return {
+    top: minTop,
+    left: clamp(bestSide?.left ?? candidates[0].left, minLeft, maxLeft),
+    placement: bestSide?.placement ?? placement,
+    maxHeight: Math.max(0, boundary.height - padding * 2),
+  };
+}
+
+export function watchFloating(
+  element: HTMLElement,
+  boundaryElement: HTMLElement,
+  getAnchor: () => Rect | null,
+  placement: Placement,
+  fallbacks: readonly Placement[],
+  onOutside?: () => void,
+  offset?: number,
+): () => void {
+  const win = element.ownerDocument.defaultView ?? window;
+  let frame = 0;
+  const position = () => {
+    const anchor = getAnchor();
+    if (!anchor) {
+      element.style.visibility = "hidden";
+      onOutside?.();
+      return;
+    }
+    const boundary = visibleBoundary(boundaryElement);
+    if (!intersectsBoundary(anchor, boundary)) {
+      element.style.visibility = "hidden";
+      onOutside?.();
+      return;
+    }
+    element.style.maxHeight = "";
+    element.style.maxWidth = `${Math.max(0, boundary.width - 16)}px`;
+    const result = computePosition({
+      anchor,
+      floating: element.getBoundingClientRect(),
+      placement,
+      fallbacks,
+      boundary,
+      offset,
+    });
+    element.style.top = `${result.top}px`;
+    element.style.left = `${result.left}px`;
+    element.style.maxHeight =
+      result.maxHeight === undefined ? "" : `${result.maxHeight}px`;
+    element.style.visibility = "visible";
+    element.dataset.placement = result.placement;
+  };
+  const schedule = () => {
+    if (frame) return;
+    frame = win.requestAnimationFrame(() => {
+      frame = 0;
+      position();
+    });
+  };
+  position();
+  const size =
+    typeof ResizeObserver === "function"
+      ? new ResizeObserver(schedule)
+      : undefined;
+  size?.observe(element);
+  win.addEventListener("scroll", schedule, true);
+  win.addEventListener("resize", schedule);
+  return () => {
+    size?.disconnect();
+    win.cancelAnimationFrame(frame);
+    win.removeEventListener("scroll", schedule, true);
+    win.removeEventListener("resize", schedule);
+  };
+}

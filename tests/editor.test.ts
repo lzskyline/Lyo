@@ -2,9 +2,11 @@
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "../apps/lyo-app/node_modules/react";
 import { createRoot } from "../apps/lyo-app/node_modules/react-dom/client";
+import { GapCursor } from "../packages/editor/node_modules/prosemirror-gapcursor";
+import { NodeSelection } from "../packages/editor/node_modules/prosemirror-state";
 import { EditorView } from "../packages/editor/node_modules/prosemirror-view";
 import {
   convertBlock,
@@ -15,7 +17,14 @@ import {
   moveBlockTransaction,
   setBlockSemanticColorTransaction,
 } from "../packages/editor/src/blockActions";
-import { clamp, placeAbove, safeCoords } from "../packages/editor/src/floating";
+import {
+  clamp,
+  computePosition,
+  placeAbove,
+  type Rect,
+  safeCoords,
+  visibleBoundary,
+} from "../packages/editor/src/floating";
 import {
   createLoroSession,
   EditorState,
@@ -119,7 +128,7 @@ describe("F-005 AC-005-02 markdown", () => {
 describe("F-005 AC-005-03 key matrix", () => {
   it("contains and executes every fixture case", () => {
     const cases = readKeyMatrix();
-    expect(cases).toHaveLength(24);
+    expect(cases).toHaveLength(27);
     for (const testCase of cases) {
       let state = EditorState.create({
         schema: editorSchema,
@@ -316,6 +325,7 @@ function mountView(
 
 afterEach(() => {
   for (const dispose of disposals.splice(0).reverse()) dispose();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -791,7 +801,7 @@ describe("F-017 editor floating UX", () => {
     const view = mounted.view();
     const paragraph = mounted.host.querySelector("td p");
     if (!paragraph) throw new Error("table cell paragraph missing");
-    select(view, view.posAtDOM(paragraph, 0));
+    act(() => select(view, view.posAtDOM(paragraph, 0)));
     await hydrate();
 
     const toolbar = mounted.host.querySelector<HTMLElement>(
@@ -808,7 +818,7 @@ describe("F-017 editor floating UX", () => {
       toolbar
         ?.querySelector('button[aria-label="切换标题行"]')
         ?.getAttribute("aria-pressed"),
-    ).toBe("true");
+    ).toBe("false");
 
     act(() =>
       toolbar
@@ -930,7 +940,7 @@ describe("F-017 editor floating UX", () => {
     expect(css).toContain("--lyo-tint-blue");
     expect(css).toContain("appearance: none");
     expect(css).toContain("grid-template-columns: 16px");
-    expect(css).toContain("pre:not([data-type])");
+    expect(css).toContain(".lyo-code pre");
     expect(css).toContain("var(--lyo-type-11)");
     expect(css).toContain("blockquote");
   });
@@ -966,5 +976,418 @@ describe("F-017 editor floating UX", () => {
         ".lyo-editor__shell h2, .lyo-editor__shell ul, .lyo-editor__shell li",
       ),
     ).toBeNull();
+  });
+});
+
+function fixtureRect(
+  left: number,
+  top: number,
+  width: number,
+  height: number,
+): Rect {
+  return {
+    top,
+    left,
+    width,
+    height,
+    right: left + width,
+    bottom: top + height,
+  };
+}
+
+function codeSnapshot(text: string, language = "plaintext") {
+  return {
+    type: "code_block",
+    attrs: { language },
+    ...(text ? { content: [{ type: "text", text }] } : {}),
+  };
+}
+
+function editorSnapshot(...content: object[]) {
+  return { type: "doc", content };
+}
+
+function requiredElement<T extends HTMLElement>(
+  root: ParentNode,
+  selector: string,
+): T {
+  const element = root.querySelector<T>(selector);
+  if (!element) throw new Error(`Missing element: ${selector}`);
+  return element;
+}
+
+describe("F-020 editor menus and blocks", () => {
+  beforeEach(() => {
+    vi.spyOn(window, "scrollBy").mockImplementation(() => {});
+  });
+  it("AC-020-01 flips vertically and horizontally, clamps and limits height", () => {
+    const boundary = fixtureRect(40, 60, 300, 240);
+    const floating = { width: 100, height: 60 };
+    const position = (
+      anchor: Rect,
+      placement: "bottom-start" | "right-start",
+      fallback: "top-start" | "left-start",
+      height = 60,
+    ) =>
+      computePosition({
+        anchor,
+        boundary,
+        placement,
+        fallbacks: [fallback],
+        floating: { ...floating, height },
+      });
+    expect(
+      position(fixtureRect(50, 260, 20, 20), "bottom-start", "top-start"),
+    ).toEqual({ left: 50, top: 194, placement: "top-start" });
+    expect(
+      position(fixtureRect(328, 150, 15, 10), "bottom-start", "top-start").left,
+    ).toBe(232);
+    expect(
+      position(fixtureRect(40, 150, 15, 10), "bottom-start", "top-start").left,
+    ).toBe(48);
+    expect(
+      position(fixtureRect(55, 150, 20, 20), "bottom-start", "top-start", 170),
+    ).toEqual({ left: 55, top: 68, placement: "bottom-start", maxHeight: 224 });
+    expect(
+      position(fixtureRect(270, 150, 40, 30), "right-start", "left-start"),
+    ).toEqual({ left: 164, top: 150, placement: "left-start" });
+
+    const outer = document.body.appendChild(document.createElement("div"));
+    const inner = outer.appendChild(document.createElement("div"));
+    const editor = inner.appendChild(document.createElement("div"));
+    disposals.push(() => outer.remove());
+    outer.style.overflow = "auto";
+    inner.style.overflow = "scroll";
+    vi.spyOn(outer, "getBoundingClientRect").mockReturnValue(
+      fixtureRect(25, 40, 305, 435) as DOMRect,
+    );
+    vi.spyOn(inner, "getBoundingClientRect").mockReturnValue(
+      fixtureRect(15, 70, 235, 590) as DOMRect,
+    );
+    expect(visibleBoundary(editor)).toEqual(fixtureRect(25, 70, 225, 405));
+  });
+
+  it("AC-020-01 opens one submenu at a time with keyboard and pointer, applies a color, and moves down", async () => {
+    vi.spyOn(EditorView.prototype, "coordsAtPos").mockReturnValue(
+      fixtureRect(100, 50, 10, 24) as DOMRect,
+    );
+    const mounted = mountLyoEditor({
+      docId: "menus",
+      initialSnapshot: paragraphs("第一", "第二").toJSON(),
+    });
+    await hydrate();
+    const view = mounted.view();
+    act(() => select(view, 1));
+    const menuButton = requiredElement<HTMLButtonElement>(
+      mounted.host,
+      'button[aria-label="块操作"]',
+    );
+    act(() => menuButton.click());
+    const menu = requiredElement(mounted.host, ".lyo-editor__block-menu");
+    expect(menu.style.visibility).toBe("visible");
+    expect(menu.querySelectorAll(".lyo-editor__block-row")).toHaveLength(7);
+    const key = (value: string) =>
+      act(() =>
+        menu.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: value,
+            bubbles: true,
+            cancelable: true,
+          }),
+        ),
+      );
+    key("ArrowRight");
+    expect(
+      menu.querySelector('[aria-label="转换为"] [aria-checked="true"]')
+        ?.textContent,
+    ).toContain("文本");
+    key("ArrowLeft");
+    expect(menu.querySelector(".lyo-editor__block-submenu")).toBeNull();
+
+    const color = requiredElement(menu, '[data-submenu="color"]');
+    act(() =>
+      color.dispatchEvent(new MouseEvent("pointerover", { bubbles: true })),
+    );
+    await act(() => new Promise((ready) => setTimeout(ready, 130)));
+    const panel = requiredElement(menu, ".lyo-editor__block-colors");
+    expect(panel.querySelectorAll("button")).toHaveLength(16);
+    expect(
+      menu.querySelectorAll('[aria-current="true"].lyo-editor__block-row'),
+    ).toHaveLength(1);
+    act(() =>
+      requiredElement<HTMLButtonElement>(
+        panel,
+        '[data-kind="text"][data-color="red"]',
+      ).click(),
+    );
+    expect(view.state.doc.firstChild?.firstChild?.marks[0]?.attrs.color).toBe(
+      "red",
+    );
+    act(() => menuButton.click());
+    const down = [
+      ...mounted.host.querySelectorAll<HTMLButtonElement>(
+        ".lyo-editor__block-row",
+      ),
+    ].find((button) => button.textContent === "下移");
+    expect(down).toBeDefined();
+    act(() => down?.click());
+    expect(view.state.doc.firstChild?.textContent).toBe("第二");
+  });
+
+  it("AC-020-01 hides the pill during mouse selection and dismisses unmatched slash input", async () => {
+    vi.spyOn(EditorView.prototype, "posAtCoords").mockReturnValue(null);
+    const mounted = mountLyoEditor({
+      docId: "select",
+      initialSnapshot: paragraphs("选区").toJSON(),
+    });
+    await hydrate();
+    const view = mounted.view();
+    act(() => {
+      view.dom.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      select(view, 1, 3);
+    });
+    expect(mounted.host.querySelector(".lyo-pill")).toBeNull();
+    act(() =>
+      window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true })),
+    );
+    expect(mounted.host.querySelector(".lyo-pill")).not.toBeNull();
+    act(() => view.dispatch(view.state.tr.insertText("/zzz", 1, 3)));
+    expect(mounted.host.querySelector(".lyo-slash")?.textContent).toBe(
+      "没有匹配的块",
+    );
+    act(() => typeText(view, "xx"));
+    expect(mounted.host.querySelector(".lyo-slash")).not.toBeNull();
+    act(() => typeText(view, "xx"));
+    expect(mounted.host.querySelector(".lyo-slash")).toBeNull();
+    expect(view.state.doc.textContent).toBe("/zzzxxxx");
+  });
+
+  it.each([
+    codeSnapshot("first"),
+    {
+      type: "diagram",
+      attrs: { engine: "mermaid", source: "flowchart TD\nA-->B" },
+    },
+  ])(
+    "AC-020-02 adds one trailing paragraph and undoes it after $type",
+    async (block) => {
+      vi.spyOn(EditorView.prototype, "coordsAtPos").mockReturnValue(
+        fixtureRect(30, 20, 10, 20) as DOMRect,
+      );
+      const onLocalUpdate = vi.fn();
+      const mounted = mountLyoEditor({
+        docId: "tail",
+        initialSnapshot: editorSnapshot(block),
+        onLocalUpdate,
+      });
+      await hydrate();
+      const view = mounted.view();
+      const tail = requiredElement(mounted.host, ".lyo-editor__tail");
+      const click = () =>
+        act(() =>
+          tail.dispatchEvent(
+            new MouseEvent("mousedown", {
+              bubbles: true,
+              cancelable: true,
+            }),
+          ),
+        );
+      const initial = view.state.doc.toJSON();
+      expect(view.dom.contains(tail)).toBe(false);
+      click();
+      expect(view.state.doc.childCount).toBe(2);
+      expect(view.state.selection.$from.parent.type.name).toBe("paragraph");
+      click();
+      expect(view.state.doc.childCount).toBe(2);
+      expect(onLocalUpdate).toHaveBeenCalledOnce();
+      act(() => press(view, "z", { ctrlKey: true }));
+      await hydrate();
+      expect(view.state.doc.toJSON()).toEqual(initial);
+    },
+  );
+
+  it("AC-020-02 exits code and atoms using gapcursor and one-step paragraph insertion", async () => {
+    vi.spyOn(EditorView.prototype, "coordsAtPos").mockReturnValue(
+      fixtureRect(30, 20, 10, 20) as DOMRect,
+    );
+    const mounted = mountLyoEditor({
+      docId: "keys",
+      initialSnapshot: editorSnapshot(codeSnapshot("  hi")),
+    });
+    await hydrate();
+    const view = mounted.view();
+    act(() => select(view, 5));
+    const original = view.state.doc;
+    act(() => press(view, "ArrowDown"));
+    expect(view.state.selection).toBeInstanceOf(GapCursor);
+    expect(view.state.doc).toBe(original);
+    expect(view.dom.querySelector(".ProseMirror-gapcursor")).not.toBeNull();
+
+    act(() => {
+      select(view, 5);
+      press(view, "Enter");
+      expect(view.state.doc.textContent).toBe("  hi\n  ");
+      press(view, "Enter");
+      press(view, "Enter");
+    });
+    expect(view.state.doc.firstChild?.textContent).toBe("  hi");
+    expect(view.state.doc.lastChild?.type.name).toBe("paragraph");
+    act(() => {
+      select(view, 5);
+      press(view, "ArrowRight");
+    });
+    expect(view.state.selection.$from.parent.type.name).toBe("paragraph");
+    act(() => {
+      const atom = view.state.schema.nodes.horizontal_rule.create();
+      const tr = view.state.tr.replaceWith(
+        0,
+        view.state.doc.content.size,
+        atom,
+      );
+      view.dispatch(tr.setSelection(NodeSelection.create(tr.doc, 0)));
+      press(view, "ArrowDown");
+    });
+    expect(view.state.selection).toBeInstanceOf(GapCursor);
+    act(() => {
+      view.dispatch(
+        view.state.tr.setSelection(NodeSelection.create(view.state.doc, 0)),
+      );
+      press(view, "Enter");
+    });
+    expect(view.state.doc.lastChild?.type.name).toBe("paragraph");
+  });
+
+  it("AC-020-03 edits language and wrap through Loro, copies source and blocks corrections", async () => {
+    const clipboard = { writeText: vi.fn(async () => {}) };
+    vi.stubGlobal(
+      "navigator",
+      Object.assign(Object.create(window.navigator), { clipboard }),
+    );
+    Object.defineProperty(window.navigator, "clipboard", {
+      configurable: true,
+      value: clipboard,
+    });
+    disposals.push(() => Reflect.deleteProperty(window.navigator, "clipboard"));
+    const onLocalUpdate = vi.fn<(bytes: Uint8Array) => void>();
+    const mounted = mountLyoEditor({
+      docId: "code-actions",
+      initialSnapshot: editorSnapshot(codeSnapshot("print(1)", "py")),
+      onLocalUpdate,
+    });
+    await hydrate();
+    const view = mounted.view();
+    const pre = requiredElement(mounted.host, ".lyo-code pre");
+    const code = requiredElement(pre, "code");
+    const language = requiredElement<HTMLButtonElement>(
+      mounted.host,
+      '[aria-label="代码语言"]',
+    );
+    expect(language.textContent).toBe("Python ▾");
+    expect(view.state.doc.firstChild?.attrs.language).toBe("py");
+    act(() => language.click());
+    const menu = requiredElement(mounted.host, '[aria-label="选择代码语言"]');
+    expect(menu.querySelectorAll('[role="menuitemradio"]')).toHaveLength(22);
+    const input = requiredElement<HTMLInputElement>(
+      menu,
+      'input[type="search"]',
+    );
+    act(() => {
+      input.value = "rs";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(menu.querySelector('[role="menuitemradio"]')?.textContent).toBe(
+      "Rust",
+    );
+    act(() =>
+      requiredElement<HTMLButtonElement>(
+        menu,
+        '[role="menuitemradio"]',
+      ).click(),
+    );
+    expect(view.state.doc.firstChild?.attrs.language).toBe("rust");
+    expect(onLocalUpdate).toHaveBeenCalledOnce();
+    const replica = createLoroSession().doc;
+    const updated = onLocalUpdate.mock.lastCall?.[0];
+    if (!updated) throw new Error("Language change did not reach Loro");
+    replica.import(updated);
+    expect(JSON.stringify(replica.toJSON())).toContain('"language":"rust"');
+    act(() => press(view, "z", { ctrlKey: true }));
+    await hydrate();
+    expect(view.state.doc.firstChild?.attrs.language).toBe("py");
+    const wrap = requiredElement<HTMLButtonElement>(
+      mounted.host,
+      ".lyo-code__actions [aria-pressed]",
+    );
+    act(() => wrap.click());
+    expect(view.state.doc.firstChild?.attrs.wrap).toBe(true);
+    expect(pre.dataset.wrap).toBe("true");
+    await act(async () =>
+      requiredElement<HTMLButtonElement>(
+        mounted.host,
+        '[aria-label="复制"]',
+      ).click(),
+    );
+    expect(clipboard.writeText).toHaveBeenCalledWith("print(1)");
+
+    for (const element of [pre, code])
+      for (const [attribute, value] of Object.entries({
+        spellcheck: "false",
+        autocorrect: "off",
+        autocapitalize: "off",
+        autocomplete: "off",
+        translate: "no",
+        "data-gramm": "false",
+      }))
+        expect(element.getAttribute(attribute)).toBe(value);
+    const replacement = new InputEvent("beforeinput", {
+      inputType: "insertReplacementText",
+      cancelable: true,
+      bubbles: true,
+    });
+    code.dispatchEvent(replacement);
+    expect(replacement.defaultPrevented).toBe(true);
+    act(() => {
+      select(view, 9);
+      typeText(view, "“x”—‘y’…");
+      press(view, "a", { ctrlKey: true });
+    });
+    expect(view.state.doc.textContent).toBe("print(1)\"x\"--'y'...");
+    expect(view.state.selection.from).toBe(1);
+    expect(view.state.selection.to).toBe(
+      (view.state.doc.firstChild?.nodeSize as number) - 1,
+    );
+  });
+
+  it("AC-020-04 decorates loaded languages without changing the document or selection and skips oversized code", async () => {
+    const mounted = mountLyoEditor({
+      docId: "syntax",
+      initialSnapshot: editorSnapshot(
+        codeSnapshot('def function():\n  # note\n  return "ok"', "py"),
+        codeSnapshot(`return ${"a".repeat(50_000)}`, "javascript"),
+      ),
+    });
+    await hydrate();
+    const view = mounted.view();
+    act(() => select(view, 2, 4));
+    const json = view.state.doc.toJSON();
+    const selection = view.state.selection.toJSON();
+    await vi.waitFor(() =>
+      expect(view.dom.querySelector(".lyo-tok-keyword")?.textContent).toBe(
+        "def",
+      ),
+    );
+    expect(view.dom.querySelector(".lyo-tok-comment")?.textContent).toBe(
+      "# note",
+    );
+    expect(view.dom.querySelector(".lyo-tok-string")?.textContent).toBe('"ok"');
+    expect(
+      view.dom
+        .querySelectorAll(".lyo-code")[1]
+        ?.querySelector('[class^="lyo-tok-"]'),
+    ).toBeNull();
+    expect(view.state.doc.toJSON()).toEqual(json);
+    expect(view.state.selection.toJSON()).toEqual(selection);
+    act(() => view.dispatch(view.state.tr.insertText("def ", 1, 5)));
+    expect(view.dom.querySelector(".lyo-tok-keyword")?.textContent).toBe("def");
   });
 });

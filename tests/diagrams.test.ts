@@ -8,10 +8,13 @@ import { act, createElement } from "../apps/lyo-app/node_modules/react";
 import { createRoot } from "../apps/lyo-app/node_modules/react-dom/client";
 import {
   createDiagramRenderer,
+  DIAGRAM_THEME_VERSION,
   diagramCacheKey,
+  mermaidTheme,
   PlantUmlSandboxHost,
   parseDiagramErrorLine,
   plantUmlSandboxCsp,
+  plantumlSkin,
   renderDiagram,
   sanitizeSvg,
 } from "../packages/diagrams/src/index";
@@ -34,6 +37,7 @@ let dom: JSDOM;
 beforeEach(() => {
   dom = new JSDOM("<!doctype html><body></body>", {
     url: "file:///lyo-diagrams.html",
+    pretendToBeVisual: true,
   });
   for (const key of [
     "document",
@@ -41,6 +45,8 @@ beforeEach(() => {
     "XMLSerializer",
     "CSSStyleSheet",
     "MutationObserver",
+    "Node",
+    "HTMLElement",
   ] as const)
     vi.stubGlobal(key, dom.window[key]);
   vi.stubGlobal("window", dom.window);
@@ -180,7 +186,9 @@ describe("AC-008-02 diagram cache", () => {
       fontStack: "system",
     };
     const expected = createHash("sha256")
-      .update(`mermaid|12.4.0|dark|system|${mermaidSource}`)
+      .update(
+        `mermaid|12.4.0|${DIAGRAM_THEME_VERSION}|dark|system|${mermaidSource}`,
+      )
       .digest("hex");
     expect(
       await diagramCacheKey(
@@ -276,12 +284,17 @@ describe("AC-008-03 mounted diagram block", () => {
       act(() => vi.advanceTimersByTime(0));
       const textarea = host.querySelector("textarea");
       const preview = host.querySelector<HTMLElement>("[aria-label=图表预览]");
-      const engine = host.querySelector<HTMLSelectElement>(
+      const engine = host.querySelector<HTMLButtonElement>(
         "[aria-label=图表引擎]",
       );
-      const mode = host.querySelector<HTMLSelectElement>(
-        "[aria-label=图表视图]",
-      );
+      const mode = host.querySelector<HTMLElement>("[aria-label=图表视图]");
+      const choose = (label: string) => {
+        const button = [...(mode?.querySelectorAll("button") ?? [])].find(
+          (button) => button.textContent === label,
+        );
+        if (!button) throw new Error(`Mode missing: ${label}`);
+        act(() => button.click());
+      };
       if (!textarea || !preview || !engine || !mode)
         throw new Error("Diagram controls missing");
       expect(render).not.toHaveBeenCalled();
@@ -299,40 +312,41 @@ describe("AC-008-03 mounted diagram block", () => {
             new dom.window.Event("input", { bubbles: true }),
           );
         });
+      choose("分栏");
       input("draft");
       act(() => vi.advanceTimersByTime(100));
       input("bad");
-      act(() => vi.advanceTimersByTime(249));
+      act(() => vi.advanceTimersByTime(299));
       expect(render).toHaveBeenCalledTimes(1);
       await act(async () => vi.advanceTimersByTimeAsync(1));
       expect(render).toHaveBeenLastCalledWith({
         engine: "mermaid",
         source: "bad",
+        theme: "default",
       });
       expect(preview.querySelector("text")?.textContent).toBe("preview");
       expect(host.querySelector("[role=status]")?.textContent).toContain(
         "第 2 行",
       );
-      const choose = (select: HTMLSelectElement, value: string) =>
-        act(() => {
-          select.value = value;
-          select.dispatchEvent(
-            new dom.window.Event("change", { bubbles: true }),
-          );
-        });
-      choose(engine, "plantuml");
+      act(() => engine.click());
+      act(() =>
+        host
+          .querySelector<HTMLButtonElement>('button[data-engine="plantuml"]')
+          ?.click(),
+      );
       input(plantUmlSource);
-      await act(async () => vi.advanceTimersByTimeAsync(250));
+      await act(async () => vi.advanceTimersByTimeAsync(300));
       expect(render).toHaveBeenLastCalledWith({
         engine: "plantuml",
         source: plantUmlSource,
+        theme: "default",
       });
       expect(host.querySelector("[role=status]")?.textContent).toBe("");
-      choose(mode, "source");
+      choose("代码");
       expect(preview.hidden).toBe(true);
-      choose(mode, "preview");
+      choose("预览");
       expect(textarea.hidden).toBe(true);
-      choose(mode, "split");
+      choose("分栏");
       mount(true);
       expect(textarea.hidden).toBe(true);
       expect(engine.parentElement?.hidden).toBe(true);
@@ -367,3 +381,131 @@ it("AC-008-04 keeps the diagram engines outside the built app entry and emits th
   expect(readFileSync(sandboxScript, "utf8")).toContain(PLANTUML_READY);
   execFileSync(process.execPath, ["--check", fileURLToPath(sandboxScript)]);
 }, 60_000);
+
+describe("AC-020-05 diagram theme and card", () => {
+  it("passes the Lyo base palette as literal values and separates cache entries by theme", async () => {
+    const { tokens, darkTokens } = await import(
+      "../packages/design-tokens/src"
+    );
+    expect(DIAGRAM_THEME_VERSION).toBe("lyo-base-1");
+    const colors = mermaidTheme("dark");
+    expect(colors).toMatchObject({
+      primaryColor: darkTokens["diagram-node-fill"],
+      lineColor: darkTokens["diagram-line"],
+      clusterBorder: darkTokens["diagram-cluster-border"],
+      fontFamily: tokens["font-macos"],
+    });
+    expect(JSON.stringify(colors)).not.toContain("var(");
+    const light = await diagramCacheKey("mermaid", mermaidSource);
+    const dark = await diagramCacheKey("mermaid", mermaidSource, {
+      theme: "dark",
+    });
+    expect(light).not.toBe(dark);
+    expect(light).toBe(
+      createHash("sha256")
+        .update(
+          `mermaid|12.4.0|${DIAGRAM_THEME_VERSION}|default|system|${mermaidSource}`,
+        )
+        .digest("hex"),
+    );
+    expect(plantumlSkin("dark")).toContain(darkTokens["diagram-line"]);
+    expect(plantumlSkin()).toContain("skinparam backgroundColor transparent");
+
+    const custom = plantUmlSource.replace(
+      "Alice",
+      "skinparam sequenceArrowColor red\nAlice",
+    );
+    const plant = await renderDiagram("plantuml", custom);
+    expect(plant.svg).toContain("#FF0000");
+  });
+
+  it("offers three modes, an engine menu, keyboard editing, and live theme rerendering", async () => {
+    const host = document.body.appendChild(document.createElement("div"));
+    host.dataset.theme = "light";
+    const root = createRoot(host);
+    const render = vi.fn(async () => ({ svg }));
+    const clipboard = { writeText: vi.fn(async () => {}) };
+    Object.defineProperty(dom.window.navigator, "clipboard", {
+      value: clipboard,
+    });
+    const snapshot = {
+      type: "doc",
+      content: [
+        {
+          type: "diagram",
+          attrs: { engine: "mermaid", source: mermaidSource },
+        },
+      ],
+    };
+    try {
+      await act(async () =>
+        root.render(
+          createElement(LyoEditor, {
+            docId: "f020-diagram",
+            initialSnapshot: snapshot,
+            renderDiagram: render,
+          }),
+        ),
+      );
+      const card = host.querySelector<HTMLElement>(".lyo-diagram-block");
+      const input = host.querySelector<HTMLTextAreaElement>("textarea");
+      const preview = card?.querySelector<HTMLElement>(
+        ".lyo-diagram-block__preview",
+      );
+      if (!card || !input || !preview) throw new Error("Diagram card missing");
+      expect(card.querySelector("select")).toBeNull();
+      expect(card.dataset.mode).toBe("preview");
+      expect(input.hidden).toBe(true);
+      expect(preview.querySelector("svg")).not.toBeNull();
+      await act(async () => {
+        host.dataset.theme = "dark";
+      });
+      expect(render).toHaveBeenLastCalledWith({
+        engine: "mermaid",
+        source: mermaidSource,
+        theme: "dark",
+      });
+
+      act(() =>
+        preview.dispatchEvent(
+          new dom.window.MouseEvent("dblclick", { bubbles: true }),
+        ),
+      );
+      expect(card.dataset.mode).toBe("split");
+      expect(document.activeElement).toBe(input);
+      expect(input.getAttribute("autocorrect")).toBe("off");
+      input.setSelectionRange(0, 0);
+      act(() =>
+        input.dispatchEvent(
+          new dom.window.KeyboardEvent("keydown", {
+            key: "Tab",
+            bubbles: true,
+            cancelable: true,
+          }),
+        ),
+      );
+      expect(input.value).toBe(`  ${mermaidSource}`);
+      act(() =>
+        input.dispatchEvent(
+          new dom.window.KeyboardEvent("keydown", {
+            key: "Enter",
+            ctrlKey: true,
+            bubbles: true,
+            cancelable: true,
+          }),
+        ),
+      );
+      expect(card.dataset.mode).toBe("preview");
+      expect(card.classList.contains("ProseMirror-selectednode")).toBe(true);
+      await act(async () =>
+        card
+          .querySelector<HTMLButtonElement>('[aria-label="复制源码"]')
+          ?.click(),
+      );
+      expect(clipboard.writeText).toHaveBeenCalledWith(`  ${mermaidSource}`);
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  });
+});

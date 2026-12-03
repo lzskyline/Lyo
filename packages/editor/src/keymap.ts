@@ -1,7 +1,10 @@
+import { GapCursor } from "prosemirror-gapcursor";
 import { Fragment, type Node as ProseMirrorNode } from "prosemirror-model";
 import {
   type EditorState,
+  NodeSelection,
   Plugin,
+  Selection,
   TextSelection,
   type Transaction,
 } from "prosemirror-state";
@@ -15,7 +18,9 @@ export type EditorKey =
   | "Shift-Enter"
   | "Backspace"
   | "Tab"
-  | "Shift-Tab";
+  | "Shift-Tab"
+  | "Mod-Enter"
+  | "ArrowDown";
 export type KeyMatrixExpected = {
   block?: string;
   nextBlock?: string;
@@ -225,13 +230,87 @@ function liftCurrentBlock(state: EditorState, tr: Transaction): boolean {
   return true;
 }
 
+const exitAtoms = new Set(["diagram", "file_attachment", "horizontal_rule"]);
+
+function insertParagraphAfter(state: EditorState, tr: Transaction): boolean {
+  const { selection } = tr;
+  const pos =
+    selection instanceof NodeSelection ? selection.to : selection.$from.after();
+  const $pos = tr.doc.resolve(pos);
+  const paragraph = state.schema.nodes.paragraph;
+  if (!$pos.parent.canReplaceWith($pos.index(), $pos.index(), paragraph))
+    return false;
+  tr.insert(pos, paragraph.create());
+  tr.setSelection(TextSelection.create(tr.doc, pos + 1)).scrollIntoView();
+  return true;
+}
+
+function moveAfterBlock(
+  state: EditorState,
+  tr: Transaction,
+  key: string,
+): boolean {
+  const { selection } = state;
+  const { $from } = selection;
+  if (selection instanceof NodeSelection) {
+    if (key !== "ArrowDown" || !exitAtoms.has(selection.node.type.name))
+      return false;
+  } else if (
+    !selection.empty ||
+    !$from.parent.type.spec.code ||
+    $from.parentOffset !== $from.parent.content.size
+  )
+    return false;
+
+  const boundary =
+    selection instanceof NodeSelection ? selection.to : $from.after();
+  const $boundary = state.doc.resolve(boundary);
+  const next = Selection.findFrom($boundary, 1);
+  if (next) tr.setSelection(next);
+  else {
+    // A wrapper may end immediately after its last code block. Use the
+    // outer document edge so the next typed paragraph lands outside it.
+    tr.setSelection(new GapCursor(state.doc.resolve(state.doc.content.size)));
+  }
+  tr.scrollIntoView();
+  return true;
+}
+
+function applyCodeEnter(state: EditorState, tr: Transaction): boolean {
+  const { $from, empty } = state.selection;
+  const { textContent } = $from.parent;
+  const trailing =
+    empty && $from.parentOffset === textContent.length
+      ? /\n[ \t]*\n[ \t]*$/.exec(textContent)
+      : null;
+  if (trailing) {
+    tr.delete($from.start() + trailing.index, $from.pos);
+    return insertParagraphAfter(state, tr);
+  }
+  const before = textContent.slice(0, $from.parentOffset);
+  const line = textContent.slice(before.lastIndexOf("\n") + 1);
+  const indent = /^[ \t]*/.exec(line)?.[0] ?? "";
+  tr.insertText(`\n${indent}`);
+  return true;
+}
+
 function applyEnter(state: EditorState, tr: Transaction): boolean {
   const { $from } = state.selection;
-  const { paragraph, code_block, heading, task_item } = state.schema.nodes;
-  if ($from.parent.type === code_block) {
-    tr.insertText("\n");
+  const { paragraph, heading, task_item } = state.schema.nodes;
+  if (
+    state.selection instanceof NodeSelection &&
+    exitAtoms.has(state.selection.node.type.name)
+  )
+    return insertParagraphAfter(state, tr);
+  if (state.selection instanceof GapCursor) {
+    const paragraph = state.schema.nodes.paragraph.create();
+    tr.insert(state.selection.from, paragraph);
+    tr.setSelection(
+      TextSelection.create(tr.doc, state.selection.from + 1),
+    ).scrollIntoView();
     return true;
   }
+  if ($from.parent.type.spec.code) return applyCodeEnter(state, tr);
   if (applyMarkdownBlockOnEnter(state, tr)) return true;
 
   const listDepth = ancestorDepth(state, ["list_item", "task_item"]);
@@ -266,6 +345,8 @@ function applyEnter(state: EditorState, tr: Transaction): boolean {
 }
 
 function applySoftBreak(state: EditorState, tr: Transaction): boolean {
+  if (state.selection.$from.parent.type.spec.code)
+    return applyCodeEnter(state, tr);
   const hardBreak = state.schema.nodes.hard_break;
   if (!hardBreak) return false;
   tr.replaceSelectionWith(hardBreak.create());
@@ -277,6 +358,10 @@ function applyBackspace(state: EditorState, tr: Transaction): boolean {
   if (!empty || $from.parentOffset !== 0) return false;
   const { heading, paragraph } = state.schema.nodes;
   if ($from.parent.type === heading) {
+    tr.setNodeMarkup($from.before(), paragraph);
+    return true;
+  }
+  if ($from.parent.type.spec.code && !$from.parent.content.size) {
     tr.setNodeMarkup($from.before(), paragraph);
     return true;
   }
@@ -374,19 +459,25 @@ function applyTab(
 ): boolean {
   const { $from } = state.selection;
   if ($from.parent.type.spec.code) {
-    if (
-      reverse &&
-      state.selection.empty &&
-      $from.parentOffset >= 2 &&
-      state.doc.textBetween(
-        state.selection.from - 2,
-        state.selection.from,
-        "",
-        "",
-      ) === "  "
-    )
-      tr.delete(state.selection.from - 2, state.selection.from);
-    else if (!reverse) tr.insertText("  ");
+    const { $to } = state.selection;
+    if (!$from.sameParent($to)) return false;
+    const text = $from.parent.textContent;
+    let line =
+      $from.parentOffset === 0
+        ? 0
+        : text.lastIndexOf("\n", $from.parentOffset - 1) + 1;
+    let first = true;
+    while (first || line < $to.parentOffset) {
+      first = false;
+      const pos = tr.mapping.map($from.start() + line);
+      if (reverse) {
+        const indent = /^(?: {1,2}|\t)/.exec(text.slice(line))?.[0];
+        if (indent) tr.delete(pos, pos + indent.length);
+      } else tr.insertText("  ", pos, pos);
+      const end = text.indexOf("\n", line);
+      if (end === -1) break;
+      line = end + 1;
+    }
     return true;
   }
   if (ancestorDepth(state, ["list_item", "task_item"]) !== undefined)
@@ -407,7 +498,16 @@ export function runKeyAction(
   else if (key === "Backspace") handled = applyBackspace(state, tr);
   else if (key === "Tab") handled = applyTab(state, tr, false);
   else if (key === "Shift-Tab") handled = applyTab(state, tr, true);
-  if (handled && tr.docChanged) onTransaction?.(tr);
+  else if (key === "Mod-Enter" && state.selection.$from.parent.type.spec.code)
+    handled = insertParagraphAfter(state, tr);
+  else if (key === "ArrowDown" || key === "ArrowRight")
+    handled = moveAfterBlock(state, tr, key);
+  else if (key === "Mod-a" && state.selection.$from.parent.type.spec.code) {
+    const { $from } = state.selection;
+    tr.setSelection(TextSelection.create(tr.doc, $from.start(), $from.end()));
+    handled = true;
+  }
+  if (handled && (tr.docChanged || tr.selectionSet)) onTransaction?.(tr);
   return handled;
 }
 
@@ -419,19 +519,44 @@ export function createEditorKeymap(): Plugin {
           view.composing ||
           event.isComposing ||
           event.keyCode === 229 ||
-          event.metaKey ||
-          event.ctrlKey ||
           event.altKey
         )
           return false;
-        const key = event.shiftKey ? `Shift-${event.key}` : event.key;
-        let changed = false;
-        runKeyAction(key, view.state, (tr) => {
-          changed = true;
+        const mod = event.metaKey || event.ctrlKey;
+        if (mod && !["Enter", "a"].includes(event.key)) return false;
+        const key = `${mod ? "Mod-" : ""}${event.shiftKey ? "Shift-" : ""}${event.key}`;
+        let handled = false;
+        const accepted = runKeyAction(key, view.state, (tr) => {
+          handled = true;
           view.dispatch(tr);
         });
-        if (changed) event.preventDefault();
-        return changed;
+        return (
+          handled ||
+          (accepted && view.state.selection.$from.parent.type.spec.code)
+        );
+      },
+      handleTextInput(view, from, to, text, defaultInput) {
+        if (
+          view.composing ||
+          !view.state.doc.resolve(from).parent.type.spec.code
+        )
+          return false;
+        const replacements: Record<string, string> = {
+          "“": '"',
+          "”": '"',
+          "‘": "'",
+          "’": "'",
+          "…": "...",
+          "—": "--",
+        };
+        const normalized = text.replace(
+          /[“”‘’…—]/g,
+          (char) => replacements[char],
+        );
+        if (normalized === text || defaultInput().getMeta("composition"))
+          return false;
+        view.dispatch(view.state.tr.insertText(normalized, from, to));
+        return true;
       },
     },
   });

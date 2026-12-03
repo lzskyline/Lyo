@@ -1,4 +1,4 @@
 .diagram {
-  color: var(--lyo-color-text);
+  color: var(--lyo-diagram-text);
   font-size: var(--lyo-font-size-body);
 }

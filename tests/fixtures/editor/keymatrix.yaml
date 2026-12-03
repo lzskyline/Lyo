@@ -119,3 +119,18 @@
   block: code_block
   position: middle
   expected: {block: code_block, contains: [indent-removed], changed: false}
+- id: code-backspace-empty
+  key: Backspace
+  block: code_block
+  position: empty
+  expected: {block: paragraph}
+- id: code-mod-enter
+  key: Mod-Enter
+  block: code_block
+  position: end
+  expected: {block: code_block, nextBlock: paragraph}
+- id: code-down-at-end
+  key: ArrowDown
+  block: code_block
+  position: end
+  expected: {block: code_block, changed: false}

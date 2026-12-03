@@ -484,7 +484,7 @@
       "title": "编辑器浮层重做、底部点击区、代码块离线高亮与融合风格图表块（Phase B）",
       "phase": "P3",
       "spec": "docs/specs/020-editor-menus-code-diagrams.md",
-      "status": "in_progress",
+      "status": "done",
       "depends_on": ["F-019"],
       "acceptance": [
         "AC-020-01",
@@ -493,7 +493,16 @@
         "AC-020-04",
         "AC-020-05"
       ],
-      "evidence": null,
+      "evidence": {
+        "executor": "codex/icodeproxy/gpt-6.2-sol",
+        "commands": [
+          "node packages/design-tokens/scripts/generate.mjs --check",
+          "just verify",
+          "node scripts/harness/check-specs.mjs --verify-ac F-020"
+        ],
+        "summary": "Added ui.syntax.* and ui.diagram.* light/dark tokens; rewrote floating.ts with visibleBoundary, computePosition (flip/clamp/maxHeight), and fixed-position watchFloating; redesigned block menu as 220px single-column .lyo-menu with Convert & Color submenus, selection pill hidden during drag & in code blocks, and 248px Slash menu with Markdown hints & auto-close; added wolai-style 240px clickable trailing canvas area + prosemirror-gapcursor + keyboard escape & heading spacing; built codeBlockView with 22-language searchable picker, wrap/copy controls, spellcheck/autocorrect/insertReplacementText/smart-quote suppression, and lazy-loaded lowlight incremental DecorationSet highlighting (21 language chunks, 9.12kB gz core, guarded by check-startup-imports, doc.toJSON invariant); redesigned single-layer preview/split/code diagram cards with Mermaid theme:base literal token themeVariables (DIAGRAM_THEME_VERSION=lyo-base-1) and PlantUML skinparam; 139/139 Vitest + 65/65 Rust + 5 fuzz + 10/10 harness + Vite build passed",
+        "date": "2026-12-03"
+      },
       "notes": "源自用户实机 12 项反馈 + Claude Opus 5.5 最终定稿方案 Phase B（ADR-0013）"
     },
     {
@@ -501,7 +510,7 @@
       "title": "附件块全栈落地（本地 CAS 读写、系统打开/下载与交互式卡片）（Phase C）",
       "phase": "P3",
       "spec": "docs/specs/021-attachments-fullstack.md",
-      "status": "todo",
+      "status": "in_progress",
       "depends_on": ["F-020"],
       "acceptance": [
         "AC-021-01",

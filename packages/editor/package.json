@@ -5,8 +5,11 @@
   "dependencies": {
     "@lyo/doc-schema": "workspace:*",
     "@lyo/host-bridge": "workspace:*",
+    "highlight.js": "11.11.1",
     "loro-crdt": "1.19.1",
     "loro-prosemirror": "0.4.4",
+    "lowlight": "3.3.0",
+    "prosemirror-gapcursor": "1.4.1",
     "prosemirror-model": "1.25.13",
     "prosemirror-state": "1.4.3",
     "prosemirror-tables": "1.8.1",
