@@ -23,6 +23,7 @@ for (const file of specFiles) {
 for (const feature of roadmap.features) if (feature.spec && fs.existsSync(path.join(root, feature.spec)) && !specAc.has(feature.id)) fail(`${feature.id} spec was not parsed`);
 const testFiles = files(root, [".ts", ".tsx", ".rs"])
   .filter((file) => !file.includes(`${path.sep}docs${path.sep}`) && !file.includes(`${path.sep}scripts${path.sep}harness${path.sep}`))
+  .filter((file) => !file.includes(`${path.sep}tests${path.sep}fixtures${path.sep}`))
   .filter((file) => {
     if (file.includes(`${path.sep}tests${path.sep}`) || file.endsWith(".test.ts") || file.endsWith(".test.tsx")) return true;
     return file.includes(`${path.sep}crates${path.sep}`) && fs.readFileSync(file, "utf8").includes("#[cfg(test)]");

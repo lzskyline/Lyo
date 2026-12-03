@@ -31,7 +31,7 @@
      4. **CIELAB ΔE 感知色差映射**：将 RGB / `#hex` / 常见命名色转 CIE L\*a\*b\*，与 `@lyo/design-tokens` 中浅色 7 档语义底色（及文字色）计算 ΔE；接近白色/透明（如亮度高且色度低）归一为 `"default"`，其余吸附到最近语义色；
      5. 剥离所有 `font-family`、`font-size`、`line-height`、`mso-*`、`class`、`style` 脏属性，保留粗体/斜体/下划线/删除线/链接/块内换行，并折叠连续空段落；
      6. 对最终文档执行 `fixTables` 规范化与 `doc.check()` 校验。
-3. **粘贴黄金语料库（`fixtures/paste/`）**：
+3. **粘贴黄金语料库（`tests/fixtures/paste/`）**：
    - 收录脱敏黄金 HTML 样本及期望断言，覆盖全部 8 类来源：
      - `excel-win`（含 `<style>.xl65{background:#FFF2CC;color:#C00000;font-weight:700;}</style>` + `rowspan`/`colspan` + `mso-*`）
      - `excel-mac`（内联 style + 合并单元格 + 不规则行补齐）
@@ -47,7 +47,7 @@
    - 为 `packages/*` 补齐 `tsconfig.json` 与 `?raw` 声明，使 `just check` 对 `apps/lyo-app` 与全部 `packages/*` 执行 `tsc --noEmit` 零错误通过。
 
 ## 4. 文件边界
-- 改动限于：`package.json`、`pnpm-lock.yaml`、`justfile`、`packages/editor/`、`packages/*/tsconfig.json`、`fixtures/paste/`、`tests/tables-clipboard.test.ts`。
+- 改动限于：`package.json`、`pnpm-lock.yaml`、`justfile`、`packages/editor/`、`packages/*/tsconfig.json`、`tests/fixtures/paste/`、`tests/tables-clipboard.test.ts`。
 - 严禁修改 `docs/`、`AGENTS.md`、`crates/`、`packages/doc-schema/`、`packages/design-tokens/`。
 
 ## 5. 失败模式与安全边界

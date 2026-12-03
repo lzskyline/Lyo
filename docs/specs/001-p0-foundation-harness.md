@@ -33,7 +33,7 @@
   - `lefthook.yml`：`pre-commit`（增量静态检查 + `features.json` 变 `done` 时触发 `just verify`）、`commit-msg`（校验 Conventional Commits + `Feature:` + `Executor:` + 高风险路径 `Risk-Review:`）
 - **守护脚本与必失败夹具**（`scripts/harness/`）：
   - `check-tokens.mjs`、`check-architecture.mjs`、`check-doc-schema.mjs`、`check-bindings.mjs`、`check-specs.mjs`、`check-deps.mjs`、`check-offline.mjs`、`check-startup-imports.mjs`、`check-agents.mjs`、`check-commit-msg.mjs`
-  - 每条规则在 `scripts/harness/fixtures/must-fail/<rule>/` 均配至少 1 个违规夹具，`just check-harness` 机械断言每条规则对正常仓库通过、对必失败夹具必然报错，且规则数 == 夹具数。
+  - 每条规则在 `tests/fixtures/harness/must-fail/<rule>/` 均配至少 1 个违规夹具，`just check-harness` 机械断言每条规则对正常仓库通过、对必失败夹具必然报错，且规则数 == 夹具数。
 
 ## 4. 失败模式与安全边界
 - `check-deps` 必须检查 `loro` crate 与 `loro-crdt` npm 版本完全一致，以及 `tauri-specta` 锁定精确版本（无 `^` 或 `~`），并执行 `cargo deny check`（配合 `deny.toml`）。

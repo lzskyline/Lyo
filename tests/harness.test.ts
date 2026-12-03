@@ -84,7 +84,7 @@ describe("F-001 harness acceptance", () => {
     expect(result.status).toBe(0);
     expect(result.text).toContain("10 rules");
     expect(
-      fs.readdirSync(path.join(root, "scripts/harness/fixtures/must-fail")),
+      fs.readdirSync(path.join(root, "tests/fixtures/harness/must-fail")),
     ).toHaveLength(10);
   });
 
@@ -136,5 +136,24 @@ describe("F-001 harness acceptance", () => {
       ).status,
     ).not.toBe(0);
     fs.rmSync(fixture, { recursive: true, force: true });
+  });
+});
+
+describe("repository layout", () => {
+  it("keeps fixtures and release output out of the legacy directories", () => {
+    expect(fs.existsSync(path.join(root, "fixtures"))).toBe(false);
+    expect(fs.existsSync(path.join(root, "scripts/harness/fixtures"))).toBe(
+      false,
+    );
+    expect(fs.existsSync(path.join(root, ".lyo-tmp"))).toBe(false);
+  });
+
+  it("writes macOS releases under dist/mac", () => {
+    const releaseScript = fs.readFileSync(
+      path.join(root, "scripts/release-mac.mjs"),
+      "utf8",
+    );
+    expect(releaseScript).toMatch(/join\(process\.cwd\(\), "dist", "mac"\)/);
+    expect(releaseScript).not.toContain(".lyo-tmp");
   });
 });

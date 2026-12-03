@@ -46,11 +46,14 @@ Lyo/
 │   ├── e2e-web/             # Playwright（Chromium 与 WebKit，内存 HostBridge）
 │   ├── e2e-desktop/         # tauri-driver（Windows）
 │   ├── smoke/               # Mac/Android 人工冒烟清单，加 adb 脚本
-│   └── bench/               # 性能红线
-├── fixtures/
-│   ├── paste/  import/  db-versions/  docs/   # 公开、脱敏的黄金语料
-│   └── private/                                # 真实语料（gitignore，不入库）
-└── scripts/harness/         # 各类守护脚本及其必失败夹具
+│   ├── bench/               # 性能红线
+│   ├── fixtures/
+│   │   ├── paste/  import/  db-versions/  editor/  # 公开、脱敏的测试夹具
+│   │   ├── harness/must-fail/                      # 守护规则的违规样本
+│   │   └── private/                                # 真实语料（gitignore）
+│   └── reports/nightly/     # Nightly 报告（gitignore）
+├── dist/                    # macOS 应用与服务端发布产物（gitignore）
+└── scripts/harness/         # 各类守护脚本
 ```
 
 **依赖规则**（`check-architecture` 强制）：
@@ -174,7 +177,7 @@ ADR 只记录当前有效的决策。决策变化时直接改写原 ADR，旧内
 | TS | `tsc --noEmit`（strict、`noUncheckedIndexedAccess`、`exactOptionalPropertyTypes`）加 Biome | 类型与风格 |
 
 ### 4.2 守护规则自测（防止 Harness 失效）
-- `scripts/harness/fixtures/must-fail/<rule>/` 下为每条规则放一个违规样本，`just check-harness` 断言每条规则都**会**报错。
+- `tests/fixtures/harness/must-fail/<rule>/` 下为每条规则放一个违规样本，`just check-harness` 断言每条规则都**会**报错。
 - 新增规则时必须同时提交它的必失败夹具，`check-harness` 会检查规则数量与夹具数量一致。
 
 ---
@@ -215,9 +218,9 @@ ADR 只记录当前有效的决策。决策变化时直接改写原 ADR，旧内
 - **规模**：PR 级 64 组；nightly 10,000 组（种子轮换）。失败种子写进 `proptest-regressions/` 并提交入库。
 
 ### 5.3 编辑器与粘贴
-- **契约矩阵**：（Enter、Shift+Enter、Backspace、Delete、Tab、Shift+Tab）×（段落、H1–H4、各类列表、待办、引用、Callout、折叠块、代码块、表格单元格）× 光标位置（首、中、尾、空块）。测试用数据驱动生成，期望结果写在 `fixtures/editor/keymatrix.yaml`。
+- **契约矩阵**：（Enter、Shift+Enter、Backspace、Delete、Tab、Shift+Tab）×（段落、H1–H4、各类列表、待办、引用、Callout、折叠块、代码块、表格单元格）× 光标位置（首、中、尾、空块）。测试用数据驱动生成，期望结果写在 `tests/fixtures/editor/keymatrix.yaml`。
 - **IME 序列**：用 composition 事件模拟拼音组合、联想替换、组合中退格，以及组合期间到达的远端 update，断言没有断字或重复上屏。
-- **粘贴黄金语料**（`fixtures/paste/<source>/<case>.html` 加期望 JSON）：
+- **粘贴黄金语料**（`tests/fixtures/paste/<source>.html`）：
   - 来源：Excel Windows（class 样式）、Excel Mac、WPS、飞书表格、飞书文档、wolai、Chrome 网页、微信公众号；
   - 断言：合并结构、颜色映射、无残留样式、`doc.check()` 通过。
 - **表格并发规范化 Fuzz**：随机并发表格操作后，两端分别规范化，断言结果收敛。
@@ -225,10 +228,10 @@ ADR 只记录当前有效的决策。决策变化时直接改写原 ADR，旧内
 ### 5.4 导入导出黄金测试
 - **Markdown**：文档 JSON 经序列化后，与 `.md` 黄金快照比较；再导入回来，断言块语义等价（往返测试只用于导出范围内的块）。
 - **PDF（Typst）**：不比较像素。断言三点：书签条目与标题一致；能提取出预期的中文文本；页数在预期范围内，且表格没有出现在页尾孤行。
-- **wolai**：用逆向得到的格式样本（公开部分脱敏后放进 `fixtures/import/wolai/`），加上 `fixtures/private/` 中的真实数据做本地回归。
+- **wolai**：用逆向得到的格式样本（公开部分脱敏后放进 `tests/fixtures/import/wolai/`），加上 `tests/fixtures/private/` 中的真实数据做本地回归。
 
 ### 5.5 迁移与灾难恢复演练
-- **迁移**：`fixtures/db-versions/v{1..n}.sqlite` 逐版本升级到最新，然后执行投影重建，并对内容哈希抽样比对。
+- **迁移**：`tests/fixtures/db-versions/v{1..n}.sqlite` 逐版本升级到最新，然后执行投影重建，并对内容哈希抽样比对。
 - **`just verify-recovery`**：
   1. 本地启动 `rclone serve webdav` 模拟 Koofr；
   2. 生成示例数据，执行服务端备份流程（`VACUUM INTO` → restic → 镜像同步）；
@@ -291,7 +294,7 @@ ADR 只记录当前有效的决策。决策变化时直接改写原 ADR，旧内
 
 ### 7.4 Nightly 本地调度
 - 用 macOS LaunchAgent 每天 02:00 执行 `just nightly`，前提是插着电源。由 `just install-nightly` 安装。
-- 报告写到 `.lyo-tmp/nightly/<date>/`（gitignore）。失败时发送 macOS 通知，可选推送飞书机器人。
+- 报告文件写到 `tests/reports/nightly/`（gitignore）。失败时发送 macOS 通知，可选推送飞书机器人。
 - 每次会话开始时，`just status` 会显示最近一次 nightly 的结果；**nightly 失败时，Agent 必须先处理失败，再推进新功能**。
 
 ### 7.5 以后接入 CI

@@ -6,7 +6,7 @@ import {
   type Transaction,
 } from "prosemirror-state";
 import { canJoin, canSplit } from "prosemirror-transform";
-import fixtureTextSource from "../../../fixtures/editor/keymatrix.yaml?raw";
+import fixtureTextSource from "../../../tests/fixtures/editor/keymatrix.yaml?raw";
 import { applyMarkdownBlockOnEnter } from "./inputRules";
 import { editorSchema } from "./schema";
 

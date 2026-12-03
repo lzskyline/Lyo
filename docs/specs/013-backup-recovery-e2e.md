@@ -75,8 +75,9 @@
 ### 3.4 macOS 自签打包配方与发版清单（`justfile` + `scripts/release-mac.mjs` + `tests/smoke/release-mac.md` + `docs/release/CHANGELOG.md`）
 - 新增 `scripts/release-mac.mjs` 并在 `justfile` 添加 `release target="mac":` 配方：
   - `target == "mac"` 时：执行 `pnpm --filter @lyo/app build`、`cargo build --release -p lyo-app`、`cargo build --release -p lyo-sync-server`；
-  - 组装标准 macOS 应用包 `.lyo-tmp/release/mac/Lyo.app`（`Contents/Info.plist`、`Contents/MacOS/lyo-app`、`Contents/Resources/icon.png`），执行原生 `codesign --force --deep --sign -` ad-hoc 签名并校验 `codesign --verify`；
-  - 生成 `.lyo-tmp/release/mac/updates-latest.json`（含 `version`、`sha256`、`published_at` 与白名单占位发布路径，绝不引入非白名单外链 URL）。
+  - 组装标准 macOS 应用包 `dist/mac/Lyo.app`（`Contents/Info.plist`、`Contents/MacOS/lyo-app`、`Contents/Resources/icon.png`），执行原生 `codesign --force --deep --sign -` ad-hoc 签名并校验 `codesign --verify`；
+  - 独立服务端二进制输出到 `dist/server/lyo-sync-server`，同时在 `Lyo.app/Contents/Resources/` 中保留一份。
+  - 生成 `dist/mac/updates-latest.json`（含 `version`、`sha256`、`published_at` 与白名单占位发布路径，绝不引入非白名单外链 URL）。
 - 补齐 `tests/smoke/release-mac.md`（覆盖安装/升级、数据完整、断网启动、同步、PDF/MD 导出、中文 IME、大文档滚动勾选清单）与 `docs/release/CHANGELOG.md`（写明 `schema_version = 1`、`protocol_version = 1`、`min_client_version = 0.1.0`）。
 
 ## 4. 文件边界

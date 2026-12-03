@@ -140,7 +140,7 @@ describe("F-006 AC-006-02 clipboard", () => {
 
   it.each(fixtureNames)("cleans %s golden paste", (name) => {
     const html = readFileSync(
-      resolve("fixtures/paste", `${name}.html`),
+      resolve("tests/fixtures/paste", `${name}.html`),
       "utf8",
     );
     const result = normalizeClipboardHtml(html, editorSchema);

@@ -23,7 +23,7 @@
    - 行内触发：`**bold**`、`*italic*`、`~~strike~~`、`` `code` ``、`[text](url)`、`$math$`。
    - IME 组合输入期间（`compositionstart`～`compositionend`）禁止触发 InputRules，并经 `ImeRemoteUpdateQueue` 暂缓应用远端 Loro update。
    - 粘贴纯 Markdown 文本自动结构化为块并折叠连续空段落（绝不产生多余空段落撑间距）。
-3. **数据驱动按键确定性矩阵（`packages/editor/src/keymap.ts` + `fixtures/editor/keymatrix.yaml`）**：
+3. **数据驱动按键确定性矩阵（`packages/editor/src/keymap.ts` + `tests/fixtures/editor/keymatrix.yaml`）**：
    - 覆盖 `Enter`、`Shift+Enter`、`Backspace`、`Tab`、`Shift+Tab` 在段落、H1–H4、有序/无序列表、待办、引用、Callout、折叠块、代码块内的光标首/中/尾/空块行为。
    - `Enter`：新建同类语义块；空列表项/待办退出列表回正文；标题末尾回正文；代码块内插入换行。
    - `Shift+Enter`：块内软换行（`hard_break`）。
@@ -39,7 +39,7 @@
    - 保持现有 `packages/editor/src/index.ts` 中 Spike ① 导出符号兼容，不破坏 `tests/spikes.test.ts`。
 
 ## 4. 文件边界
-- 改动限于：`package.json`、`pnpm-lock.yaml`、`packages/editor/`、`fixtures/editor/keymatrix.yaml`、`tests/editor.test.ts`。
+- 改动限于：`package.json`、`pnpm-lock.yaml`、`packages/editor/`、`tests/fixtures/editor/keymatrix.yaml`、`tests/editor.test.ts`。
 - 严禁修改 `docs/`、`AGENTS.md`、`crates/`、`packages/doc-schema/`、`packages/design-tokens/`、`apps/`。
 
 ## 5. 失败模式与安全边界
@@ -55,6 +55,6 @@
 |---|---|---|
 | `AC-005-01` | 受约束 Schema 完整覆盖 `@lyo/doc-schema` 全部节点/标记/7 档语义色，拒绝自由样式，未知节点保留为 `unknown_block`，`readOnly` 阻止写入 | unit |
 | `AC-005-02` | 全部 Markdown 块级与行内 InputRules 及 Markdown 粘贴自动结构化（含折叠连续空段落）验证通过，且无源码模式 | unit |
-| `AC-005-03` | `fixtures/editor/keymatrix.yaml` 数据驱动按键矩阵（Enter/Shift+Enter/Backspace/Tab/Shift+Tab × 块类型 × 光标位置）100% 通过 | unit |
+| `AC-005-03` | `tests/fixtures/editor/keymatrix.yaml` 数据驱动按键矩阵（Enter/Shift+Enter/Backspace/Tab/Shift+Tab × 块类型 × 光标位置）100% 通过 | unit |
 | `AC-005-04` | 中文 IME 组合期间抑制 InputRules 且暂缓远端 Loro update，组合结束后原子合并不断字不重复；Loro Undo 只撤销本机操作 | unit |
 | `AC-005-05` | 斜杠菜单拼音首字母检索（如 `/bg`、`/dm`、`/db`、`/zd`、`/pu`）、`@`/`[[` 页面引用、块手柄操作（转换/移动/复制/删除）与浮动工具栏交互全部实测通过，且样式 100% 通过 `check-tokens` | unit |

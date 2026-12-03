@@ -5,7 +5,7 @@
 - **状态**: `ready`
 
 ## 1. 目标
-基于对本机 wolai 桌面客户端（Electron 壳 + `~/Library/Application Support/wolai/IndexedDB/https_www.wolai.com_0.indexeddb.leveldb`）的只读结构分析（确认核心对象库 `wolai.block` 与字段 `id`、`parent_id`、`parent_type`、`page_id`、`workspace_id`、`type`、`attributes`、`sub_nodes`）以及 wolai 官方导出格式（Markdown/HTML + `media/`/`assets/` 目录或 ZIP），在 `crates/lyo-core` 中实现**按 `wolai_block_id` 幂等迁入的 wolai 导入器**，落盘完全脱敏的合成测试夹具 `fixtures/import/wolai/`，并通过强类型 Tauri IPC 与桌面端「导入与导出」弹窗提供一键迁入入口，完成 P2 阶段收官。
+基于对本机 wolai 桌面客户端（Electron 壳 + `~/Library/Application Support/wolai/IndexedDB/https_www.wolai.com_0.indexeddb.leveldb`）的只读结构分析（确认核心对象库 `wolai.block` 与字段 `id`、`parent_id`、`parent_type`、`page_id`、`workspace_id`、`type`、`attributes`、`sub_nodes`）以及 wolai 官方导出格式（Markdown/HTML + `media/`/`assets/` 目录或 ZIP），在 `crates/lyo-core` 中实现**按 `wolai_block_id` 幂等迁入的 wolai 导入器**，落盘完全脱敏的合成测试夹具 `tests/fixtures/import/wolai/`，并通过强类型 Tauri IPC 与桌面端「导入与导出」弹窗提供一键迁入入口，完成 P2 阶段收官。
 
 ## 2. 非目标
 - 不修改、不劫持本机已安装的 `/Applications/wolai.app` 或其运行中的 LevelDB/Cookie 文件；不在仓库中存放任何真实用户笔记数据或 Cookie。
@@ -28,15 +28,15 @@
    - 在 SQLite `meta` 表内以键 `import:wolai:<wolai_block_id>` 事务性持久化 `wolai_block_id -> lyo_doc_id` 映射（不破坏既有数据库 schema，且若原映射页面已被彻底清除则自动重建）；
    - 重复导入同一导出包或增量更新后的导出包时：已存在的 `wolai_block_id` **原地更新对应页面**（不产生重复页面！），且在覆盖写入前自动创建 `reason = "pre_import"` 保护版本；新增页面挂入正确父节点并补齐跨页 `page_mention` 链接与反链索引；
    - 严格沿用 ZIP Slip / 编码 `..` 路径穿越 / 符号链接 / 单文件与总大小上限校验。
-3. **完全脱敏的合成测试夹具（`fixtures/import/wolai/`）**：
-   - 在 `fixtures/import/wolai/` 中放置最小、完全合成脱敏的参考夹具（`wolai-blocks.json` + 对应资源 + 导出目录样例，零真实个人数据），供 `crates/lyo-core/tests/f010_ac.rs` 驱动验收测试。
+3. **完全脱敏的合成测试夹具（`tests/fixtures/import/wolai/`）**：
+   - 在 `tests/fixtures/import/wolai/` 中放置最小、完全合成脱敏的参考夹具（`wolai-blocks.json` + 对应资源 + 导出目录样例，零真实个人数据），供 `crates/lyo-core/tests/f010_ac.rs` 驱动验收测试。
 4. **Tauri IPC、HostBridge 与桌面 UI 接入**：
    - 在 `apps/lyo-app/src-tauri/src/lib.rs` 新增 `import_wolai(app, source_path: String, parent_id: Option<String>) -> CommandResult<ImportSummary>`（`#[tauri::command] #[specta]` + `spawn_blocking`）；
    - 重新运行 `just gen-bindings` 保持 `packages/bindings` 零漂移，并将 `import_wolai` 加入 `scripts/harness/check-bindings.mjs` 必检清单；
    - 在 `packages/host-bridge`（`LyoHostBridge`、`TauriHostBridge`、`InMemoryHostBridge`）与 `packages/ui/src/index.tsx`「导入与导出」弹窗中新增 **「导入 wolai」** 入口（严格使用 `var(--lyo-*)` Token），导入成功后自动刷新页面树并打开首个迁入页面。
 
 ## 4. 文件边界
-- 改动限于：`crates/lyo-core/src/{importer,storage,lib}.rs`、`crates/lyo-core/tests/f010_ac.rs`、`fixtures/import/wolai/`、`apps/lyo-app/src-tauri/src/lib.rs`、`packages/bindings/`、`packages/host-bridge/`、`packages/ui/src/{index.tsx,ui.css}`、`scripts/harness/check-bindings.mjs`、`tests/app-shell.test.ts`（如需补充 TS 桥接测试）。
+- 改动限于：`crates/lyo-core/src/{importer,storage,lib}.rs`、`crates/lyo-core/tests/f010_ac.rs`、`tests/fixtures/import/wolai/`、`apps/lyo-app/src-tauri/src/lib.rs`、`packages/bindings/`、`packages/host-bridge/`、`packages/ui/src/{index.tsx,ui.css}`、`scripts/harness/check-bindings.mjs`、`tests/app-shell.test.ts`（如需补充 TS 桥接测试）。
 - 严禁修改 `docs/`、`AGENTS.md`、`packages/doc-schema/schema.json`、`packages/design-tokens/tokens.json`，严禁触碰 `/Applications/wolai.app` 或 `~/Library/Application Support/wolai`。
 
 ## 5. 失败模式与安全边界
@@ -51,6 +51,6 @@
 ## 7. 验收条款（Acceptance Criteria）
 | 编号 | 验收标准 | 测试层级 |
 |---|---|---|
-| `AC-010-01` | 基于脱敏夹具 `fixtures/import/wolai/` 验证 wolai 结构化 `wolai.block` JSON 导入：父子页面树、标题/列表/待办/Callout/Toggle/代码块/Mermaid/合并表格/行内格式与跨页引用、本地附件入 CAS，未知块（如 `database`）保留为 `unknown_block` 且零丢数 | unit |
+| `AC-010-01` | 基于脱敏夹具 `tests/fixtures/import/wolai/` 验证 wolai 结构化 `wolai.block` JSON 导入：父子页面树、标题/列表/待办/Callout/Toggle/代码块/Mermaid/合并表格/行内格式与跨页引用、本地附件入 CAS，未知块（如 `database`）保留为 `unknown_block` 且零丢数 | unit |
 | `AC-010-02` | 验证 wolai 官方导出目录与 `.zip`（含带 wolai ID 文件名、HTML 合并表格/Callout、`media/` 附件与 `wolai.com/<id>` 内链改写）导入，且拦截 ZIP Slip/路径穿越与不发起任何外部网络请求 | unit |
 | `AC-010-03` | 验证按 `wolai_block_id` 重复/增量导入严格幂等（不生成重复页面、原地更新内容、覆盖前自动创建 `pre_import` 版本、反链与中文搜索立即可查），且 `import_wolai` IPC 绑定零漂移（`check-bindings`）、UI 入口与 `just verify` 全绿 | integration |

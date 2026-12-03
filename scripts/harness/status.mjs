@@ -12,7 +12,7 @@ console.log(`completed: ${done.length}/${features.length}`);
 console.log(`completed_ids: ${done.length ? done.map((feature) => feature.id).join(", ") : "none"}`);
 console.log(`in_progress: ${active.length ? active.map((feature) => feature.id).join(", ") : "none"}`);
 console.log(`ready: ${ready.length ? ready.map((feature) => `${feature.id} ${feature.title}`).join(" | ") : "none"}`);
-const nightly = path.join(root, ".lyo-tmp/nightly");
+const nightly = path.join(root, "tests/reports/nightly");
 if (fs.existsSync(nightly)) {
   const reports = fs.readdirSync(nightly).map((name) => path.join(nightly, name)).filter((file) => fs.statSync(file).isFile()).sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
   if (reports[0]) console.log(`nightly: ${path.relative(root, reports[0])} ${fs.readFileSync(reports[0], "utf8").trim().split(/\r?\n/, 1)[0]}`);

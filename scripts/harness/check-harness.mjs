@@ -4,7 +4,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 const root = process.cwd();
 const rules = ["tokens","architecture","doc-schema","bindings","specs","deps","offline","startup-imports","agents","commit-msg"];
-const fixtureRoot = path.join(root,"scripts/harness/fixtures/must-fail");
+const fixtureRoot = path.join(root, "tests/fixtures/harness/must-fail");
 const dirs = fs.readdirSync(fixtureRoot).filter((name)=>fs.statSync(path.join(fixtureRoot,name)).isDirectory());
 const fixtureNames = new Map(rules.map((rule) => [rule, rule === "specs" ? "check-specs" : rule]));
 if (rules.length !== dirs.length || !rules.every((rule)=>dirs.includes(fixtureNames.get(rule)))) throw new Error("rule and fixture counts differ");

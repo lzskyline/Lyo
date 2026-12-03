@@ -31,7 +31,7 @@ impl Drop for Workspace {
 
 fn fixture(export: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/import/wolai")
+        .join("../../tests/fixtures/import/wolai")
         .join(export)
 }
 

@@ -35,7 +35,7 @@
   - `restore_local_snapshot(snapshot_path: &Path, target_db: &Path)`：校验 SHA-256 → 解压 → `PRAGMA integrity_check == "ok"`。
 
 ## 4. 文件边界
-- 改动限于：`Cargo.toml`、`Cargo.lock`、`deny.toml`（若需标准开源许可）、`crates/lyo-core/Cargo.toml`、`crates/lyo-core/src/{lib,storage,crdt,projection,backup}.rs`、`crates/lyo-core/tests/`、`fixtures/db-versions/`。
+- 改动限于：`Cargo.toml`、`Cargo.lock`、`deny.toml`（若需标准开源许可）、`crates/lyo-core/Cargo.toml`、`crates/lyo-core/src/{lib,storage,crdt,projection,backup}.rs`、`crates/lyo-core/tests/`、`tests/fixtures/db-versions/`。
 - 严禁修改 `docs/`、`AGENTS.md`、`packages/`、`apps/`。
 
 ## 5. 失败模式与安全边界
@@ -49,7 +49,7 @@
 ## 7. 验收条款（Acceptance Criteria）
 | 编号 | 验收标准 | 测试层级 |
 |---|---|---|
-| `AC-003-01` | 文件库初始化开启 WAL、`synchronous=FULL`、`foreign_keys=ON`、`quick_check`，从冻结 `fixtures/db-versions/v1.sqlite` 升级迁移通过并生成 `pre_migration` 快照，全量写操作事务原子化 | unit |
+| `AC-003-01` | 文件库初始化开启 WAL、`synchronous=FULL`、`foreign_keys=ON`、`quick_check`，从冻结 `tests/fixtures/db-versions/v1.sqlite` 升级迁移通过并生成 `pre_migration` 快照，全量写操作事务原子化 | unit |
 | `AC-003-02` | `LoroTree` 无限层级页面树支持增/改/移/置顶/最近访问，多端并发移动同一页面合并后无环、无孤儿且结果收敛；高于 `SCHEMA_VERSION` 的文档返回只读标记 | unit |
 | `AC-003-03` | 回收站支持软删除、30 天过期清理与还原；页面软删除后收到离线内容更新时保留新内容并标记 `edited_after_delete = true` | unit |
 | `AC-003-04` | 版本历史支持自动保留策略（48h 按小时 / 90d 按天）与手动快照；恢复旧版本前自动建 `pre_restore` 快照并以新前向 update 写入，使另一同步副本合并后一致 | unit |

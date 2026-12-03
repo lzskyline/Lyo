@@ -13,7 +13,7 @@
 
 ## 3. 接口契约（`crates/lyo-core`）
 1. **生产级中文全文搜索（`src/search.rs` + `src/storage.rs`）**：
-   - 将 `VaultStorage` 的 `doc_fts` 升级为 `tokenize='trigram'`（安全幂等迁移 `db_schema_version = 3`，保留 `fixtures/db-versions/v1.sqlite` 跨版本升级通过）。
+   - 将 `VaultStorage` 的 `doc_fts` 升级为 `tokenize='trigram'`（安全幂等迁移 `db_schema_version = 3`，保留 `tests/fixtures/db-versions/v1.sqlite` 跨版本升级通过）。
    - `VaultStorage::search_pages(&self, query: &str, limit: usize, include_deleted: bool) -> Result<Vec<PageSearchHit>>`：
      - ≥ 3 字符查询优先走 `doc_fts MATCH` 索引候选集，按标题权重 ×5 + 正文命中 + 最近访问时间（`opened_at`）综合打分排序；
      - 1–2 字符短查询走 `page_index` 精确大小写无关子串检索（100% 召回），同样应用标题 ×5 与最近访问加权；

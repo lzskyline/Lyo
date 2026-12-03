@@ -1,5 +1,6 @@
-import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 
@@ -15,18 +16,24 @@ run("pnpm", ["--filter", "@lyo/app", "build"]);
 run("cargo", ["build", "--release", "-p", "lyo-app"]);
 run("cargo", ["build", "--release", "-p", "lyo-sync-server"]);
 
-const root = join(process.cwd(), ".lyo-tmp", "release", "mac");
-const app = join(root, "Lyo.app");
+const macRoot = join(process.cwd(), "dist", "mac");
+const serverRoot = join(process.cwd(), "dist", "server");
+const app = join(macRoot, "Lyo.app");
 const contents = join(app, "Contents");
 const resources = join(contents, "Resources");
-await rm(root, { recursive: true, force: true });
+await rm(macRoot, { recursive: true, force: true });
+await rm(serverRoot, { recursive: true, force: true });
 await mkdir(join(contents, "MacOS"), { recursive: true });
 await mkdir(resources, { recursive: true });
+await mkdir(serverRoot, { recursive: true });
 await cp(join(process.cwd(), "target", "release", "lyo-app"), join(contents, "MacOS", "lyo-app"));
-await cp(join(process.cwd(), "target", "release", "lyo-sync-server"), join(resources, "lyo-sync-server"));
+const serverBinary = join(process.cwd(), "target", "release", "lyo-sync-server");
+await cp(serverBinary, join(resources, "lyo-sync-server"));
+await cp(serverBinary, join(serverRoot, "lyo-sync-server"));
 const iconSource = join(process.cwd(), "apps", "lyo-app", "src-tauri", "icons", "icon.png");
 await cp(iconSource, join(resources, "icon.png"));
-const iconset = join(root, "AppIcon.iconset");
+const iconTemp = await mkdtemp(join(tmpdir(), "lyo-iconset-"));
+const iconset = join(iconTemp, "AppIcon.iconset");
 let iconFile = "icon.png";
 try {
   await mkdir(iconset);
@@ -43,7 +50,7 @@ try {
   if (error.code !== "ENOENT" || !["sips", "iconutil"].includes(error.path)) throw error;
   console.warn("sips/iconutil unavailable, retaining icon.png");
 } finally {
-  await rm(iconset, { recursive: true, force: true });
+  await rm(iconTemp, { recursive: true, force: true });
 }
 await writeFile(join(contents, "Info.plist"), `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -66,5 +73,5 @@ if (process.platform === "darwin") {
 }
 const bytes = await readFile(join(contents, "MacOS", "lyo-app"));
 const sha256 = createHash("sha256").update(bytes).digest("hex");
-await writeFile(join(root, "updates-latest.json"), `${JSON.stringify({ version: "0.1.0", sha256, signature: null, published_at: Date.now(), url: "https://sync.lyo.local/updates/Lyo-0.1.0-mac-arm64.tar.gz" }, null, 2)}\n`);
+await writeFile(join(macRoot, "updates-latest.json"), `${JSON.stringify({ version: "0.1.0", sha256, signature: null, published_at: Date.now(), url: "https://sync.lyo.local/updates/Lyo-0.1.0-mac-arm64.tar.gz" }, null, 2)}\n`);
 console.log(`release assembled at ${app}`);

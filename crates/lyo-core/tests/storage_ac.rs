@@ -93,7 +93,7 @@ fn ac_003_01_wal_migration_and_atomic_schema() {
     let migrated = temp_path("ac003-01-fixture");
     fs::write(
         &migrated,
-        include_bytes!("../../../fixtures/db-versions/v1.sqlite"),
+        include_bytes!("../../../tests/fixtures/db-versions/v1.sqlite"),
     )
     .expect("copy fixture");
     let upgraded = VaultStorage::open(&migrated).expect("upgrade fixture");

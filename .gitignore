@@ -1,8 +1,8 @@
 node_modules/
 target/
 dist/
-.lyo-tmp/
-fixtures/private/
+tests/fixtures/private/
+tests/reports/
 .DS_Store
 *.db-wal
 *.db-shm
