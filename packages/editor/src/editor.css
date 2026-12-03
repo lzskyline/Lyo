@@ -349,10 +349,13 @@
 .lyo-editor .ProseMirror li[data-type="task-item"] > input {
   inline-size: 16px;
   block-size: 16px;
+  padding: 0;
+  margin: 0;
   margin-block-start: calc(
     (var(--lyo-line-height-body) * var(--lyo-font-size-body) - 16px) /
     2
   );
+  box-sizing: border-box;
   appearance: none;
   display: grid;
   place-items: center;
@@ -488,6 +491,10 @@
   font:
     var(--lyo-weight-regular) var(--lyo-type-13) / var(--lyo-leading-code)
     var(--lyo-font-code);
+}
+
+.lyo-editor .ProseMirror pre:not([data-type])[data-language] {
+  padding-block-start: var(--lyo-space-8);
 }
 
 .lyo-editor .ProseMirror pre:not([data-type])[data-language]::before {

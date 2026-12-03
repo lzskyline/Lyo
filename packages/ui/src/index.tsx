@@ -2060,20 +2060,31 @@ function SyncDialog({
           ].map(([dt, dd]) => (
             <div key={dt}>
               <dt>{dt}</dt>
-              <dd className={dt === "设备" ? "lyo-mono" : undefined}>
-                {dd}
-                {dt === "设备" && (
-                  <button
-                    type="button"
-                    className="lyo-icon-btn"
-                    aria-label="复制设备 ID"
-                    onClick={() => {
-                      const id = status?.device_id ?? "";
-                      void navigator.clipboard?.writeText?.(id).catch(() => {});
-                    }}
-                  >
-                    <Icon name="copy" />
-                  </button>
+              <dd>
+                {dt === "设备" ? (
+                  <>
+                    <span
+                      className="lyo-mono-value"
+                      title={status?.device_id ?? undefined}
+                    >
+                      {dd}
+                    </span>
+                    <button
+                      type="button"
+                      className="lyo-icon-btn"
+                      aria-label="复制设备 ID"
+                      onClick={() => {
+                        const id = status?.device_id ?? "";
+                        void navigator.clipboard
+                          ?.writeText?.(id)
+                          .catch(() => {});
+                      }}
+                    >
+                      <Icon name="copy" />
+                    </button>
+                  </>
+                ) : (
+                  dd
                 )}
               </dd>
             </div>

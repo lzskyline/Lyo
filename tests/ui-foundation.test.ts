@@ -27,6 +27,7 @@ const read = (file: string) => readFileSync(join(root, file), "utf8");
 const spec = read("docs/specs/016-ui-foundation-shell.md");
 const uiSource = read("packages/ui/src/index.tsx");
 const css = read("packages/ui/src/ui.css");
+const editorCss = read("packages/editor/src/editor.css");
 const iconsSource = read("packages/design-tokens/src/icons.ts");
 
 const requiredIcons = [
@@ -297,6 +298,46 @@ describe("F-016 UI foundation", () => {
     expect(uiSource).toContain('data-left={left ? "open" : "closed"}');
     expect(uiSource).toContain('data-right={right ? "open" : "closed"}');
     expect(uiSource).toContain('aria-label="关闭侧栏"');
+  });
+
+  it("styles the page title as an unframed canvas heading", () => {
+    const title = css.match(/^\.lyo-workspace \.lyo-title \{([^}]*)\}/m)?.[1];
+    expect(title).toContain("background: transparent;");
+    expect(title).toContain("border-color: transparent;");
+    expect(title).toContain("var(--lyo-weight-bold) var(--lyo-type-28)");
+  });
+
+  it("renders the full device ID in its own truncatable element beside copy", async () => {
+    const rendered = await renderWorkspace();
+    try {
+      const trigger =
+        rendered.host.querySelector<HTMLButtonElement>(".lyo-sync-pill");
+      await act(async () => trigger?.click());
+      const value = rendered.host.querySelector<HTMLSpanElement>(
+        '.lyo-kv-grid dd > span.lyo-mono-value:has(+ button[aria-label="复制设备 ID"])',
+      );
+      const { device_id } = await rendered.bridge.getVaultStatus();
+      expect(value?.textContent).toBe(device_id);
+      expect(value?.title).toBe(device_id);
+      expect(css).toMatch(
+        /\.lyo-kv-grid \.lyo-mono-value \{[^}]*text-overflow: ellipsis;/,
+      );
+    } finally {
+      await act(async () => rendered.root.unmount());
+      rendered.window.close();
+    }
+  });
+
+  it("isolates task checkboxes from the shell input padding and resets UA margins", () => {
+    expect(css).toContain(
+      '.lyo-workspace input:where(:not([type="checkbox"]))',
+    );
+    const checkbox = editorCss.match(
+      /li\[data-type="task-item"\] > input \{([^}]*)\}/,
+    )?.[1];
+    expect(checkbox).toContain("padding: 0;");
+    expect(checkbox).toContain("margin: 0;");
+    expect(checkbox).toContain("box-sizing: border-box;");
   });
 
   it("AC-016-04 keeps aligned tree rows and a non-flow page-actions popover", () => {

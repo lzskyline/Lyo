@@ -5,7 +5,15 @@
   "identifier": "com.lyo.app",
   "build": { "frontendDist": "../dist" },
   "app": {
-    "windows": [{ "title": "Lyo", "width": 1024, "height": 768 }],
+    "windows": [
+      {
+        "title": "Lyo",
+        "width": 1360,
+        "height": 860,
+        "minWidth": 720,
+        "minHeight": 540
+      }
+    ],
     "security": {
       "csp": "default-src 'self'; connect-src 'self' ipc: https://sync.lyo.local https://koofr.eu; script-src 'self'; object-src 'none';"
     }
