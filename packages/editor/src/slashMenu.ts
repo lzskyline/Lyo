@@ -4,8 +4,17 @@ import {
   TextSelection,
   type Transaction,
 } from "prosemirror-state";
+import type { IconName } from "./Icon";
 import { type MentionQuery, parseMentionQuery } from "./mentions";
 import { editorSchema } from "./schema";
+
+export type SlashMenuGroup = "basic" | "list" | "diagram" | "layout";
+export const slashMenuGroupLabels: Record<SlashMenuGroup, string> = {
+  basic: "基础块",
+  list: "列表与结构",
+  diagram: "媒体与图表",
+  layout: "布局",
+};
 
 export type SlashMenuItem = {
   type: string;
@@ -13,6 +22,11 @@ export type SlashMenuItem = {
   aliases: string[];
   initials: string;
   engine?: "mermaid" | "plantuml";
+  level?: 1 | 2 | 3;
+  group?: SlashMenuGroup;
+  icon?: IconName;
+  hint?: string;
+  hidden?: boolean;
 };
 
 export const slashMenuItems: readonly SlashMenuItem[] = [
@@ -21,62 +35,111 @@ export const slashMenuItems: readonly SlashMenuItem[] = [
     label: "文本",
     aliases: ["text", "文本"],
     initials: "wb",
+    group: "basic",
+    icon: "text",
   },
   {
     type: "heading",
     label: "标题",
     aliases: ["heading", "标题"],
     initials: "bt",
+    group: "basic",
+    icon: "heading-1",
+    level: 1,
+    hint: "#",
+  },
+  {
+    type: "heading",
+    label: "二级标题",
+    aliases: ["h2", "二级标题", "标题2"],
+    initials: "bt2",
+    group: "basic",
+    icon: "heading-2",
+    level: 2,
+    hint: "##",
+  },
+  {
+    type: "heading",
+    label: "三级标题",
+    aliases: ["h3", "三级标题", "标题3"],
+    initials: "bt3",
+    group: "basic",
+    icon: "heading-3",
+    level: 3,
+    hint: "###",
   },
   {
     type: "bullet_list",
     label: "项目符号列表",
     aliases: ["bullet", "列表"],
     initials: "xmhb",
+    group: "list",
+    icon: "list-bullet",
   },
   {
     type: "ordered_list",
     label: "编号列表",
     aliases: ["ordered", "编号"],
     initials: "bhb",
+    group: "list",
+    icon: "list-ordered",
   },
   {
     type: "task_list",
     label: "待办",
     aliases: ["todo", "task", "待办"],
     initials: "db",
+    group: "list",
+    icon: "task",
   },
   {
     type: "toggle",
     label: "折叠块",
     aliases: ["toggle", "折叠"],
     initials: "zd",
+    group: "layout",
+    icon: "toggle",
   },
   {
     type: "blockquote",
     label: "引用",
     aliases: ["quote", "引用"],
     initials: "yy",
+    group: "basic",
+    icon: "quote",
   },
   {
     type: "callout",
     label: "提示框",
     aliases: ["callout", "提示"],
     initials: "ts",
+    group: "layout",
+    icon: "callout",
   },
   {
     type: "code_block",
     label: "代码块",
     aliases: ["code", "代码"],
     initials: "dm",
+    group: "basic",
+    icon: "code-block",
   },
-  { type: "table", label: "表格", aliases: ["table", "表格"], initials: "bg" },
+  {
+    type: "table",
+    label: "表格",
+    aliases: ["table", "表格"],
+    initials: "bg",
+    group: "layout",
+    icon: "table",
+  },
   {
     type: "diagram",
     label: "Mermaid",
     aliases: ["mermaid"],
     initials: "mm",
     engine: "mermaid",
+    group: "diagram",
+    icon: "diagram",
   },
   {
     type: "diagram",
@@ -84,31 +147,48 @@ export const slashMenuItems: readonly SlashMenuItem[] = [
     aliases: ["plantuml"],
     initials: "pu",
     engine: "plantuml",
+    group: "diagram",
+    icon: "diagram",
   },
   {
     type: "math_block",
     label: "数学公式",
     aliases: ["math", "公式"],
     initials: "gs",
+    group: "diagram",
+    icon: "math",
   },
   {
     type: "horizontal_rule",
     label: "分割线",
     aliases: ["hr", "分割线"],
     initials: "fgx",
+    group: "layout",
+    icon: "divider",
   },
-  { type: "image", label: "图片", aliases: ["image", "图片"], initials: "tp" },
+  {
+    type: "image",
+    label: "图片",
+    aliases: ["image", "图片"],
+    initials: "tp",
+    group: "diagram",
+    icon: "image",
+  },
   {
     type: "file_attachment",
     label: "附件",
     aliases: ["file", "附件"],
     initials: "fj",
+    group: "diagram",
+    icon: "attachment",
   },
   {
     type: "unknown_block",
     label: "未知块",
     aliases: ["unknown"],
     initials: "wz",
+    group: "layout",
+    hidden: true,
   },
 ];
 
@@ -120,6 +200,10 @@ export function filterSlashMenu(query: string): SlashMenuItem[] {
       field.toLocaleLowerCase().includes(normalized),
     ),
   );
+}
+
+export function visibleSlashMenu(query: string): SlashMenuItem[] {
+  return filterSlashMenu(query).filter((item) => !item.hidden);
 }
 
 export const filterSlashCommands = filterSlashMenu;
@@ -144,7 +228,8 @@ function createSlashBlock(
   const schema = state.schema ?? editorSchema;
   const paragraph = schema.nodes.paragraph.create();
   if (item.type === "paragraph") return paragraph;
-  if (item.type === "heading") return schema.nodes.heading.create({ level: 1 });
+  if (item.type === "heading")
+    return schema.nodes.heading.create({ level: item.level ?? 1 });
   if (item.type === "code_block")
     return schema.nodes.code_block.create({ language: null, wrap: false });
   if (item.type === "bullet_list" || item.type === "ordered_list") {
@@ -167,10 +252,7 @@ function createSlashBlock(
       paragraph,
     );
   if (item.type === "toggle")
-    return schema.nodes.toggle.create(
-      { open: false, summary: null },
-      paragraph,
-    );
+    return schema.nodes.toggle.create({ open: true, summary: null }, paragraph);
   if (item.type === "table") {
     const rows = Array.from({ length: 2 }, (_, rowIndex) =>
       schema.nodes.table_row.create(
@@ -306,6 +388,7 @@ export function executeSlashCommand(
 export function createSlashMenuPlugin(
   onChange: (trigger: MenuTrigger | undefined) => void,
   onConfirm?: (trigger: MenuTrigger) => boolean,
+  onNavigate?: (delta: 1 | -1, trigger: MenuTrigger) => boolean,
 ): Plugin {
   let active: MenuTrigger | undefined;
   const close = () => {
@@ -329,6 +412,10 @@ export function createSlashMenuPlugin(
         )
           return false;
         if (event.key === "Enter") return onConfirm?.(active) ?? false;
+        if (event.key === "ArrowDown" && onNavigate)
+          return onNavigate(1, active);
+        if (event.key === "ArrowUp" && onNavigate)
+          return onNavigate(-1, active);
         if (event.key !== "Escape") return false;
         close();
         return true;

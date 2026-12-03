@@ -431,6 +431,9 @@ export function measureKeyTransactionP95(iterations = 100): number {
 
 export { EditorState, TextSelection } from "prosemirror-state";
 export * from "./blockActions";
+export * from "./blockHandle";
+export * from "./colors";
+export * from "./floating";
 export * from "./inputRules";
 export * from "./keymap";
 export type {

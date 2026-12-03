@@ -1,19 +1,29 @@
+// biome-ignore-all lint/a11y/useSemanticElements: Toolbar color swatches are intentionally button controls with radio semantics.
+// biome-ignore-all lint/a11y/useAriaPropsForRole: Swatches provide aria-checked at runtime.
 import {
   type LoroDocType,
   loroSyncPluginKey,
   updateLoroToPmState,
 } from "loro-prosemirror";
 import type { Node as ProseMirrorNode } from "prosemirror-model";
-import { EditorState } from "prosemirror-state";
-import { isInTable } from "prosemirror-tables";
+import { EditorState, NodeSelection, TextSelection } from "prosemirror-state";
+import { CellSelection, isInTable } from "prosemirror-tables";
 import { EditorView, type NodeView } from "prosemirror-view";
-import type { ReactNode } from "react";
+import type { ReactNode, PointerEvent as ReactPointerEvent } from "react";
 import { useEffect, useRef, useState } from "react";
 import {
+  convertBlockTransaction,
+  copyBlockLink,
   deleteBlockTransaction,
   duplicateBlockTransaction,
+  moveBlockTransaction,
+  setBlockSemanticColorTransaction,
 } from "./blockActions";
+import { blockHandlePosition } from "./blockHandle";
 import { normalizeClipboardPayload } from "./clipboardNormalizer";
+import { semanticColorLabels, semanticColors } from "./colors";
+import { placeAbove, safeCoords } from "./floating";
+import { Icon } from "./Icon";
 import {
   createLoroPlugins,
   createLoroSession,
@@ -31,8 +41,9 @@ import {
   createSlashMenuPlugin,
   editorMenuTrigger,
   executeSlashCommand,
-  filterSlashMenu,
   type MenuTrigger,
+  slashMenuGroupLabels,
+  visibleSlashMenu,
 } from "./slashMenu";
 import {
   addColumnAfter,
@@ -170,11 +181,140 @@ function toggleMark(
   if (from === to) return;
   const markType = view.state.schema.marks[mark];
   if (!markType) return;
+  if (
+    (mark === "text_color" || mark === "bg_color") &&
+    typeof attrs?.color === "string"
+  ) {
+    const color = attrs.color;
+    const transaction = view.state.tr;
+    if (color === "default" || semanticMarkActive(view, mark, color))
+      transaction.removeMark(from, to, markType);
+    else
+      transaction
+        .removeMark(from, to, markType)
+        .addMark(from, to, markType.create({ color }));
+    view.dispatch(transaction);
+    return;
+  }
   const active = view.state.doc.rangeHasMark(from, to, markType);
   view.dispatch(
     active
       ? view.state.tr.removeMark(from, to, markType)
       : view.state.tr.addMark(from, to, markType.create(attrs)),
+  );
+}
+
+function markActive(view: EditorView, mark: string): boolean {
+  const { from, to } = view.state.selection;
+  if (from === to) return false;
+  const type = view.state.schema.marks[mark];
+  if (!type) return false;
+  let sawText = false;
+  let active = true;
+  view.state.doc.nodesBetween(from, to, (node, position) => {
+    if (!node.isText) return;
+    const end = position + node.nodeSize;
+    if (end <= from || position >= to) return;
+    sawText = true;
+    if (!node.marks.some((candidate) => candidate.type === type))
+      active = false;
+  });
+  return sawText && active;
+}
+
+function semanticMarkActive(
+  view: EditorView,
+  mark: string,
+  color: string,
+): boolean {
+  const { from, to } = view.state.selection;
+  const type = view.state.schema.marks[mark];
+  if (from === to || !type) return false;
+  let sawText = false;
+  let active = true;
+  view.state.doc.nodesBetween(from, to, (node, position) => {
+    if (!node.isText || position + node.nodeSize <= from || position >= to)
+      return;
+    sawText = true;
+    const current = node.marks.find((candidate) => candidate.type === type);
+    if (
+      color === "default"
+        ? current !== undefined && current.attrs.color !== "default"
+        : current?.attrs.color !== color
+    )
+      active = false;
+  });
+  return sawText && active;
+}
+
+function tableHeaderActive(
+  view: EditorView | null,
+  axis: "row" | "column",
+): boolean {
+  if (!view) return false;
+  const selection = view.state.selection;
+  const $cell =
+    selection instanceof CellSelection
+      ? selection.$anchorCell
+      : selection.$from;
+  let cellDepth = -1;
+  for (let depth = $cell.depth; depth >= 0; depth -= 1) {
+    const role = $cell.node(depth).type.spec.tableRole;
+    if (role === "cell" || role === "header_cell") {
+      cellDepth = depth;
+      break;
+    }
+  }
+  if (cellDepth < 2) return false;
+  const row = $cell.node(cellDepth - 1);
+  const table = $cell.node(cellDepth - 2);
+  if (axis === "row")
+    return row.firstChild?.type.spec.tableRole === "header_cell";
+  const index = $cell.index(cellDepth);
+  for (let rowIndex = 0; rowIndex < table.childCount; rowIndex += 1) {
+    if (
+      table.child(rowIndex).child(index)?.type.spec.tableRole === "header_cell"
+    )
+      return true;
+  }
+  return false;
+}
+
+function tableBackgroundActive(
+  view: EditorView | null,
+  color: string,
+): boolean {
+  if (!view) return false;
+  const selection = view.state.selection;
+  const $cell =
+    selection instanceof CellSelection
+      ? selection.$anchorCell
+      : selection.$from;
+  for (let depth = $cell.depth; depth >= 0; depth -= 1) {
+    const node = $cell.node(depth);
+    const role = node.type.spec.tableRole;
+    if (role === "cell" || role === "header_cell")
+      return node.attrs.background === color;
+  }
+  return false;
+}
+
+function linkMark(view: EditorView, href?: string): void {
+  const { from, to } = view.state.selection;
+  if (from === to) return;
+  const markType = view.state.schema.marks.link;
+  if (!markType) return;
+  if (href === undefined || !href.trim()) {
+    if (!markActive(view, "link")) return;
+    view.dispatch(view.state.tr.removeMark(from, to, markType));
+    return;
+  }
+  view.dispatch(
+    view.state.tr.addMark(
+      from,
+      to,
+      markType.create({ href: href.trim(), title: null }),
+    ),
   );
 }
 
@@ -420,7 +560,17 @@ export function LyoEditor({
   };
   const [selectionActive, setSelectionActive] = useState(false);
   const [tableActive, setTableActive] = useState(false);
+  const [composing, setComposing] = useState(false);
+  const [linkEditor, setLinkEditor] = useState<string | null>(null);
+  const [colorPopover, setColorPopover] = useState<
+    "text" | "background" | "cell" | null
+  >(null);
+  const [hoverHandle, setHoverHandle] =
+    useState<ReturnType<typeof blockHandlePosition>>(null);
   const [menu, setMenu] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const activeIndexRef = useRef(0);
+  const menuIdRef = useRef(`lyo-menu-${Math.random().toString(36).slice(2)}`);
   const [trigger, setTrigger] = useState<{
     value: MenuTrigger;
     top: number;
@@ -449,6 +599,8 @@ export function LyoEditor({
       plugins: [
         createSlashMenuPlugin(
           (value) => {
+            activeIndexRef.current = 0;
+            setActiveIndex(0);
             results.current = undefined;
             setPages([]);
             if (!value) {
@@ -456,7 +608,11 @@ export function LyoEditor({
               return;
             }
             const bounds = (host.parentElement ?? host).getBoundingClientRect();
-            const caret = view.coordsAtPos(value.from);
+            const caret = safeCoords(view, value.from) ?? {
+              top: 0,
+              left: 0,
+              bottom: 0,
+            };
             setTrigger({
               value,
               top: caret.bottom - bounds.top,
@@ -467,11 +623,11 @@ export function LyoEditor({
             if (value.kind === "mention") {
               const page =
                 results.current?.trigger === value
-                  ? results.current.pages[0]
+                  ? results.current.pages[activeIndexRef.current]
                   : undefined;
               return page ? runMention(view, page) : false;
             }
-            const item = filterSlashMenu(value.query)[0];
+            const item = visibleSlashMenu(value.query)[activeIndexRef.current];
             return item
               ? executeSlashCommand(
                   view.state,
@@ -479,6 +635,18 @@ export function LyoEditor({
                   item.label,
                 )
               : false;
+          },
+          (delta, value) => {
+            const items =
+              value.kind === "slash"
+                ? visibleSlashMenu(value.query)
+                : (results.current?.pages ?? []);
+            if (!items.length) return false;
+            const next =
+              (activeIndexRef.current + delta + items.length) % items.length;
+            activeIndexRef.current = next;
+            setActiveIndex(next);
+            return true;
           },
         ),
         createEditorKeymap(),
@@ -565,12 +733,18 @@ export function LyoEditor({
     if (!(initialSnapshot instanceof Uint8Array))
       callbacks.current.onOutlineChange?.(outlineOf(view.state.doc));
     setTableActive(isInTable(view.state));
-    const onCompositionStart = () => queue.compositionStart();
+    const onCompositionStart = () => {
+      setComposing(true);
+      queue.compositionStart();
+    };
     let compositionEnd: ReturnType<typeof setTimeout>;
     const onCompositionEnd = () => {
       // Allow ProseMirror to read the composed text and run the input rule first.
       compositionEnd = setTimeout(() => {
-        if (!view.composing) queue.compositionEnd();
+        if (!view.composing) {
+          queue.compositionEnd();
+          setComposing(false);
+        }
       }, 0);
     };
     host.addEventListener("compositionstart", onCompositionStart);
@@ -627,6 +801,53 @@ export function LyoEditor({
     };
   }, [trigger]);
 
+  useEffect(() => {
+    const dom = viewRef.current?.dom;
+    if (!dom) return;
+    if (!trigger || readOnly) {
+      dom.removeAttribute("aria-activedescendant");
+      dom.removeAttribute("aria-controls");
+      return;
+    }
+    dom.setAttribute("aria-controls", menuIdRef.current);
+    dom.setAttribute(
+      "aria-activedescendant",
+      `${menuIdRef.current}-item-${activeIndex}`,
+    );
+  }, [activeIndex, readOnly, trigger]);
+
+  useEffect(() => {
+    if (!menu && !colorPopover) return;
+    const shell = hostRef.current?.parentElement;
+    if (!shell) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setMenu(false);
+      setColorPopover(null);
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Node && shell.contains(event.target)) return;
+      setMenu(false);
+      setColorPopover(null);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [colorPopover, menu]);
+
+  const selectedBlockIndex = (state: EditorState): number => {
+    let offset = 0;
+    for (let index = 0; index < state.doc.childCount; index += 1) {
+      const node = state.doc.child(index);
+      if (state.selection.from <= offset + node.nodeSize) return index;
+      offset += node.nodeSize;
+    }
+    return Math.max(0, state.doc.childCount - 1);
+  };
+
   const runSlash = (label: string) => {
     const view = viewRef.current;
     if (!view?.editable || editorMenuTrigger(view.state)?.kind !== "slash")
@@ -634,6 +855,106 @@ export function LyoEditor({
     if (executeSlashCommand(view.state, (tr) => view.dispatch(tr), label))
       view.focus();
   };
+
+  const currentView = viewRef.current;
+  const shouldShowPill = Boolean(
+    currentView &&
+      selectionActive &&
+      !readOnly &&
+      !composing &&
+      !trigger &&
+      !tableActive &&
+      !currentView.state.selection.empty &&
+      !(currentView.state.selection instanceof NodeSelection) &&
+      !currentView.state.selection.$from.parent.type.spec.code &&
+      currentView.state.selection.$from.parent.type.name !== "diagram" &&
+      currentView.state.selection.$from.parent.type.name !== "math_block",
+  );
+  const showTableBar = Boolean(
+    tableActive &&
+      !readOnly &&
+      !composing &&
+      !trigger &&
+      currentView &&
+      (currentView.state.selection.empty ||
+        currentView.state.selection instanceof CellSelection),
+  );
+  const handlePosition =
+    hoverHandle ??
+    (currentView
+      ? blockHandlePosition(currentView, currentView.state.selection.from)
+      : null);
+  const shellRect = currentView?.dom
+    .closest<HTMLElement>(".lyo-editor__shell")
+    ?.getBoundingClientRect();
+  const toShellBox = (box: ReturnType<typeof safeCoords>) =>
+    box && shellRect
+      ? {
+          ...box,
+          top: box.top - shellRect.top,
+          bottom: box.bottom - shellRect.top,
+          left: box.left - shellRect.left,
+          right: box.right - shellRect.left,
+        }
+      : box;
+  const selectionAnchor =
+    currentView && shouldShowPill
+      ? toShellBox(safeCoords(currentView, currentView.state.selection.from))
+      : null;
+  const shellSize = {
+    width: Math.max(1, shellRect?.width ?? 900),
+    height: Math.max(1, shellRect?.height ?? 900),
+  };
+  const pillPosition = selectionAnchor
+    ? placeAbove(
+        selectionAnchor,
+        { width: 420, height: 42 },
+        shellSize,
+        shellSize,
+      )
+    : { top: 0, left: 0 };
+  const tableAnchor =
+    currentView && showTableBar
+      ? (() => {
+          const selection = currentView.state.selection;
+          const anchorPos =
+            selection instanceof CellSelection
+              ? selection.$anchorCell.pos
+              : selection.from;
+          let table: HTMLTableElement | null = null;
+          try {
+            const domAtAnchor = currentView.domAtPos(anchorPos).node;
+            const anchorElement =
+              domAtAnchor instanceof HTMLElement
+                ? domAtAnchor
+                : domAtAnchor.parentElement;
+            table =
+              anchorElement?.closest("table") ??
+              currentView.dom.querySelector("table");
+          } catch {
+            table = currentView.dom.querySelector("table");
+          }
+          const rect = table?.getBoundingClientRect();
+          if (rect && shellRect) {
+            return {
+              top: rect.top - shellRect.top,
+              bottom: rect.bottom - shellRect.top,
+              left: rect.left - shellRect.left,
+              right: rect.right - shellRect.left,
+              width: rect.width,
+              height: rect.height,
+            };
+          }
+          return toShellBox(
+            safeCoords(currentView, currentView.state.selection.from),
+          );
+        })()
+      : null;
+  const tablePosition = tableAnchor
+    ? placeAbove(tableAnchor, { width: 520, height: 42 }, shellSize, shellSize)
+    : { top: 0, left: 0 };
+  const pillView = currentView;
+  const tableView = currentView;
 
   const runTableCommand = (
     command: (
@@ -645,173 +966,360 @@ export function LyoEditor({
     if (!view || readOnly) return;
     command(view.state, (transaction) => view.dispatch(transaction));
   };
-  const selectedBlockIndex = (state: EditorState): number => {
-    let offset = 0;
-    for (let index = 0; index < state.doc.childCount; index += 1) {
-      const node = state.doc.child(index);
-      if (state.selection.from <= offset + node.nodeSize) return index;
-      offset += node.nodeSize;
-    }
-    return Math.max(0, state.doc.childCount - 1);
-  };
   const runBlockAction = (
-    action: typeof duplicateBlockTransaction | typeof deleteBlockTransaction,
+    action: (
+      state: EditorState,
+      index: number,
+    ) => import("prosemirror-state").Transaction | null,
   ) => {
     const view = viewRef.current;
     if (!view || readOnly) return;
-    view.dispatch(action(view.state, selectedBlockIndex(view.state)));
+    const transaction = action(view.state, selectedBlockIndex(view.state));
+    if (transaction) view.dispatch(transaction);
     view.focus();
     setMenu(false);
   };
+  const runBlockColor = (
+    color: (typeof semanticColors)[number],
+    background = false,
+  ) => {
+    const view = viewRef.current;
+    if (!view || readOnly) return;
+    const transaction = setBlockSemanticColorTransaction(
+      view.state,
+      selectedBlockIndex(view.state),
+      color,
+      background,
+    );
+    if (transaction) view.dispatch(transaction);
+    setMenu(false);
+  };
+  const insertGutterBlock = (before = false) => {
+    const view = viewRef.current;
+    if (!view || readOnly) return;
+    const index = selectedBlockIndex(view.state);
+    const node = view.state.doc.child(index);
+    let offset = 0;
+    for (let current = 0; current < index; current += 1)
+      offset += view.state.doc.child(current).nodeSize;
+    const position = before ? offset : offset + node.nodeSize;
+    const paragraph = view.state.schema.nodes.paragraph.createAndFill();
+    if (!paragraph) return;
+    const tr = view.state.tr.insert(position, paragraph);
+    const cursor = position + 1;
+    tr.setSelection(TextSelection.create(tr.doc, cursor));
+    view.dispatch(tr.insertText("/"));
+    view.focus();
+  };
+  const commandDisabled = (
+    command: (
+      state: EditorState,
+      dispatch?: (transaction: import("prosemirror-state").Transaction) => void,
+    ) => boolean,
+  ) => {
+    const view = viewRef.current;
+    if (!view) return true;
+    try {
+      return !command(view.state);
+    } catch {
+      return true;
+    }
+  };
+  const commandButton = (
+    command: (
+      state: EditorState,
+      dispatch?: (transaction: import("prosemirror-state").Transaction) => void,
+    ) => boolean,
+    name: string,
+    icon: Parameters<typeof Icon>[0]["name"],
+    pressed?: boolean,
+  ) => (
+    <button
+      type="button"
+      aria-label={name}
+      data-tooltip={name}
+      aria-pressed={pressed}
+      disabled={commandDisabled(command)}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={() => runTableCommand(command)}
+    >
+      <Icon name={icon} />
+    </button>
+  );
+  const conversionOptions: ReadonlyArray<{
+    type: string;
+    label: string;
+    attrs?: Record<string, unknown>;
+  }> = [
+    { type: "paragraph", label: "文本" },
+    { type: "heading", label: "标题 1", attrs: { level: 1 } },
+    { type: "heading", label: "标题 2", attrs: { level: 2 } },
+    { type: "heading", label: "标题 3", attrs: { level: 3 } },
+    { type: "bullet_list", label: "项目符号列表" },
+    { type: "ordered_list", label: "编号列表" },
+    { type: "task_list", label: "待办" },
+    { type: "blockquote", label: "引用" },
+    { type: "code_block", label: "代码块" },
+    { type: "callout", label: "提示框" },
+  ] as const;
+  const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const view = viewRef.current;
+    if (!view || readOnly || composing || trigger) return;
+    const target = event.target as HTMLElement | null;
+    const block = target?.closest<HTMLElement>(".ProseMirror > *");
+    if (!block || !view.dom.contains(block)) return;
+    try {
+      const pos = view.posAtDOM(block, 0);
+      setHoverHandle(blockHandlePosition(view, pos));
+    } catch {
+      setHoverHandle(null);
+    }
+  };
   return (
-    <div className="lyo-editor__shell">
-      {selectionActive && !readOnly && (
-        <div className="lyo-editor__toolbar" role="toolbar">
+    <div
+      className="lyo-editor__shell"
+      onPointerLeave={() => {
+        if (!menu) setHoverHandle(null);
+      }}
+    >
+      {shouldShowPill && pillView && (
+        <div
+          className="lyo-editor__toolbar lyo-pill"
+          role="toolbar"
+          aria-label="文本格式"
+          data-fallback={!selectionAnchor ? "true" : undefined}
+          style={{
+            insetBlockStart: pillPosition.top,
+            insetInlineStart: pillPosition.left,
+          }}
+        >
+          {(["bold", "italic", "underline", "strike", "code"] as const).map(
+            (mark) => (
+              <button
+                key={mark}
+                type="button"
+                aria-label={
+                  {
+                    bold: "粗体",
+                    italic: "斜体",
+                    underline: "下划线",
+                    strike: "删除线",
+                    code: "行内代码",
+                  }[mark]
+                }
+                aria-pressed={markActive(pillView, mark)}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => toggleMark(pillView, mark)}
+              >
+                <Icon name={mark} />
+              </button>
+            ),
+          )}
           <button
             type="button"
-            onClick={() =>
-              viewRef.current && toggleMark(viewRef.current, "bold")
-            }
+            aria-label="链接"
+            aria-pressed={markActive(pillView, "link")}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => {
+              if (markActive(pillView, "link")) {
+                linkMark(pillView);
+                setLinkEditor(null);
+              } else setLinkEditor("");
+            }}
           >
-            粗体
+            <Icon name="link" />
           </button>
+          {linkEditor !== null && (
+            <input
+              aria-label="链接地址"
+              value={linkEditor}
+              placeholder="输入链接地址"
+              onMouseDown={(event) => event.stopPropagation()}
+              onChange={(event) => setLinkEditor(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") setLinkEditor(null);
+                if (event.key === "Enter") {
+                  linkMark(pillView, linkEditor);
+                  setLinkEditor(null);
+                }
+              }}
+            />
+          )}
           <button
             type="button"
+            aria-label="文字颜色"
+            aria-haspopup="dialog"
+            onMouseDown={(event) => event.preventDefault()}
             onClick={() =>
-              viewRef.current && toggleMark(viewRef.current, "italic")
+              setColorPopover(colorPopover === "text" ? null : "text")
             }
           >
-            斜体
+            <Icon name="text-color" />
           </button>
-          <button
-            type="button"
-            onClick={() =>
-              viewRef.current && toggleMark(viewRef.current, "underline")
-            }
-          >
-            下划线
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              viewRef.current && toggleMark(viewRef.current, "strike")
-            }
-          >
-            删除线
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              viewRef.current && toggleMark(viewRef.current, "code")
-            }
-          >
-            代码
-          </button>
-          {(
-            [
-              "default",
-              "gray",
-              "red",
-              "orange",
-              "yellow",
-              "green",
-              "blue",
-              "purple",
-            ] as const
-          ).map((color) => (
-            <button
-              type="button"
-              key={color}
-              onClick={() =>
-                viewRef.current &&
-                toggleMark(viewRef.current, "text_color", { color })
-              }
+          {colorPopover === "text" && (
+            <div
+              className="lyo-popover lyo-color-popover"
+              role="dialog"
+              aria-label="颜色"
             >
-              {color}
-            </button>
-          ))}
+              <div role="radiogroup" aria-label="文字颜色">
+                {semanticColors.map((color) => (
+                  <button
+                    key={`text-${color}`}
+                    className="lyo-swatch"
+                    type="button"
+                    role="radio"
+                    aria-label={semanticColorLabels[color]}
+                    data-color={color}
+                    aria-checked={semanticMarkActive(
+                      pillView,
+                      "text_color",
+                      color,
+                    )}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() =>
+                      toggleMark(pillView, "text_color", { color })
+                    }
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+          <button
+            type="button"
+            aria-label="背景颜色"
+            aria-haspopup="dialog"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() =>
+              setColorPopover(
+                colorPopover === "background" ? null : "background",
+              )
+            }
+          >
+            <Icon name="highlight" />
+          </button>
+          {colorPopover === "background" && (
+            <div
+              className="lyo-popover lyo-color-popover"
+              role="dialog"
+              aria-label="颜色"
+            >
+              <div role="radiogroup" aria-label="背景颜色">
+                {semanticColors.map((color) => (
+                  <button
+                    key={`bg-${color}`}
+                    className="lyo-swatch"
+                    type="button"
+                    role="radio"
+                    aria-label={semanticColorLabels[color]}
+                    data-color={color}
+                    aria-checked={semanticMarkActive(
+                      pillView,
+                      "bg_color",
+                      color,
+                    )}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => toggleMark(pillView, "bg_color", { color })}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
-      {tableActive && !readOnly && (
+      {showTableBar && (
         <div
-          className="lyo-editor__toolbar lyo-editor__table-toolbar"
+          className="lyo-editor__toolbar lyo-editor__table-toolbar lyo-table-bar"
           role="toolbar"
           aria-label="表格操作"
+          data-fallback={!tableAnchor ? "true" : undefined}
+          style={{
+            insetBlockStart: tablePosition.top,
+            insetInlineStart: tablePosition.left,
+          }}
         >
+          {commandButton(addRowBefore, "在上方插入行", "row-above")}
+          {commandButton(addRowAfter, "在下方插入行", "row-below")}
+          {commandButton(addColumnBefore, "在左侧插入列", "col-left")}
+          {commandButton(addColumnAfter, "在右侧插入列", "col-right")}
+          {commandButton(deleteRow, "删除行", "row-delete")}
+          {commandButton(deleteColumn, "删除列", "col-delete")}
+          {commandButton(mergeSelectedCells, "合并单元格", "merge")}
+          {commandButton(splitSelectedCell, "拆分单元格", "split")}
           <button
             type="button"
-            onClick={() => runTableCommand(mergeSelectedCells)}
-          >
-            合并
-          </button>
-          <button
-            type="button"
-            onClick={() => runTableCommand(splitSelectedCell)}
-          >
-            拆分
-          </button>
-          <button type="button" onClick={() => runTableCommand(addRowBefore)}>
-            前插行
-          </button>
-          <button type="button" onClick={() => runTableCommand(addRowAfter)}>
-            后插行
-          </button>
-          <button type="button" onClick={() => runTableCommand(deleteRow)}>
-            删行
-          </button>
-          <button
-            type="button"
-            onClick={() => runTableCommand(addColumnBefore)}
-          >
-            前插列
-          </button>
-          <button type="button" onClick={() => runTableCommand(addColumnAfter)}>
-            后插列
-          </button>
-          <button type="button" onClick={() => runTableCommand(deleteColumn)}>
-            删列
-          </button>
-          <button
-            type="button"
+            aria-label="切换标题行"
+            data-tooltip="切换标题行"
+            aria-pressed={
+              tableView ? tableHeaderActive(tableView, "row") : false
+            }
+            disabled={commandDisabled(toggleHeaderRow)}
+            onMouseDown={(event) => event.preventDefault()}
             onClick={() => runTableCommand(toggleHeaderRow)}
           >
-            表头行
+            <Icon name="header-row" />
           </button>
           <button
             type="button"
+            aria-label="切换标题列"
+            data-tooltip="切换标题列"
+            aria-pressed={
+              tableView ? tableHeaderActive(tableView, "column") : false
+            }
+            disabled={commandDisabled(toggleHeaderColumn)}
+            onMouseDown={(event) => event.preventDefault()}
             onClick={() => runTableCommand(toggleHeaderColumn)}
           >
-            表头列
+            <Icon name="header-col" />
           </button>
-          {(
-            [
-              "default",
-              "gray",
-              "red",
-              "orange",
-              "yellow",
-              "green",
-              "blue",
-              "purple",
-            ] as const
-          ).map((color) => (
-            <button
-              key={`cell-${color}`}
-              type="button"
-              onClick={() =>
-                runTableCommand((state, dispatch) =>
-                  setCellBackground(state, dispatch, color),
-                )
-              }
+          <button
+            type="button"
+            aria-label="单元格背景"
+            aria-haspopup="dialog"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() =>
+              setColorPopover(colorPopover === "cell" ? null : "cell")
+            }
+          >
+            <Icon name="paint" />
+          </button>
+          {colorPopover === "cell" && (
+            <div
+              className="lyo-popover lyo-color-popover"
+              role="dialog"
+              aria-label="单元格背景"
             >
-              {color}
-            </button>
-          ))}
+              <div role="radiogroup" aria-label="单元格背景">
+                {semanticColors.map((color) => (
+                  <button
+                    key={`cell-${color}`}
+                    className="lyo-swatch"
+                    type="button"
+                    role="radio"
+                    aria-label={semanticColorLabels[color]}
+                    data-color={color}
+                    aria-checked={
+                      tableView
+                        ? tableBackgroundActive(tableView, color)
+                        : false
+                    }
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() =>
+                      runTableCommand((state, dispatch) =>
+                        setCellBackground(state, dispatch, color),
+                      )
+                    }
+                  />
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
       {trigger && !readOnly && (
         <div
-          className="lyo-editor__menu"
+          className="lyo-editor__menu lyo-slash"
+          id={menuIdRef.current}
           role="menu"
           aria-label={trigger.value.kind === "slash" ? "插入块" : "页面引用"}
           style={{
@@ -820,19 +1328,64 @@ export function LyoEditor({
           }}
         >
           {trigger.value.kind === "slash"
-            ? filterSlashMenu(trigger.value.query).map((item) => (
+            ? (() => {
+                const items = visibleSlashMenu(trigger.value.query);
+                const grouped = !trigger.value.query.trim();
+                if (!grouped)
+                  return items.map((item, index) => (
+                    <button
+                      id={`${menuIdRef.current}-item-${index}`}
+                      type="button"
+                      role="menuitem"
+                      key={item.label}
+                      aria-current={index === activeIndex ? "true" : undefined}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => runSlash(item.label)}
+                    >
+                      {item.icon && <Icon name={item.icon} />}
+                      <span>{item.label}</span>
+                      {item.hint && <small>{item.hint}</small>}
+                    </button>
+                  ));
+                return (["basic", "list", "diagram", "layout"] as const).map(
+                  (group) => {
+                    const groupItems = items.filter(
+                      (item) => (item.group ?? "basic") === group,
+                    );
+                    if (!groupItems.length) return null;
+                    return (
+                      <div className="lyo-slash__group" key={group}>
+                        <div className="lyo-slash__group-label">
+                          {slashMenuGroupLabels[group]}
+                        </div>
+                        {groupItems.map((item) => {
+                          const index = items.indexOf(item);
+                          return (
+                            <button
+                              id={`${menuIdRef.current}-item-${index}`}
+                              type="button"
+                              role="menuitem"
+                              key={item.label}
+                              aria-current={
+                                index === activeIndex ? "true" : undefined
+                              }
+                              onMouseDown={(event) => event.preventDefault()}
+                              onClick={() => runSlash(item.label)}
+                            >
+                              {item.icon && <Icon name={item.icon} />}
+                              <span>{item.label}</span>
+                              {item.hint && <small>{item.hint}</small>}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    );
+                  },
+                );
+              })()
+            : pages.map((page, index) => (
                 <button
-                  type="button"
-                  role="menuitem"
-                  key={item.label}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => runSlash(item.label)}
-                >
-                  {item.label}
-                </button>
-              ))
-            : pages.map((page) => (
-                <button
+                  id={`${menuIdRef.current}-item-${index}`}
                   type="button"
                   role="menuitem"
                   key={JSON.stringify([page.pageId, page.heading])}
@@ -842,38 +1395,165 @@ export function LyoEditor({
                   }
                 >
                   {page.label}
-                  {page.heading && ` # ${page.heading}`}
                 </button>
               ))}
         </div>
       )}
-      {!readOnly && (
-        <button
-          className="lyo-editor__block-handle"
-          type="button"
-          onClick={() => setMenu((current) => !current)}
-          aria-label="块操作"
-        >
-          ⋮⋮
-        </button>
-      )}
-      {menu && !readOnly && (
-        <div className="lyo-editor__block-menu" role="menu">
-          <button
-            type="button"
-            onClick={() => {
-              const view = viewRef.current;
-              if (view) runBlockAction(duplicateBlockTransaction);
+      {!readOnly &&
+        !composing &&
+        !trigger &&
+        !shouldShowPill &&
+        handlePosition && (
+          <div
+            className="lyo-gutter"
+            style={{
+              insetBlockStart: handlePosition.top,
+              insetInlineStart: handlePosition.left,
             }}
           >
-            复制
+            <button
+              type="button"
+              aria-label="插入块"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={(event) => insertGutterBlock(event.altKey)}
+            >
+              <Icon name="plus" />
+            </button>
+            <button
+              className="lyo-editor__block-handle"
+              type="button"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => setMenu((current) => !current)}
+              aria-label="块操作"
+            >
+              <Icon name="grip" />
+            </button>
+          </div>
+        )}
+      {menu && !readOnly && (
+        <div
+          className="lyo-popover lyo-editor__block-menu"
+          role="menu"
+          style={
+            handlePosition
+              ? {
+                  insetBlockStart: handlePosition.top,
+                  insetInlineStart: handlePosition.left + 48,
+                }
+              : undefined
+          }
+          onMouseDown={(event) => {
+            if (event.target instanceof HTMLButtonElement)
+              event.preventDefault();
+          }}
+        >
+          <div
+            className="lyo-editor__block-convert"
+            role="group"
+            aria-label="转换为"
+          >
+            {conversionOptions.map((option) => {
+              const view = viewRef.current;
+              const transaction = view
+                ? convertBlockTransaction(
+                    view.state,
+                    selectedBlockIndex(view.state),
+                    option.type,
+                    (option as { attrs?: Record<string, unknown> }).attrs,
+                  )
+                : null;
+              return (
+                <button
+                  key={`${option.type}-${(option as { attrs?: { level?: number } }).attrs?.level ?? ""}`}
+                  type="button"
+                  role="menuitem"
+                  disabled={!transaction}
+                  onClick={() => {
+                    const current = viewRef.current;
+                    if (!current) return;
+                    const next = convertBlockTransaction(
+                      current.state,
+                      selectedBlockIndex(current.state),
+                      option.type,
+                      (option as { attrs?: Record<string, unknown> }).attrs,
+                    );
+                    if (next) current.dispatch(next);
+                    setMenu(false);
+                  }}
+                >
+                  转换为{option.label}
+                </button>
+              );
+            })}
+          </div>
+          <div
+            className="lyo-editor__block-colors"
+            role="group"
+            aria-label="块颜色"
+          >
+            {semanticColors.map((color) => (
+              <button
+                key={color}
+                className="lyo-swatch"
+                type="button"
+                role="radio"
+                aria-label={semanticColorLabels[color]}
+                data-color={color}
+                onClick={() => runBlockColor(color)}
+              />
+            ))}
+          </div>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const view = viewRef.current;
+              if (view)
+                navigator.clipboard?.writeText(
+                  copyBlockLink(
+                    view.state,
+                    selectedBlockIndex(view.state),
+                    docId,
+                  ),
+                );
+              setMenu(false);
+            }}
+          >
+            复制块链接
           </button>
           <button
             type="button"
-            onClick={() => {
-              const view = viewRef.current;
-              if (view) runBlockAction(deleteBlockTransaction);
-            }}
+            role="menuitem"
+            onClick={() => runBlockAction(duplicateBlockTransaction)}
+          >
+            创建副本
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() =>
+              runBlockAction((state, index) =>
+                moveBlockTransaction(state, index, index - 1),
+              )
+            }
+          >
+            上移
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() =>
+              runBlockAction((state, index) =>
+                moveBlockTransaction(state, index, index + 1),
+              )
+            }
+          >
+            下移
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => runBlockAction(deleteBlockTransaction)}
           >
             删除
           </button>
@@ -884,6 +1564,7 @@ export function LyoEditor({
         data-doc-id={docId}
         data-read-only={readOnly ? "true" : "false"}
         ref={hostRef}
+        onPointerMove={handlePointerMove}
         data-diagram-slot={renderDiagramSlot ? "custom" : "default"}
       />
     </div>

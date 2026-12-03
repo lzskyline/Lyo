@@ -1,5 +1,8 @@
-import type { NodeType } from "prosemirror-model";
-import type { EditorState } from "prosemirror-state";
+import { NodeRange, type NodeType } from "prosemirror-model";
+import type { EditorState, Transaction } from "prosemirror-state";
+import { findWrapping } from "prosemirror-transform";
+import type { SemanticColor } from "../../doc-schema/src/generated/schema";
+import { normalizeSemanticColor } from "./schema";
 
 export type BlockAction = "convert" | "move" | "duplicate" | "delete";
 
@@ -74,6 +77,92 @@ export function moveBlock(
     targetOffset += tr.doc.child(current).nodeSize;
   tr = tr.insert(targetOffset, source);
   return state.apply(tr);
+}
+
+export function moveBlockTransaction(
+  state: EditorState,
+  fromIndex: number,
+  toIndex: number,
+): Transaction | null {
+  if (
+    fromIndex === toIndex ||
+    fromIndex < 0 ||
+    toIndex < 0 ||
+    fromIndex >= state.doc.childCount ||
+    toIndex >= state.doc.childCount
+  )
+    return null;
+  const source = blockAt(state, fromIndex);
+  const sourceOffset = blockOffset(state, fromIndex);
+  const tr = state.tr.delete(sourceOffset, sourceOffset + source.nodeSize);
+  let targetOffset = 0;
+  const targetIndex = toIndex;
+  for (
+    let current = 0;
+    current < targetIndex && current < tr.doc.childCount;
+    current += 1
+  )
+    targetOffset += tr.doc.child(current).nodeSize;
+  return tr.insert(targetOffset, source);
+}
+
+export function setBlockSemanticColorTransaction(
+  state: EditorState,
+  index: number,
+  color: SemanticColor | string,
+  background = false,
+): Transaction | null {
+  if (index < 0 || index >= state.doc.childCount) return null;
+  const node = blockAt(state, index);
+  const normalized = normalizeSemanticColor(color);
+  const offset = blockOffset(state, index);
+  if (node.type.name === "callout") {
+    return state.tr.setNodeMarkup(offset, undefined, {
+      ...node.attrs,
+      tone: normalized,
+    });
+  }
+  const markType = state.schema.marks[background ? "bg_color" : "text_color"];
+  if (!markType || node.content.size === 0) return state.tr;
+  const from = offset + 1;
+  const to = from + node.content.size;
+  return normalized === "default"
+    ? state.tr.removeMark(from, to, markType)
+    : state.tr.addMark(from, to, markType.create({ color: normalized }));
+}
+
+export function convertBlockTransaction(
+  state: EditorState,
+  index: number,
+  type: string,
+  attrs?: Record<string, unknown>,
+): Transaction | null {
+  if (index < 0 || index >= state.doc.childCount) return null;
+  const node = blockAt(state, index);
+  const target = blockType(state, type);
+  if (!target) return null;
+  const offset = blockOffset(state, index);
+  try {
+    if (target.isTextblock) {
+      if (!node.isTextblock) return null;
+      return state.tr.setBlockType(
+        offset + 1,
+        offset + node.nodeSize - 1,
+        target,
+        attrs ?? node.attrs,
+      );
+    }
+    const range = new NodeRange(
+      state.doc.resolve(offset),
+      state.doc.resolve(offset + node.nodeSize),
+      0,
+    );
+    const wrapping = findWrapping(range, target, attrs ?? null);
+    if (!wrapping) return null;
+    return state.tr.wrap(range, wrapping);
+  } catch {
+    return null;
+  }
 }
 
 export function copyBlockLink(

@@ -2,6 +2,12 @@
 
 > 仅滚动保留最近 20 条，更早记录留在 git 历史。
 
+- **2026-12-03** | 主控：Gemini 4 Neon | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-017
+  - 完成基于 Claude Opus 5.5（`xhigh`）蓝图的第二阶段 `F-017`（飞书级所见即所得编辑器悬浮层与全块级排版）：新增 `floating.ts` / `blockHandle.ts` / `colors.ts` / `Icon.tsx`；落地零布局位移的选区悬浮 Pill（含原位链接输入与浮动圆形语义色板）、上下文单行悬浮表格栏（真实表格节点锚定 + 7 色 `td/th[data-background]` 双主题渲染 + 彻底移除英文色名文本按钮）、左槽 `+`/`⋮⋮` 块手柄与全套块菜单；在 `blockActions.ts` 加法新增经 `view.dispatch` 接入 Loro 与撤销栈的 `moveBlockTransaction`（修复下移交换）、`setBlockSemanticColorTransaction` 与 `convertBlockTransaction`；升级 Slash/Mention 菜单支持方向键循环与 `aria-activedescendant` 同步、4 组分组、新增 H2/H3、隐藏内部未知块并修复 Toggle 插入默认展开；全量精修 `editor.css`（15px/1.7 正文、柔和 tint Callout 卡片与图标槽、16px 自定义 TaskList 复选框、圆角代码块与 11px 语言角标、0.875em 行内代码与圆角固定布局表格）。
+  - 两轮逐行审查先后拦截并修复视口/shell 坐标混用、工具栏色块平铺溢出、表格表头/底色层级取值错误、`editor.css` 清理回归（TaskList 4px 尺寸、Callout 44px 内边距、误删 `[data-text-color]`/`blockquote`/`ul`/`ol`）、红切蓝误删色、左槽移入 `pointerleave` 消失以及 F-017 占位测试升级为真实挂载断言。
+  - 主控复跑门禁：`just verify`（113 Vitest + 65 Rust + 10/10 harness + Biome 0 error/0 warning + Vite build）、`check-specs --verify-ac F-017` 全绿。
+  - 下一步：编写 `docs/specs/018-dialogs-overlays.md` 并推进最后一项 UI 重构 `F-018`（统一弹窗、抽屉与 Spotlight 命令面板体系），随后复拍新界面截图验收并执行最终 macOS 打包。
+
 - **2026-12-03** | 主控：Gemini 4 Neon | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-016
   - 完成基于 Claude Opus 5.5（`xhigh`）视觉评审蓝图的第一阶段 `F-016`（现代飞书级 UI 设计基座与三栏 macOS 工作区外壳）：在 `packages/design-tokens/tokens.json` 加法扩展 129 个双主题/静态 `--lyo-*` 变量并在 `generate.mjs` 增加保留组/重名/类型强校验；新增零依赖离线 16px/1.5px SVG 图标库（`icons.ts` + `Icon.tsx`）全面替换粗糙 Unicode 伪图标并迁移 6 处 `.lyo-icon` 按钮至 `.lyo-icon-btn`；重构侧栏通高三栏外壳（44px 顶栏 + 滚动底线 + 三态键盘分段主题控件、256px 侧栏统一缩进网格 + `.lyo-layer` 浮动页面操作 Popover + 底部固定回收站、240px 细轨道大纲与反链、28px 同步健康胶囊与 VPS/Koofr 指示点、`<1280px` 浮层右栏与 `<900px` 侧栏抽屉、全局 `.lyo-scroll` 细滚动条与 reduced-motion 降级）；修复 `apps/lyo-app/vite.config.ts` `loro-crdt` dev 预构建配置。
   - 逐行审查拦截并经返工修复 10 项细节（消除错误 `ui-` token 前缀、去掉顶栏重复字标与 256px 空白、修复收起侧栏空轨道与 12px 树行错位、主画布补 `.lyo-scroll`、替换 240ms 整按钮闪烁为 1.6s 圆点微脉冲、修复大纲层级 0/1/2 CSS、补全 `menuitem`/`separator` 与合法 `content: attr(data-tooltip) / ""`、将单测升级为真实 JSDOM 交互测试）。

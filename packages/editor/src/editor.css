@@ -1,313 +1,826 @@
+/* biome-ignore-all lint/style/noDescendingSpecificity: block and floating chrome selectors are grouped by feature section */
+/* Editor surface inherits the workspace canvas and owns document typography. */
 .editor {
-  color: var(--lyo-color-text);
-  font-size: var(--lyo-font-size-body);
-  line-height: var(--lyo-line-height-body);
+  color: var(--lyo-fg-primary);
+  font:
+    var(--lyo-weight-regular) var(--lyo-font-size-body) /
+    var(--lyo-line-height-body) var(--lyo-font-macos);
 }
 
 .lyo-editor {
   box-sizing: border-box;
   width: 100%;
-  max-width: var(--lyo-content-width);
   min-height: calc(var(--lyo-grid) * 45);
-  padding: var(--lyo-grid);
-  background: var(--lyo-color-canvas);
-  color: var(--lyo-color-text);
-  font-size: var(--lyo-font-size-body);
-  line-height: var(--lyo-line-height-body);
+  color: var(--lyo-fg-primary);
+  font:
+    var(--lyo-weight-regular) var(--lyo-font-size-body) /
+    var(--lyo-line-height-body) var(--lyo-font-macos);
 }
 
 .lyo-editor--wide {
-  max-width: none;
+  width: 100%;
 }
-.lyo-editor [contenteditable="false"] {
-  cursor: default;
+
+.lyo-editor__shell {
+  position: relative;
+  min-inline-size: 0;
+  isolation: isolate;
 }
+
 .lyo-editor .ProseMirror {
   min-height: inherit;
   overflow-wrap: anywhere;
   outline: none;
+  color: inherit;
+  font: inherit;
 }
+
 .lyo-editor .ProseMirror p {
   margin: 0 0 var(--lyo-paragraph-gap);
 }
+
 .lyo-editor .ProseMirror :is(h1, h2, h3, h4) {
   margin: calc(var(--lyo-paragraph-gap) * 2) 0 var(--lyo-paragraph-gap);
-  font-weight: bold;
-  line-height: calc(var(--lyo-line-height-body) * 0.8);
+  color: var(--lyo-fg-primary);
+  font-weight: var(--lyo-weight-bold);
 }
-.lyo-editor .ProseMirror :is(h1, h2, h3, h4):first-child {
-  margin-block-start: 0;
-}
+
 .lyo-editor .ProseMirror h1 {
   font-size: var(--lyo-heading-1);
+  line-height: var(--lyo-heading-leading-1);
 }
+
 .lyo-editor .ProseMirror h2 {
   font-size: var(--lyo-heading-2);
+  line-height: var(--lyo-heading-leading-2);
 }
+
 .lyo-editor .ProseMirror h3 {
   font-size: var(--lyo-heading-3);
+  line-height: var(--lyo-heading-leading-3);
+  font-weight: var(--lyo-weight-semibold);
 }
+
 .lyo-editor .ProseMirror h4 {
   font-size: var(--lyo-heading-4);
+  line-height: var(--lyo-heading-leading-4);
+  font-weight: var(--lyo-weight-semibold);
 }
+
+.lyo-editor .ProseMirror blockquote {
+  margin: 0 0 var(--lyo-paragraph-gap);
+  padding: 2px 0 2px var(--lyo-space-4);
+  border-inline-start: 3px solid var(--lyo-border-strong);
+  color: var(--lyo-fg-secondary);
+}
+
+.lyo-editor .ProseMirror hr {
+  margin: var(--lyo-space-4) 0;
+  border: 0;
+  border-block-start: 1px solid var(--lyo-border-default);
+}
+
 .lyo-editor .ProseMirror :is(ul, ol) {
   margin: 0 0 var(--lyo-paragraph-gap);
-  padding-inline-start: calc(var(--lyo-grid) * 6);
+  padding-inline-start: var(--lyo-space-6);
 }
+
 .lyo-editor .ProseMirror ul {
   list-style: disc;
 }
+
 .lyo-editor .ProseMirror ol {
   list-style: decimal;
 }
+
+.lyo-editor .ProseMirror li {
+  margin-block: var(--lyo-space-1);
+}
+
 .lyo-editor .ProseMirror li > p:last-child,
 .lyo-editor .ProseMirror li[data-type="task-item"] > div > p:last-child {
   margin-block-end: 0;
 }
+
+.lyo-editor [contenteditable="false"] {
+  cursor: default;
+}
+
+.lyo-editor .ProseMirror a:not([data-type="page-mention"]) {
+  color: var(--lyo-fg-link);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
+.lyo-editor .ProseMirror img {
+  display: block;
+  max-inline-size: 100%;
+  block-size: auto;
+  border-radius: var(--lyo-radius-md);
+}
+
+.lyo-editor .ProseMirror [data-text-color="default"] {
+  color: var(--lyo-semantic-default-text);
+}
+
+.lyo-editor .ProseMirror [data-text-color="gray"] {
+  color: var(--lyo-semantic-gray-text);
+}
+
+.lyo-editor .ProseMirror [data-text-color="red"] {
+  color: var(--lyo-semantic-red-text);
+}
+
+.lyo-editor .ProseMirror [data-text-color="orange"] {
+  color: var(--lyo-semantic-orange-text);
+}
+
+.lyo-editor .ProseMirror [data-text-color="yellow"] {
+  color: var(--lyo-semantic-yellow-text);
+}
+
+.lyo-editor .ProseMirror [data-text-color="green"] {
+  color: var(--lyo-semantic-green-text);
+}
+
+.lyo-editor .ProseMirror [data-text-color="blue"] {
+  color: var(--lyo-semantic-blue-text);
+}
+
+.lyo-editor .ProseMirror [data-text-color="purple"] {
+  color: var(--lyo-semantic-purple-text);
+}
+
+.lyo-editor .ProseMirror [data-bg-color="default"] {
+  background: var(--lyo-semantic-default-bg);
+  border-radius: 2px;
+  padding-block: 1px;
+  box-decoration-break: clone;
+}
+
+.lyo-editor .ProseMirror [data-bg-color="gray"] {
+  background: var(--lyo-semantic-gray-bg);
+  border-radius: 2px;
+  padding-block: 1px;
+  box-decoration-break: clone;
+}
+
+.lyo-editor .ProseMirror [data-bg-color="red"] {
+  background: var(--lyo-semantic-red-bg);
+  border-radius: 2px;
+  padding-block: 1px;
+  box-decoration-break: clone;
+}
+
+.lyo-editor .ProseMirror [data-bg-color="orange"] {
+  background: var(--lyo-semantic-orange-bg);
+  border-radius: 2px;
+  padding-block: 1px;
+  box-decoration-break: clone;
+}
+
+.lyo-editor .ProseMirror [data-bg-color="yellow"] {
+  background: var(--lyo-semantic-yellow-bg);
+  border-radius: 2px;
+  padding-block: 1px;
+  box-decoration-break: clone;
+}
+
+.lyo-editor .ProseMirror [data-bg-color="green"] {
+  background: var(--lyo-semantic-green-bg);
+  border-radius: 2px;
+  padding-block: 1px;
+  box-decoration-break: clone;
+}
+
+.lyo-editor .ProseMirror [data-bg-color="blue"] {
+  background: var(--lyo-semantic-blue-bg);
+  border-radius: 2px;
+  padding-block: 1px;
+  box-decoration-break: clone;
+}
+
+.lyo-editor .ProseMirror [data-bg-color="purple"] {
+  background: var(--lyo-semantic-purple-bg);
+  border-radius: 2px;
+  padding-block: 1px;
+  box-decoration-break: clone;
+}
+
+.lyo-editor .ProseMirror :not(pre) > code {
+  padding: 2px var(--lyo-space-1);
+  border-radius: var(--lyo-radius-xs);
+  background: var(--lyo-surface-subtle);
+  box-shadow: inset 0 0 0 1px var(--lyo-border-hairline);
+  font:
+    var(--lyo-weight-regular) var(--lyo-type-code-inline) /
+    var(--lyo-line-height-body) var(--lyo-font-code);
+}
+
+.lyo-editor .ProseMirror code {
+  font:
+    var(--lyo-weight-regular) var(--lyo-type-code-inline) /
+    var(--lyo-line-height-body) var(--lyo-font-code);
+}
+
+.lyo-editor .ProseMirror pre code {
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  font: inherit;
+}
+
+.lyo-editor .ProseMirror pre[data-wrap="true"] {
+  white-space: pre-wrap;
+}
+
+.lyo-editor .ProseMirror table {
+  inline-size: 100%;
+  table-layout: fixed;
+  margin: var(--lyo-space-4) 0;
+  border: 1px solid var(--lyo-border-default);
+  border-radius: var(--lyo-radius-md);
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.lyo-editor .ProseMirror :is(td, th) {
+  position: relative;
+  padding: var(--lyo-space-2) var(--lyo-space-3);
+  border-inline-end: 1px solid var(--lyo-border-default);
+  border-block-end: 1px solid var(--lyo-border-default);
+  vertical-align: top;
+  text-align: start;
+  font-size: var(--lyo-type-14);
+  line-height: var(--lyo-leading-14);
+}
+
+.lyo-editor .ProseMirror tr > :last-child {
+  border-inline-end: 0;
+}
+
+.lyo-editor .ProseMirror tr:last-child > * {
+  border-block-end: 0;
+}
+
+.lyo-editor .ProseMirror tr:first-child > :first-child {
+  border-start-start-radius: calc(var(--lyo-radius-md) - 1px);
+}
+
+.lyo-editor .ProseMirror tr:first-child > :last-child {
+  border-start-end-radius: calc(var(--lyo-radius-md) - 1px);
+}
+
+.lyo-editor .ProseMirror tr:last-child > :first-child {
+  border-end-start-radius: calc(var(--lyo-radius-md) - 1px);
+}
+
+.lyo-editor .ProseMirror tr:last-child > :last-child {
+  border-end-end-radius: calc(var(--lyo-radius-md) - 1px);
+}
+
+.lyo-editor .ProseMirror th {
+  background: var(--lyo-surface-subtle);
+  color: var(--lyo-fg-primary);
+  font-weight: var(--lyo-weight-semibold);
+}
+
+.lyo-editor .ProseMirror :is(td, th) > :first-child {
+  margin-block-start: 0;
+}
+
+.lyo-editor .ProseMirror :is(td, th) > :last-child {
+  margin-block-end: 0;
+}
+
+.lyo-editor .ProseMirror :is(td, th)[data-background="gray"] {
+  background: var(--lyo-semantic-gray-bg);
+}
+
+.lyo-editor .ProseMirror :is(td, th)[data-background="red"] {
+  background: var(--lyo-semantic-red-bg);
+}
+
+.lyo-editor .ProseMirror :is(td, th)[data-background="orange"] {
+  background: var(--lyo-semantic-orange-bg);
+}
+
+.lyo-editor .ProseMirror :is(td, th)[data-background="yellow"] {
+  background: var(--lyo-semantic-yellow-bg);
+}
+
+.lyo-editor .ProseMirror :is(td, th)[data-background="green"] {
+  background: var(--lyo-semantic-green-bg);
+}
+
+.lyo-editor .ProseMirror :is(td, th)[data-background="blue"] {
+  background: var(--lyo-semantic-blue-bg);
+}
+
+.lyo-editor .ProseMirror :is(td, th)[data-background="purple"] {
+  background: var(--lyo-semantic-purple-bg);
+}
+
+.lyo-editor .ProseMirror .selectedCell::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: var(--lyo-accent-selection);
+}
+
+.lyo-editor .ProseMirror .selectedCell ::selection {
+  background: transparent;
+}
+
 .lyo-editor .ProseMirror ul[data-type="task-list"] {
   list-style: none;
   padding-inline-start: 0;
 }
+
 .lyo-editor .ProseMirror li[data-type="task-item"] {
   display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: calc(var(--lyo-grid) * 2);
+  grid-template-columns: 16px minmax(0, 1fr);
+  column-gap: 10px;
   align-items: start;
 }
+
 .lyo-editor .ProseMirror li[data-type="task-item"] > input {
-  accent-color: var(--lyo-color-primary);
-  margin: calc(var(--lyo-grid) * 1.5) 0 0;
+  inline-size: 16px;
+  block-size: 16px;
+  margin-block-start: calc(
+    (var(--lyo-line-height-body) * var(--lyo-font-size-body) - 16px) /
+    2
+  );
+  appearance: none;
+  display: grid;
+  place-items: center;
+  border: 1.5px solid var(--lyo-border-strong);
+  border-radius: var(--lyo-radius-xs);
+  background: var(--lyo-field-bg);
   cursor: pointer;
 }
-.lyo-editor
-  .ProseMirror
-  li[data-type="task-item"][data-checked="true"]
-  > div
-  > p {
-  color: var(--lyo-color-text_secondary);
-  text-decoration: line-through;
-}
-.lyo-editor .ProseMirror blockquote {
-  margin: 0 0 var(--lyo-paragraph-gap);
-  padding-inline-start: calc(var(--lyo-grid) * 3);
-  border-inline-start: var(--lyo-grid) solid var(--lyo-color-border);
-  color: var(--lyo-color-text_secondary);
-}
-.lyo-editor .ProseMirror pre {
-  margin: 0 0 var(--lyo-paragraph-gap);
-  padding: calc(var(--lyo-grid) * 3);
-  white-space: pre;
-  overflow-x: auto;
-  background: var(--lyo-semantic-gray-bg);
-}
-.lyo-editor .ProseMirror pre[data-wrap="true"] {
-  white-space: pre-wrap;
-}
-.lyo-editor .ProseMirror code {
-  font:
-    var(--lyo-font-size-body) / var(--lyo-line-height-body) var(--lyo-font-code);
-}
-.lyo-editor .ProseMirror :not(pre) > code {
-  padding-inline: var(--lyo-grid);
-  background: var(--lyo-semantic-gray-bg);
-}
-.lyo-editor .ProseMirror hr {
-  margin: calc(var(--lyo-paragraph-gap) * 2) 0;
-  border: 0;
-  border-block-start: calc(var(--lyo-grid) / 4) solid var(--lyo-color-border);
-}
-.lyo-editor .ProseMirror table {
-  margin-block-end: var(--lyo-paragraph-gap);
-  border-collapse: collapse;
-}
-.lyo-editor .ProseMirror :is(th, td) {
-  min-inline-size: calc(var(--lyo-grid) * 12);
-  padding: var(--lyo-grid) calc(var(--lyo-grid) * 2);
-  border: calc(var(--lyo-grid) / 4) solid var(--lyo-color-border);
-  text-align: start;
-  vertical-align: top;
-}
-.lyo-editor .ProseMirror th {
-  background: var(--lyo-semantic-gray-bg);
-}
-.lyo-editor .ProseMirror :is(th, td) > :last-child {
-  margin-block-end: 0;
-}
-.lyo-editor .ProseMirror a {
-  color: var(--lyo-color-primary);
-}
-.lyo-editor .ProseMirror [data-text-color="default"] {
-  color: var(--lyo-semantic-default-text);
-}
-.lyo-editor .ProseMirror [data-text-color="gray"] {
-  color: var(--lyo-semantic-gray-text);
-}
-.lyo-editor .ProseMirror [data-text-color="red"] {
-  color: var(--lyo-semantic-red-text);
-}
-.lyo-editor .ProseMirror [data-text-color="orange"] {
-  color: var(--lyo-semantic-orange-text);
-}
-.lyo-editor .ProseMirror [data-text-color="yellow"] {
-  color: var(--lyo-semantic-yellow-text);
-}
-.lyo-editor .ProseMirror [data-text-color="green"] {
-  color: var(--lyo-semantic-green-text);
-}
-.lyo-editor .ProseMirror [data-text-color="blue"] {
-  color: var(--lyo-semantic-blue-text);
-}
-.lyo-editor .ProseMirror [data-text-color="purple"] {
-  color: var(--lyo-semantic-purple-text);
-}
-.lyo-editor .ProseMirror [data-bg-color="default"] {
-  background: var(--lyo-semantic-default-bg);
-}
-.lyo-editor .ProseMirror [data-bg-color="gray"] {
-  background: var(--lyo-semantic-gray-bg);
-}
-.lyo-editor .ProseMirror [data-bg-color="red"] {
-  background: var(--lyo-semantic-red-bg);
-}
-.lyo-editor .ProseMirror [data-bg-color="orange"] {
-  background: var(--lyo-semantic-orange-bg);
-}
-.lyo-editor .ProseMirror [data-bg-color="yellow"] {
-  background: var(--lyo-semantic-yellow-bg);
-}
-.lyo-editor .ProseMirror [data-bg-color="green"] {
-  background: var(--lyo-semantic-green-bg);
-}
-.lyo-editor .ProseMirror [data-bg-color="blue"] {
-  background: var(--lyo-semantic-blue-bg);
-}
-.lyo-editor .ProseMirror [data-bg-color="purple"] {
-  background: var(--lyo-semantic-purple-bg);
-}
-.lyo-editor .ProseMirror [data-tone="default"] {
-  border-inline-start: var(--lyo-grid) solid var(--lyo-semantic-default-text);
-}
-.lyo-editor .ProseMirror [data-tone="gray"] {
-  border-inline-start: var(--lyo-grid) solid var(--lyo-semantic-gray-text);
-}
-.lyo-editor .ProseMirror [data-tone="red"] {
-  border-inline-start: var(--lyo-grid) solid var(--lyo-semantic-red-text);
-}
-.lyo-editor .ProseMirror [data-tone="orange"] {
-  border-inline-start: var(--lyo-grid) solid var(--lyo-semantic-orange-text);
-}
-.lyo-editor .ProseMirror [data-tone="yellow"] {
-  border-inline-start: var(--lyo-grid) solid var(--lyo-semantic-yellow-text);
-}
-.lyo-editor .ProseMirror [data-tone="green"] {
-  border-inline-start: var(--lyo-grid) solid var(--lyo-semantic-green-text);
-}
-.lyo-editor .ProseMirror [data-tone="blue"] {
-  border-inline-start: var(--lyo-grid) solid var(--lyo-semantic-blue-text);
-}
-.lyo-editor .ProseMirror [data-tone="purple"] {
-  border-inline-start: var(--lyo-grid) solid var(--lyo-semantic-purple-text);
-}
-.lyo-editor__toolbar,
-.lyo-editor__menu,
-.lyo-editor__block-menu {
-  display: flex;
-  gap: var(--lyo-grid);
-  padding: var(--lyo-grid);
-  background: var(--lyo-color-canvas);
-  border: calc(var(--lyo-grid) / 4) solid var(--lyo-color-border);
-  color: var(--lyo-color-text);
-}
-.lyo-editor__toolbar button,
-.lyo-editor__menu button,
-.lyo-editor__block-menu button {
-  color: var(--lyo-color-text);
-  background: var(--lyo-color-canvas);
-  border: calc(var(--lyo-grid) / 4) solid var(--lyo-color-border);
-}
-.lyo-editor__menu,
-.lyo-editor__block-menu {
-  position: absolute;
-}
-.lyo-editor__menu {
-  z-index: 2;
-  flex-direction: column;
-  align-items: stretch;
-  max-block-size: calc(var(--lyo-grid) * 65);
-  max-inline-size: 100%;
-  overflow: auto;
-}
-.lyo-editor__menu:empty {
-  display: none;
-}
-.lyo-editor__menu button {
-  text-align: start;
-}
-.lyo-editor__shell {
-  position: relative;
-  min-inline-size: 0;
-}
-.lyo-editor__block-handle,
-.lyo-editor__block-menu {
-  position: absolute;
-  inset-inline-end: 0;
-}
-.lyo-editor__block-handle {
-  inset-block-start: 0;
-}
-.lyo-editor__block-menu {
-  z-index: 1;
-  inset-block-start: calc(var(--lyo-grid) * 8);
+
+.lyo-editor .ProseMirror li[data-type="task-item"] > input:checked {
+  border-color: var(--lyo-accent);
+  background: var(--lyo-accent);
 }
 
-.lyo-diagram-block {
+.lyo-editor .ProseMirror li[data-type="task-item"] > input:checked::after {
+  content: "";
+  inline-size: 5px;
+  block-size: 9px;
+  border: solid var(--lyo-fg-on-accent);
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+
+.lyo-editor .ProseMirror li[data-type="task-item"][data-checked="true"] > div {
+  color: var(--lyo-fg-tertiary);
+  text-decoration: line-through;
+  text-decoration-color: var(--lyo-fg-disabled);
+}
+
+.lyo-editor .ProseMirror [data-type="callout"] {
+  --lyo-callout-bg: var(--lyo-tint-gray);
+  --lyo-callout-ring: color-mix(
+    in srgb,
+    var(--lyo-semantic-gray-text) 16%,
+    transparent
+  );
+  position: relative;
+  margin-block-end: var(--lyo-paragraph-gap);
+  padding: var(--lyo-space-3) var(--lyo-space-4) var(--lyo-space-3) 44px;
+  border: 0;
+  border-radius: var(--lyo-radius-md);
+  background: var(--lyo-callout-bg);
+  box-shadow: inset 0 0 0 1px var(--lyo-callout-ring);
+}
+
+.lyo-editor .ProseMirror [data-type="callout"]::before {
+  content: attr(data-icon);
+  position: absolute;
+  inset-inline-start: 14px;
+  inset-block-start: var(--lyo-space-3);
+  color: var(--lyo-fg-secondary);
+  font-size: var(--lyo-type-16);
+  line-height: var(--lyo-leading-16);
+}
+
+.lyo-editor .ProseMirror [data-type="callout"]:not([data-icon])::before {
+  content: "💡";
+}
+
+.lyo-editor .ProseMirror [data-type="callout"][data-tone="gray"] {
+  --lyo-callout-bg: var(--lyo-tint-gray);
+  --lyo-callout-ring: color-mix(
+    in srgb,
+    var(--lyo-semantic-gray-text) 16%,
+    transparent
+  );
+}
+
+.lyo-editor .ProseMirror [data-type="callout"][data-tone="red"] {
+  --lyo-callout-bg: var(--lyo-tint-red);
+  --lyo-callout-ring: color-mix(
+    in srgb,
+    var(--lyo-semantic-red-text) 16%,
+    transparent
+  );
+}
+
+.lyo-editor .ProseMirror [data-type="callout"][data-tone="orange"] {
+  --lyo-callout-bg: var(--lyo-tint-orange);
+  --lyo-callout-ring: color-mix(
+    in srgb,
+    var(--lyo-semantic-orange-text) 16%,
+    transparent
+  );
+}
+
+.lyo-editor .ProseMirror [data-type="callout"][data-tone="yellow"] {
+  --lyo-callout-bg: var(--lyo-tint-yellow);
+  --lyo-callout-ring: color-mix(
+    in srgb,
+    var(--lyo-semantic-yellow-text) 16%,
+    transparent
+  );
+}
+
+.lyo-editor .ProseMirror [data-type="callout"][data-tone="green"] {
+  --lyo-callout-bg: var(--lyo-tint-green);
+  --lyo-callout-ring: color-mix(
+    in srgb,
+    var(--lyo-semantic-green-text) 16%,
+    transparent
+  );
+}
+
+.lyo-editor .ProseMirror [data-type="callout"][data-tone="blue"] {
+  --lyo-callout-bg: var(--lyo-tint-blue);
+  --lyo-callout-ring: color-mix(
+    in srgb,
+    var(--lyo-semantic-blue-text) 16%,
+    transparent
+  );
+}
+
+.lyo-editor .ProseMirror [data-type="callout"][data-tone="purple"] {
+  --lyo-callout-bg: var(--lyo-tint-purple);
+  --lyo-callout-ring: color-mix(
+    in srgb,
+    var(--lyo-semantic-purple-text) 16%,
+    transparent
+  );
+}
+
+.lyo-editor .ProseMirror pre:not([data-type]) {
+  position: relative;
+  margin: var(--lyo-space-2) 0 var(--lyo-space-4);
+  padding: var(--lyo-space-4);
+  overflow-x: auto;
+  white-space: pre;
+  border: 1px solid var(--lyo-border-default);
+  border-radius: var(--lyo-radius-lg);
+  background: var(--lyo-surface-subtle);
+  box-shadow: inset 0 0 0 1px var(--lyo-border-hairline);
+  font:
+    var(--lyo-weight-regular) var(--lyo-type-13) / var(--lyo-leading-code)
+    var(--lyo-font-code);
+}
+
+.lyo-editor .ProseMirror pre:not([data-type])[data-language]::before {
+  content: attr(data-language);
+  position: absolute;
+  inset-block-start: 6px;
+  inset-inline-end: var(--lyo-space-3);
+  color: var(--lyo-fg-tertiary);
+  font:
+    var(--lyo-weight-medium) var(--lyo-type-11) / var(--lyo-leading-11)
+    var(--lyo-font-ui);
+}
+
+.lyo-editor .ProseMirror details[data-type="toggle"] > summary {
+  display: none;
+}
+
+.lyo-editor .ProseMirror details[data-type="toggle"]::before {
+  content: "";
+  display: inline-block;
+  border-block: var(--lyo-space-1) solid transparent;
+  border-inline-start: calc(var(--lyo-space-1) * 1.5) solid
+    var(--lyo-fg-secondary);
+  transition: transform var(--lyo-duration-fast);
+}
+
+.lyo-editor .ProseMirror details[data-type="toggle"][open]::before {
+  transform: rotate(90deg);
+}
+
+.lyo-editor [data-type="page-mention"] {
+  display: inline-flex;
+  padding-inline: var(--lyo-space-1);
+  border-radius: var(--lyo-radius-pill);
+  background: var(--lyo-semantic-blue-bg);
+  color: var(--lyo-semantic-blue-text);
+}
+
+.lyo-editor .ProseMirror [data-type="file-attachment"] {
+  display: block;
+  padding: var(--lyo-space-3);
+  border: 1px solid var(--lyo-border-default);
+  border-radius: var(--lyo-radius-md);
+  background: var(--lyo-surface-subtle);
+}
+
+.lyo-editor
+  .ProseMirror
+  :is([data-type="math-block"], .lyo-diagram-block, pre[data-type="diagram"]) {
+  border: 1px solid var(--lyo-border-default);
+  border-radius: var(--lyo-radius-md);
+  background: var(--lyo-surface-subtle);
+}
+
+.lyo-editor .ProseMirror [data-type="unknown-block"] {
+  padding: var(--lyo-space-2);
+  border: 1px dashed var(--lyo-border-default);
+  color: var(--lyo-fg-secondary);
+}
+
+.lyo-editor__toolbar,
+.lyo-popover,
+.lyo-editor__block-menu {
+  border: 0;
+  border-radius: var(--lyo-radius-lg);
+  background: var(--lyo-surface-elevated);
+  box-shadow: var(--lyo-shadow-md);
+}
+
+.lyo-editor__toolbar {
+  position: absolute;
+  z-index: var(--lyo-z-toolbar);
+  display: flex;
+  align-items: center;
+  gap: var(--lyo-space-half);
+  block-size: var(--lyo-size-toolbar);
+  padding: var(--lyo-space-1);
+}
+
+.lyo-pill,
+.lyo-table-bar {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+.lyo-pill button,
+.lyo-table-bar button,
+.lyo-editor__shell .lyo-gutter button {
+  display: inline-grid;
+  place-items: center;
+  min-inline-size: var(--lyo-size-control);
+  min-block-size: var(--lyo-size-control);
+  padding: 0;
+  border: 0;
+  border-radius: var(--lyo-radius-sm);
+  background: transparent;
+  color: var(--lyo-fg-secondary);
+}
+
+.lyo-pill button:hover,
+.lyo-table-bar button:hover,
+.lyo-editor__shell .lyo-gutter button:hover {
+  background: var(--lyo-surface-hover);
+}
+
+.lyo-pill button[aria-pressed="true"],
+.lyo-table-bar button[aria-pressed="true"] {
+  background: var(--lyo-accent-subtle);
+  color: var(--lyo-accent-text);
+}
+
+.lyo-editor__shell .lyo-pill input {
+  inline-size: calc(var(--lyo-grid) * 22);
+  min-block-size: calc(var(--lyo-grid) * 4);
+  padding-inline: var(--lyo-space-1);
+  border: 1px solid var(--lyo-border-default);
+  border-radius: var(--lyo-radius-sm);
+  background: var(--lyo-field-bg);
+  color: var(--lyo-fg-primary);
+}
+
+.lyo-color-popover {
+  position: absolute;
+  inset-block-start: calc(100% + 6px);
+  inset-inline-end: 0;
+  z-index: var(--lyo-z-popover);
+  display: block;
+  inline-size: 244px;
+  padding: var(--lyo-space-3);
+}
+
+.lyo-color-popover [role="radiogroup"] {
+  display: flex;
+  gap: var(--lyo-space-1);
+  margin-block-end: var(--lyo-space-3);
+}
+
+.lyo-color-popover [role="radiogroup"]:last-child {
+  margin-block-end: 0;
+}
+
+.lyo-swatch {
+  display: grid;
+  place-items: center;
+  inline-size: 20px;
+  block-size: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--lyo-radius-pill);
+  background: transparent;
+}
+
+.lyo-swatch::before {
+  content: "";
+  grid-area: 1 / 1;
+  inline-size: 20px;
+  block-size: 20px;
+  border-radius: var(--lyo-radius-pill);
+  background: var(--lyo-swatch-tint, var(--lyo-surface-elevated));
+  box-shadow: inset 0 0 0 1px var(--lyo-border-default);
+}
+
+.lyo-swatch[aria-checked="true"]::before {
+  box-shadow:
+    0 0 0 2px var(--lyo-surface-elevated),
+    0 0 0 4px var(--lyo-accent);
+}
+
+.lyo-swatch[data-color="default"] {
+  --lyo-swatch-tint: var(--lyo-semantic-default-bg);
+}
+
+.lyo-swatch[data-color="gray"] {
+  --lyo-swatch-tint: var(--lyo-semantic-gray-bg);
+}
+
+.lyo-swatch[data-color="red"] {
+  --lyo-swatch-tint: var(--lyo-semantic-red-bg);
+}
+
+.lyo-swatch[data-color="orange"] {
+  --lyo-swatch-tint: var(--lyo-semantic-orange-bg);
+}
+
+.lyo-swatch[data-color="yellow"] {
+  --lyo-swatch-tint: var(--lyo-semantic-yellow-bg);
+}
+
+.lyo-swatch[data-color="green"] {
+  --lyo-swatch-tint: var(--lyo-semantic-green-bg);
+}
+
+.lyo-swatch[data-color="blue"] {
+  --lyo-swatch-tint: var(--lyo-semantic-blue-bg);
+}
+
+.lyo-swatch[data-color="purple"] {
+  --lyo-swatch-tint: var(--lyo-semantic-purple-bg);
+}
+
+.lyo-gutter {
+  position: absolute;
+  z-index: var(--lyo-z-gutter);
+  display: inline-flex;
+  gap: 0;
+  inline-size: var(--lyo-size-gutter);
+}
+
+.lyo-editor__block-menu {
+  position: absolute;
+  z-index: var(--lyo-z-popover);
+  display: flex;
+  flex-direction: column;
+  padding: var(--lyo-space-1);
+  min-inline-size: calc(var(--lyo-grid) * 28);
+}
+
+.lyo-editor__shell .lyo-editor__block-menu button {
+  border: 0;
+  padding: var(--lyo-space-1) var(--lyo-space-2);
+  background: transparent;
+  color: var(--lyo-fg-primary);
+  text-align: start;
+}
+
+.lyo-slash {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  min-inline-size: calc(var(--lyo-grid) * 38);
+  max-block-size: calc(var(--lyo-grid) * 65);
+  overflow: auto;
+  padding: var(--lyo-space-1);
+  border-radius: var(--lyo-radius-lg);
+  background: var(--lyo-surface-elevated);
+  box-shadow: var(--lyo-shadow-lg);
+  z-index: var(--lyo-z-popover);
+}
+
+.lyo-editor__shell .lyo-slash button {
+  display: flex;
+  align-items: center;
+  gap: var(--lyo-space-2);
+  border: 0;
+  padding: calc(var(--lyo-space-1) + var(--lyo-space-half)) var(--lyo-space-2);
+  background: transparent;
+  color: var(--lyo-fg-primary);
+  text-align: start;
+}
+
+.lyo-slash__group {
+  display: grid;
+  gap: var(--lyo-space-1);
+}
+
+.lyo-slash__group-label {
+  padding: var(--lyo-space-1) var(--lyo-space-2);
+  color: var(--lyo-fg-secondary);
+  font-size: var(--lyo-type-11);
+}
+
+.lyo-slash button[aria-current="true"] {
+  background: var(--lyo-surface-selected);
+}
+
+.lyo-slash button small {
+  margin-inline-start: auto;
+  color: var(--lyo-fg-secondary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lyo-editor .ProseMirror details[data-type="toggle"]::before {
+    transition: none;
+  }
+}
+
+.lyo-editor .ProseMirror .lyo-diagram-block {
   display: grid;
   gap: calc(var(--lyo-grid) * 2);
   margin-block: calc(var(--lyo-grid) * 3);
   padding: calc(var(--lyo-grid) * 3);
-  border: 1px solid var(--lyo-color-border);
-  border-radius: calc(var(--lyo-grid) * 2);
-  background: var(--lyo-color-sidebar);
+  border: 1px solid var(--lyo-border-default);
+  border-radius: var(--lyo-radius-md);
+  background: var(--lyo-surface-sidebar);
 }
+
 .lyo-diagram-block__controls,
 .lyo-diagram-block__panels {
   display: flex;
   flex-wrap: wrap;
   gap: calc(var(--lyo-grid) * 2);
 }
+
 .lyo-diagram-block [hidden] {
   display: none;
 }
+
 .lyo-diagram-block__controls select,
 .lyo-diagram-block__source,
 .lyo-diagram-block__preview {
   box-sizing: border-box;
-  background: var(--lyo-color-canvas);
-  color: var(--lyo-color-text);
-  border: 1px solid var(--lyo-color-border);
-  border-radius: var(--lyo-grid);
+  border: 1px solid var(--lyo-border-default);
+  border-radius: var(--lyo-radius-xs);
   padding: calc(var(--lyo-grid) * 2);
+  background: var(--lyo-field-bg);
+  color: var(--lyo-fg-primary);
   font: inherit;
 }
+
 .lyo-diagram-block__panels > * {
   flex: 1 1 calc(var(--lyo-grid) * 54);
 }
+
 .lyo-diagram-block__source {
   resize: vertical;
   min-block-size: calc(var(--lyo-grid) * 30);
   font:
-    var(--lyo-font-size-body) / var(--lyo-line-height-body) var(--lyo-font-code);
+    var(--lyo-weight-regular) var(--lyo-type-14) / var(--lyo-leading-14)
+    var(--lyo-font-code);
 }
+
 .lyo-diagram-block__preview {
-  overflow: auto;
   min-inline-size: 0;
+  overflow: auto;
 }
+
 .lyo-diagram-block__preview > svg {
   display: block;
   max-inline-size: 100%;
   block-size: auto;
   margin-inline: auto;
 }
+
 .lyo-diagram-block__error {
   color: var(--lyo-semantic-red-text);
   white-space: pre-wrap;

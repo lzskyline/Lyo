@@ -401,7 +401,7 @@
       "title": "飞书级所见即所得编辑器悬浮层与全块排版（选区 Pill、悬浮表格栏、单元格底色、左槽手柄、键盘 Slash 菜单与块卡片精修）",
       "phase": "P3",
       "spec": "docs/specs/017-editor-floating-ux.md",
-      "status": "todo",
+      "status": "done",
       "depends_on": ["F-016"],
       "acceptance": [
         "AC-017-01",
@@ -414,7 +414,15 @@
         "AC-017-08",
         "AC-017-09"
       ],
-      "evidence": null,
+      "evidence": {
+        "executor": "codex/icodeproxy/gpt-6.2-sol",
+        "commands": [
+          "just verify",
+          "node scripts/harness/check-specs.mjs --verify-ac F-017"
+        ],
+        "summary": "Zero-layout-shift floating editor architecture (floating.ts, blockHandle.ts, colors.ts, Icon.tsx); Selection Pill toolbar with shell-relative positioning, inline link input, and floating circular semantic color swatch popovers; compact single-row Floating Table Bar with real table-node anchoring, accurate header/background state detection, and 7-color td/th[data-background] CSS; left-gutter hover/focus '+' & grip block handles with Loro-synced moveBlockTransaction/setBlockSemanticColorTransaction/convertBlockTransaction; keyboard-navigable 4-group Slash/Mention menus with aria-activedescendant, H2/H3 commands, hidden unknown_block, and open-by-default Toggle fix; full token-backed Feishu block typography in editor.css (soft tint Callout cards with icon slot, custom 16px TaskList checkboxes, rounded CodeBlock cards with 11px language pill, rounded fixed-layout tables, 0.875em inline code, Page Mention pills, 15px/1.7 body); 113/113 Vitest + 65/65 Rust + 10/10 harness + Vite build passed",
+        "date": "2026-12-03"
+      },
       "notes": "源自 Claude Opus 5.5 (xhigh) UI/UX 美学重构蓝图第二阶段"
     },
     {

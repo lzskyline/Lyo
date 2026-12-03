@@ -1,15 +1,21 @@
 /** @vitest-environment jsdom */
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "../apps/lyo-app/node_modules/react";
 import { createRoot } from "../apps/lyo-app/node_modules/react-dom/client";
 import { EditorView } from "../packages/editor/node_modules/prosemirror-view";
 import {
   convertBlock,
+  convertBlockTransaction,
   deleteBlock,
   duplicateBlock,
   moveBlock,
+  moveBlockTransaction,
+  setBlockSemanticColorTransaction,
 } from "../packages/editor/src/blockActions";
+import { clamp, placeAbove, safeCoords } from "../packages/editor/src/floating";
 import {
   createLoroSession,
   EditorState,
@@ -44,6 +50,7 @@ import {
   executeSlashCommand,
   filterSlashMenu,
   type MenuTrigger,
+  visibleSlashMenu,
 } from "../packages/editor/src/slashMenu";
 
 // AC-005-01: schema coverage, constrained colors, unknown preservation, read-only contract.
@@ -691,5 +698,273 @@ describe("F-007 mounted LyoEditor", () => {
     act(() => checkbox?.click());
     expect(checkbox?.checked).toBe(true);
     expect(view.state.doc.lastChild?.firstChild?.attrs.checked).toBe(true);
+  });
+});
+
+describe("F-017 editor floating UX", () => {
+  it("AC-017-01 and AC-017-09 mount the pill and slash chrome without layout children", async () => {
+    const mounted = mountLyoEditor({ docId: "f017-pill" });
+    await hydrate();
+    const view = mounted.view();
+    act(() => typeText(view, "hello"));
+    act(() => select(view, 1, 6));
+    await hydrate();
+    const pill = mounted.host.querySelector<HTMLElement>(
+      '[role="toolbar"][aria-label="文本格式"]',
+    );
+    expect(pill).not.toBeNull();
+    expect(pill?.querySelectorAll("button").length).toBeGreaterThan(5);
+    const link = pill?.querySelector<HTMLButtonElement>(
+      'button[aria-label="链接"]',
+    );
+    expect(link).not.toBeNull();
+    act(() => link?.click());
+    expect(pill?.querySelector('input[aria-label="链接地址"]')).not.toBeNull();
+    act(() => {
+      const input = pill?.querySelector<HTMLInputElement>(
+        'input[aria-label="链接地址"]',
+      );
+      if (!input) return;
+      input.value = "lyo://page";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
+    });
+    expect(view.state.doc.textContent).toBe("hello");
+
+    act(() => {
+      view.dispatch(view.state.tr.insertText("/", 1, 6));
+    });
+    await hydrate();
+    const shell = mounted.host.querySelector(".lyo-editor__shell");
+    expect(shell?.querySelector(".lyo-slash")).not.toBeNull();
+    expect(shell?.querySelector("h2, ul, li")).toBeNull();
+  });
+
+  it("AC-017-01 positions selection pills with safe fallback geometry", () => {
+    const view = {
+      coordsAtPos: () => ({ top: 20, left: 30, right: 50, bottom: 40 }),
+    } as unknown as import("../packages/editor/node_modules/prosemirror-view").EditorView;
+    expect(safeCoords(view, 1)).toMatchObject({ top: 20, left: 30, width: 20 });
+    expect(
+      placeAbove(
+        { top: 20, left: 30, right: 50, bottom: 40, width: 20, height: 20 },
+        { width: 40, height: 20 },
+        { width: 200, height: 200 },
+        { width: 200, height: 200 },
+      ),
+    ).toEqual({ top: 48, left: 20 });
+    expect(clamp(400, 0, 200)).toBe(200);
+  });
+
+  it("AC-017-02 exposes a live table toolbar and applies a blue cell background", async () => {
+    const tableSnapshot = {
+      type: "doc",
+      content: [
+        {
+          type: "table",
+          content: [
+            {
+              type: "table_row",
+              content: [
+                { type: "table_header", content: [{ type: "paragraph" }] },
+                { type: "table_header", content: [{ type: "paragraph" }] },
+              ],
+            },
+            {
+              type: "table_row",
+              content: [
+                { type: "table_cell", content: [{ type: "paragraph" }] },
+                { type: "table_cell", content: [{ type: "paragraph" }] },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const mounted = mountLyoEditor({
+      docId: "f017-table",
+      initialSnapshot: tableSnapshot,
+    });
+    await hydrate();
+    const view = mounted.view();
+    const paragraph = mounted.host.querySelector("td p");
+    if (!paragraph) throw new Error("table cell paragraph missing");
+    select(view, view.posAtDOM(paragraph, 0));
+    await hydrate();
+
+    const toolbar = mounted.host.querySelector<HTMLElement>(
+      '[role="toolbar"][aria-label="表格操作"]',
+    );
+    expect(toolbar).not.toBeNull();
+    expect(
+      toolbar?.querySelector('button[aria-label="单元格背景"]'),
+    ).not.toBeNull();
+    expect(toolbar?.textContent).not.toMatch(
+      /\b(default|gray|red|orange|yellow|green|blue|purple)\b/,
+    );
+    expect(
+      toolbar
+        ?.querySelector('button[aria-label="切换标题行"]')
+        ?.getAttribute("aria-pressed"),
+    ).toBe("true");
+
+    act(() =>
+      toolbar
+        ?.querySelector<HTMLButtonElement>('button[aria-label="单元格背景"]')
+        ?.click(),
+    );
+    const blue = mounted.host.querySelector<HTMLButtonElement>(
+      '[role="dialog"][aria-label="单元格背景"] .lyo-swatch[data-color="blue"]',
+    );
+    expect(blue).not.toBeNull();
+    act(() => blue?.click());
+    expect(
+      view.state.doc.firstChild?.child(1).firstChild?.attrs.background,
+    ).toBe("blue");
+  });
+
+  it("AC-017-03 mounts the block gutter on the editor shell", async () => {
+    vi.spyOn(EditorView.prototype, "coordsAtPos").mockReturnValue({
+      top: 20,
+      left: 0,
+      right: 10,
+      bottom: 40,
+    } as DOMRect);
+    const mounted = mountLyoEditor({ docId: "f017-gutter" });
+    await hydrate();
+    const paragraph = mounted.host.querySelector(".ProseMirror > p");
+    act(() =>
+      paragraph?.dispatchEvent(
+        new MouseEvent("pointermove", { bubbles: true }),
+      ),
+    );
+    expect(
+      mounted.host.querySelector(".lyo-editor__shell .lyo-gutter"),
+    ).not.toBeNull();
+    expect(mounted.host.querySelector('[aria-label="插入块"]')).not.toBeNull();
+    expect(mounted.host.querySelector('[aria-label="块操作"]')).not.toBeNull();
+  });
+
+  it("AC-017-04 navigates slash and mention menus and preserves the legacy plugin contract", async () => {
+    expect(visibleSlashMenu("").every((item) => !item.hidden)).toBe(true);
+    expect(filterSlashMenu("bt")[0]?.label).toBe("标题");
+
+    const slash = mountLyoEditor({ docId: "f017-slash" });
+    await hydrate();
+    const slashView = slash.view();
+    act(() => typeText(slashView, "/"));
+    await hydrate();
+    const firstActive = slashView.dom.getAttribute("aria-activedescendant");
+    expect(firstActive).toBeTruthy();
+    act(() => press(slashView, "ArrowDown"));
+    await hydrate();
+    const secondActive = slashView.dom.getAttribute("aria-activedescendant");
+    expect(secondActive).toBeTruthy();
+    expect(secondActive).not.toBe(firstActive);
+    act(() => press(slashView, "Enter"));
+    expect(slashView.state.doc.firstChild?.type.name).toBe("heading");
+
+    const legacy = mountView(paragraphs(""));
+    typeText(legacy, "/");
+    expect(press(legacy, "ArrowDown").defaultPrevented).toBe(false);
+
+    const mention = mountLyoEditor({
+      docId: "f017-mention",
+      onQueryPages: () => [
+        { pageId: "page-1", label: "第一页" },
+        { pageId: "page-2", label: "第二页" },
+      ],
+    });
+    await hydrate();
+    const mentionView = mention.view();
+    act(() => typeText(mentionView, "@"));
+    await hydrate();
+    expect(mention.host.querySelectorAll('[role="menuitem"]')).toHaveLength(2);
+    act(() => press(mentionView, "ArrowDown"));
+    act(() => press(mentionView, "Enter"));
+    expect(mentionView.state.doc.textContent).toContain("第二页");
+  });
+
+  it("AC-017-05 keeps grouped slash commands ordered and hides unknown blocks", () => {
+    const headings = visibleSlashMenu("bt").filter(
+      (item) => item.type === "heading",
+    );
+    expect(headings.map((item) => item.level)).toEqual([1, 2, 3]);
+    expect(
+      visibleSlashMenu("").some((item) => item.type === "unknown_block"),
+    ).toBe(false);
+  });
+
+  it("AC-017-06 inserts toggles open by default", () => {
+    let state = EditorState.create({
+      schema: editorSchema,
+      doc: paragraphs(""),
+    });
+    expect(
+      executeSlashCommand(
+        state,
+        (transaction) => {
+          state = state.apply(transaction);
+        },
+        "toggle",
+      ),
+    ).toBe(true);
+    expect(state.doc.firstChild?.type.name).toBe("toggle");
+    expect(state.doc.firstChild?.attrs.open).toBe(true);
+  });
+
+  it("AC-017-07 keeps block chrome and semantic styles token-backed", async () => {
+    const mounted = mountLyoEditor({ docId: "f017-tokens" });
+    await hydrate();
+    expect(mounted.host.querySelector(".lyo-editor")).not.toBeNull();
+    expect(mounted.host.querySelector(".ProseMirror")).not.toBeNull();
+    const css = readFileSync(
+      resolve(process.cwd(), "packages/editor/src/editor.css"),
+      "utf8",
+    );
+    expect(css).toContain('[data-text-color="blue"]');
+    expect(css).toContain('[data-bg-color="blue"]');
+    expect(css).toContain('[data-background="blue"]');
+    expect(css).toContain("--lyo-tint-blue");
+    expect(css).toContain("appearance: none");
+    expect(css).toContain("grid-template-columns: 16px");
+    expect(css).toContain("pre:not([data-type])");
+    expect(css).toContain("var(--lyo-type-11)");
+    expect(css).toContain("blockquote");
+  });
+
+  it("AC-017-08 applies block transactions for move, color, and conversion", () => {
+    const state = EditorState.create({
+      schema: editorSchema,
+      doc: parseMarkdown("第一\n\n第二"),
+    });
+    const moved = moveBlockTransaction(state, 0, 1);
+    expect(moved).not.toBeNull();
+    if (!moved) throw new Error("move transaction missing");
+    expect(state.apply(moved).doc.firstChild?.textContent).toBe("第二");
+    const colored = setBlockSemanticColorTransaction(state, 0, "blue");
+    expect(colored).not.toBeNull();
+    if (!colored) throw new Error("color transaction missing");
+    expect(
+      state.apply(colored).doc.firstChild?.firstChild?.marks[0].attrs.color,
+    ).toBe("blue");
+    const converted = convertBlockTransaction(state, 0, "heading", {
+      level: 2,
+    });
+    expect(converted).not.toBeNull();
+    if (!converted) throw new Error("convert transaction missing");
+    expect(state.apply(converted).doc.firstChild?.attrs.level).toBe(2);
+  });
+
+  it("AC-017-09 keeps floating chrome free of forbidden layout elements", async () => {
+    const mounted = mountLyoEditor({ docId: "f017-dom" });
+    await hydrate();
+    expect(
+      mounted.host.querySelector(
+        ".lyo-editor__shell h2, .lyo-editor__shell ul, .lyo-editor__shell li",
+      ),
+    ).toBeNull();
   });
 });
