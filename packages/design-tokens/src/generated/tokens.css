@@ -148,6 +148,8 @@
   --lyo-z-popover: 50;
   --lyo-z-toast: 60;
   --lyo-z-tooltip: 70;
+  --lyo-brand-from: #6A85FF;
+  --lyo-brand-to: #3A4FE0;
   --lyo-size-titlebar: 44px;
   --lyo-size-sidebar: 256px;
   --lyo-size-rail: 240px;
@@ -165,6 +167,11 @@
   --lyo-size-dialog-lg: 680px;
   --lyo-size-drawer: 420px;
   --lyo-size-palette: 600px;
+  --lyo-size-menu: 220px;
+  --lyo-size-menu-wide: 248px;
+  --lyo-size-menu-max-h: 360px;
+  --lyo-size-doc-tail: 240px;
+  --lyo-size-titlebar-inset: 80px;
 }
 [data-theme="dark"] {
   --lyo-semantic-default-text: #FFFFFF;

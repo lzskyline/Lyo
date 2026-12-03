@@ -450,6 +450,67 @@
         "date": "2026-12-03"
       },
       "notes": "源自 Claude Opus 5.5 (xhigh) UI/UX 美学重构蓝图第三阶段（全部 UI 重构闭环完成）"
+    },
+    {
+      "id": "F-019",
+      "title": "原生桌面外壳、导航重构、焦点环治理与品牌应用图标（Phase A）",
+      "phase": "P3",
+      "spec": "docs/specs/019-shell-nav-icon-polish.md",
+      "status": "done",
+      "depends_on": ["F-018"],
+      "acceptance": [
+        "AC-019-01",
+        "AC-019-02",
+        "AC-019-03",
+        "AC-019-04",
+        "AC-019-05",
+        "AC-019-06"
+      ],
+      "evidence": {
+        "executor": "codex/icodeproxy/gpt-6.2-sol",
+        "commands": [
+          "node scripts/gen-app-icon.mjs",
+          "node packages/design-tokens/scripts/generate.mjs --check",
+          "just verify",
+          "node scripts/harness/check-specs.mjs --verify-ac F-019"
+        ],
+        "summary": "macOS Overlay titlebar with trafficLightPosition + drag regions & allow-start-dragging capability; brand tokens + new 1024/128/32 Squircle App icon from lyo-icon.svg via gen-app-icon.mjs + inline BrandMark; pointer/keyboard focusModality governance eliminating mouse-click blue rings & native desktop chrome cursor/user-select polish; removed broken page-icon editor & all '知识库' copy; single-layer tree hover with 4px leaf alignment dots & collapsible >3-level breadcrumbs; HomeView replacing duplicate sidebar recent list; streamlined topbar ([history][rail][more] with appearance/full-width/transfer menu), noise-free statusbar ('仅本地保存' when unconfigured, zero repeated '尚无记录'), 32px page title & auto-hiding 6px scrollbars; 129/129 Vitest + 65/65 Rust + 5 fuzz + 10/10 harness + Vite build passed",
+        "date": "2026-12-03"
+      },
+      "notes": "源自用户实机 12 项反馈 + Claude Opus 5.5 最终定稿方案 Phase A"
+    },
+    {
+      "id": "F-020",
+      "title": "编辑器浮层重做、底部点击区、代码块离线高亮与融合风格图表块（Phase B）",
+      "phase": "P3",
+      "spec": "docs/specs/020-editor-menus-code-diagrams.md",
+      "status": "in_progress",
+      "depends_on": ["F-019"],
+      "acceptance": [
+        "AC-020-01",
+        "AC-020-02",
+        "AC-020-03",
+        "AC-020-04",
+        "AC-020-05"
+      ],
+      "evidence": null,
+      "notes": "源自用户实机 12 项反馈 + Claude Opus 5.5 最终定稿方案 Phase B（ADR-0013）"
+    },
+    {
+      "id": "F-021",
+      "title": "附件块全栈落地（本地 CAS 读写、系统打开/下载与交互式卡片）（Phase C）",
+      "phase": "P3",
+      "spec": "docs/specs/021-attachments-fullstack.md",
+      "status": "todo",
+      "depends_on": ["F-020"],
+      "acceptance": [
+        "AC-021-01",
+        "AC-021-02",
+        "AC-021-03",
+        "AC-021-04"
+      ],
+      "evidence": null,
+      "notes": "源自用户实机 12 项反馈 + Claude Opus 5.5 最终定稿方案 Phase C（v1 单文件上限 50MB）"
     }
   ],
   "backlog": [
@@ -482,6 +543,11 @@
       "id": "B-6",
       "title": "修复 blockActions.moveBlock(i, i+1) 因 adjusted = toIndex - 1 导致下移无操作的历史行为",
       "area": "packages/editor/src/blockActions.ts"
+    },
+    {
+      "id": "B-7",
+      "title": "附件分块流式上传（突破 v1 单文件 50MB 上限）",
+      "area": "apps/lyo-app/src-tauri/src/lib.rs"
     }
   ]
 }

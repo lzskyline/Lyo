@@ -1,6 +1,20 @@
 export type IconDef = string | { d: string; fill: true };
 
 const stroke = {
+  home: "M2.5 7l5.5-4.5L13.5 7v6h-4V9h-3v4h-4z",
+  star: "M8 2.5l1.7 3.6 4 .5-2.9 2.8.7 4-3.5-1.9-3.5 1.9.7-4-2.9-2.8 4-.5z",
+  convert: "M3 5h10 M10 2l3 3-3 3 M13 11H3 M6 8l-3 3 3 3",
+  palette:
+    "M8 2.5a5.5 5.5 0 1 0 0 11h1a1 1 0 0 0 .8-1.6 1.2 1.2 0 0 1 1-1.9h.8a2 2 0 0 0 2-2A5.5 5.5 0 0 0 8 2.5Z M5 7h.01 M7.5 5h.01 M10.5 6h.01",
+  duplicate: "M5.5 5.5h7.5V13H5.5z M3 10V3h7 M9.25 7.5V11 M7.5 9.25H11",
+  paperclip:
+    "M6 8l3.5-3.5a1.5 1.5 0 0 1 2.1 2.1l-5 5a2.6 2.6 0 0 1-3.7-3.7l5-5",
+  "open-external": "M9 3h4v4 M13 3L7 9 M7 4H3v9h9V9",
+  download: "M8 2.5v8 M5 7.5l3 3 3-3 M3 12v1.5h10V12",
+  replace: "M3 3h6v5H3z M7 10v3h6V8h-2 M11 3l2 2-2 2 M13 5h-2",
+  eye: "M2 8s2.2-4.5 6-4.5S14 8 14 8s-2.2 4.5-6 4.5S2 8 2 8Z M8 6.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3",
+  columns: "M3 3h10v10H3z M8 3v10",
+  finder: "M3 3h10v10H3z M6 5v1 M10 5v1 M9 3L7 8h2v5 M5 9c1.5 1.4 4.5 1.4 6 0",
   "sidebar-left": "M3 3h10v10H3z M6 3v10",
   "sidebar-right": "M3 3h10v10H3z M10 3v10",
   search: "M7 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8 M10 10l3 3",

@@ -17,14 +17,10 @@ export function Icon({
   className?: string;
   filled?: boolean;
 }) {
-  const definition = iconPaths[name] as unknown as IconDef;
-  const d =
-    typeof definition === "string"
-      ? definition
-      : (definition as { d: string }).d;
+  const definition = iconPaths[name] as IconDef;
+  const d = typeof definition === "string" ? definition : definition.d;
   const isFilled =
-    filled ||
-    (typeof definition !== "string" && (definition as { fill: true }).fill);
+    filled || (typeof definition !== "string" && definition.fill);
   return (
     <svg
       className={className ? `lyo-icon ${className}` : "lyo-icon"}

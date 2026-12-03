@@ -27,6 +27,7 @@ const read = (file: string) => readFileSync(join(root, file), "utf8");
 const spec = read("docs/specs/016-ui-foundation-shell.md");
 const uiSource = read("packages/ui/src/index.tsx");
 const css = read("packages/ui/src/ui.css");
+const homeSource = read("packages/ui/src/HomeView.tsx");
 const editorCss = read("packages/editor/src/editor.css");
 const iconsSource = read("packages/design-tokens/src/icons.ts");
 
@@ -180,10 +181,13 @@ const workspaceEntry = (async () => {
   return `data:text/javascript;base64,${Buffer.from(chunk.code).toString("base64")}`;
 })();
 
-async function renderWorkspace() {
+async function renderWorkspace(
+  seed?: (bridge: InMemoryHostBridge) => Promise<void>,
+) {
   const bridge = new InMemoryHostBridge(() => createLoroSession().doc);
   const page = await bridge.createPage(null, "测试页面");
   const child = await bridge.createPage(page, "子页面");
+  await seed?.(bridge);
   const { window } = new JSDOM("<!doctype html><body></body>");
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: vi.fn() });
   vi.stubGlobal("window", window);
@@ -222,7 +226,28 @@ async function renderWorkspace() {
     );
   });
   await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
-  return { bridge, child, host, root, window };
+  const select = <T extends HTMLElement = HTMLElement>(selector: string) => {
+    const found = host.querySelector<T>(selector);
+    if (!found) throw new Error(`Missing ${selector}`);
+    return found;
+  };
+  const click = (element: HTMLElement) => act(async () => element.click());
+  const key = (
+    element: EventTarget,
+    key: string,
+    options?: KeyboardEventInit,
+  ) =>
+    act(async () => {
+      element.dispatchEvent(
+        new window.KeyboardEvent("keydown", {
+          ...options,
+          key,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+  return { bridge, page, child, host, root, window, select, click, key };
 }
 
 afterEach(() => {
@@ -304,7 +329,7 @@ describe("F-016 UI foundation", () => {
     const title = css.match(/^\.lyo-workspace \.lyo-title \{([^}]*)\}/m)?.[1];
     expect(title).toContain("background: transparent;");
     expect(title).toContain("border-color: transparent;");
-    expect(title).toContain("var(--lyo-weight-bold) var(--lyo-type-28)");
+    expect(title).toContain("var(--lyo-weight-bold) var(--lyo-type-32)");
   });
 
   it("renders the full device ID in its own truncatable element beside copy", async () => {
@@ -344,22 +369,9 @@ describe("F-016 UI foundation", () => {
     expect(css).toContain("--lyo-shell-depth");
     expect(uiSource).toContain('style={{ "--lyo-shell-depth": depth }');
     expect(uiSource).toContain('className="lyo-layer"');
-    expect(uiSource).toContain('className="lyo-popover lyo-page-actions"');
-    expect(uiSource).toContain("aria-label={");
-    expect(uiSource).toContain('"页面操作"');
-    for (const label of [
-      "新建子页面",
-      "重命名",
-      "置顶收藏",
-      "更换图标…",
-      "移动到…",
-      "移入回收站",
-    ])
-      expect(uiSource).toContain(label);
-    expect(css).toContain(
-      ".lyo-tree-row:is(:hover, :focus-within) .lyo-tree-add",
-    );
-    expect(css).toContain('.lyo-tree-menu[aria-expanded="true"]');
+    expect(css).toMatch(/\.lyo-popover \{[^}]*position: fixed;/);
+    expect(css).toContain("var(--lyo-size-menu)");
+    expect(css).toContain('.lyo-tree-row:is(:hover, [data-menu-open="true"])');
   });
 
   it("AC-016-04 opens the tree popover in the layer and restores focus", async () => {
@@ -373,7 +385,7 @@ describe("F-016 UI foundation", () => {
       const menu = rendered.host.querySelector('.lyo-popover[role="menu"]');
       expect(menu).not.toBeNull();
       expect(menu?.closest("ul.lyo-tree")).toBeNull();
-      expect(menu?.querySelectorAll('[role="menuitem"]')).toHaveLength(6);
+      expect(menu?.querySelectorAll('[role="menuitem"]')).toHaveLength(5);
       expect(menu?.querySelector('[role="separator"]')).not.toBeNull();
       const first = menu?.querySelector<HTMLButtonElement>('[role="menuitem"]');
       first?.focus();
@@ -400,100 +412,89 @@ describe("F-016 UI foundation", () => {
     }
   });
 
-  it("AC-016-05 provides a keyboard reachable three-state theme radiogroup", () => {
-    expect(uiSource).toContain('role="radiogroup" aria-label="主题"');
-    expect(uiSource).toContain('role="radio"');
-    expect(uiSource).toContain('event.key === "ArrowRight"');
-    expect(uiSource).toContain('event.key === "ArrowLeft"');
-    expect(uiSource).toContain('event.key === "Home"');
-    expect(uiSource).toContain('event.key === "End"');
-    expect(uiSource).toContain("data-theme=");
-    expect(uiSource).not.toMatch(/<select[^>]*aria-label="主题"/);
-  });
-
-  it("AC-016-05 updates the theme through radio clicks and keyboard movement", async () => {
-    const rendered = await renderWorkspace();
+  it("AC-016-05 updates all three appearance settings with mouse and keyboard", async () => {
+    const ui = await renderWorkspace();
     try {
-      const dark = rendered.host.querySelector<HTMLButtonElement>(
-        'button[role="radio"][aria-label="深色"]',
-      );
-      expect(dark).not.toBeNull();
-      await act(async () => dark?.click());
-      expect(
-        rendered.host
-          .querySelector("main.lyo-workspace")
-          ?.getAttribute("data-theme"),
-      ).toBe("dark");
-      const system = rendered.host.querySelector<HTMLButtonElement>(
-        'button[role="radio"][aria-label="跟随系统"]',
-      );
-      system?.focus();
-      await act(async () =>
-        system?.dispatchEvent(
-          new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
+      const trigger = ui.select('button[aria-label="更多操作"]');
+      const workspace = ui.select("main.lyo-workspace");
+      await ui.click(trigger);
+      const appearance = ui.select('[role="menuitem"][aria-haspopup="menu"]');
+      await ui.key(appearance, "ArrowRight");
+      const choices = [
+        ...ui.host.querySelectorAll<HTMLButtonElement>(
+          '[role="menu"][aria-label="外观"] [role="menuitemradio"]',
         ),
+      ];
+      expect(choices.map((item) => item.textContent?.trim())).toEqual([
+        "跟随系统",
+        "浅色",
+        "深色",
+      ]);
+      expect(choices.map((item) => item.getAttribute("aria-checked"))).toEqual([
+        "true",
+        "false",
+        "false",
+      ]);
+      expect(document.activeElement).toBe(choices[0]);
+      await ui.key(ui.select('[role="menuitemradio"]'), "ArrowLeft");
+      expect(document.activeElement).toBe(appearance);
+      expect(appearance.getAttribute("aria-expanded")).toBe("false");
+      await ui.key(appearance, "ArrowRight");
+      await ui.key(ui.select('[role="menuitemradio"]'), "End");
+      expect(document.activeElement?.textContent).toBe("深色");
+      await ui.click(ui.select('[role="menuitemradio"]:last-child'));
+      expect(workspace.dataset.theme).toBe("dark");
+      expect(document.activeElement).toBe(trigger);
+      await ui.click(trigger);
+      await ui.click(ui.select('[role="menuitem"][aria-haspopup="menu"]'));
+      const dark = ui.select('[role="menuitemradio"][aria-checked="true"]');
+      expect(dark.textContent).toBe("深色");
+      await ui.key(dark, "ArrowUp");
+      expect(document.activeElement).toBe(
+        ui.host.querySelectorAll('[role="menuitemradio"]')[1],
       );
-      expect(
-        rendered.host
-          .querySelector<HTMLButtonElement>(
-            'button[role="radio"][aria-label="浅色"]',
-          )
-          ?.getAttribute("aria-checked"),
-      ).toBe("true");
-      await act(async () =>
-        rendered.window.document.activeElement?.dispatchEvent(
-          new KeyboardEvent("keydown", { key: "End", bubbles: true }),
-        ),
-      );
-      expect(
-        rendered.host
-          .querySelector("main.lyo-workspace")
-          ?.getAttribute("data-theme"),
-      ).toBe("dark");
+      await ui.click(ui.select('[role="menuitemradio"]:nth-child(2)'));
+      expect(workspace.dataset.theme).toBe("light");
+      await ui.click(trigger);
+      await ui.click(ui.select('[role="menuitem"][aria-haspopup="menu"]'));
+      await ui.click(ui.select('[role="menuitemradio"]'));
+      expect(workspace.dataset.theme).toBe("light");
     } finally {
-      await act(async () => rendered.root.unmount());
-      rendered.window.close();
+      await act(async () => ui.root.unmount());
+      ui.window.close();
     }
   });
 
-  it("AC-016-06 renders sync states, health indicators, and timestamp labels", () => {
-    expect(uiSource).toContain('? "error"');
-    expect(uiSource).toContain('? "pending"');
-    expect(uiSource).toContain('? "synced"');
-    expect(uiSource).toContain('className="lyo-sync-pill"');
-    expect(uiSource).toContain(
-      'data-healthy={status?.vps_healthy ? "true" : "false"}',
-    );
-    expect(uiSource).toContain(
-      'data-healthy={status?.koofr_healthy ? "true" : "false"}',
-    );
-    expect(uiSource).toContain("同步 {clock(status?.last_sync_at)}");
-    expect(uiSource).toContain("快照 {clock(status?.last_snapshot_at)}");
-    expect(uiSource).toContain("备份 {clock(status?.last_backup_at)}");
-  });
-
-  it("AC-016-06 renders sync, health, and backup status content", async () => {
-    const rendered = await renderWorkspace();
+  it("AC-016-06 shows current sync and the latest backup event and opens details", async () => {
+    const ui = await renderWorkspace(async (bridge) => {
+      await bridge.pairVps("https://sync.lyo.local", "code", "Mac");
+      await bridge.createLocalSnapshot();
+      await bridge.uploadSnapshotToKoofr({
+        username: "user",
+        password: "pass",
+      });
+    });
     try {
-      expect(rendered.host.querySelector(".lyo-sync-pill")).not.toBeNull();
-      expect(rendered.host.querySelector(".lyo-health")?.textContent).toContain(
-        "VPS",
+      const pill = ui.select(".lyo-sync-pill");
+      expect(pill.dataset.state).toBe("pending");
+      expect(pill.textContent).toMatch(/\d+ 项待同步/);
+      expect(ui.select(".lyo-status__times").textContent).toMatch(
+        /^已备份 · 今天 /,
       );
-      expect(rendered.host.querySelector(".lyo-health")?.textContent).toContain(
-        "Koofr",
-      );
-      expect(rendered.host.textContent).toContain("同步");
-      expect(rendered.host.textContent).toContain("快照");
-      expect(rendered.host.textContent).toContain("备份");
+      await ui.click(pill);
+      const details = ui.select("dialog[open] .lyo-status-details");
+      for (const label of ["最后同步", "本地快照", "Koofr 备份", "VPS"]) {
+        expect(details.textContent).toContain(label);
+      }
     } finally {
-      await act(async () => rendered.root.unmount());
-      rendered.window.close();
+      await act(async () => ui.root.unmount());
+      ui.window.close();
     }
   });
 
   it("AC-016-07 applies fine scrolling and reduced-motion fallbacks", () => {
     expect(css).toContain(".lyo-scroll");
-    expect(css).toContain("scrollbar-width: thin");
+    expect(css).toContain("background-clip: content-box");
     expect(css).toContain("::-webkit-scrollbar");
     expect(css).toContain("@media (prefers-reduced-motion: reduce)");
     expect(css).toContain("animation-duration: 0ms !important");
@@ -518,5 +519,353 @@ describe("F-016 UI foundation", () => {
       "AC-016-08",
     ])
       expect(spec).toContain(id);
+  });
+});
+
+describe("F-019 native shell", () => {
+  it("AC-019-01 renders the offline brand and generates non-solid PNGs at all three sizes", async () => {
+    const { Resvg } = await import("@resvg/resvg-js");
+    const base = "apps/lyo-app/src-tauri/icons";
+    const svg = read(`${base}/source/lyo-icon.svg`);
+    expect(tokens["brand-from"]).toBe("#6A85FF");
+    expect(tokens["brand-to"]).toBe("#3A4FE0");
+    expect(tokens["size-menu"]).toBe("220px");
+    expect(tokens["size-menu-wide"]).toBe("248px");
+    expect(tokens["size-menu-max-h"]).toBe("360px");
+    expect(tokens["size-doc-tail"]).toBe("240px");
+    expect(tokens["size-titlebar-inset"]).toBe("80px");
+    for (const name of [
+      "home",
+      "clock",
+      "star",
+      "convert",
+      "palette",
+      "link",
+      "duplicate",
+      "arrow-up",
+      "arrow-down",
+      "wrap",
+      "paperclip",
+      "open-external",
+      "download",
+      "replace",
+      "eye",
+      "columns",
+      "code",
+      "finder",
+    ] as const)
+      expect(iconMarkup(name)).toContain('stroke-width="1.5"');
+    for (const [file, size] of [
+      ["icon.png", 1024],
+      ["128x128.png", 128],
+      ["32x32.png", 32],
+    ] as const) {
+      const rendered = new Resvg(svg, {
+        fitTo: { mode: "width", value: size },
+      }).render();
+      const png = readFileSync(join(root, base, file));
+      expect(png.readUInt32BE(16)).toBe(size);
+      expect(png.readUInt32BE(20)).toBe(size);
+      const pixels = rendered.pixels;
+      const sample = (x: number, y: number) => {
+        const offset = (y * size + x) * 4;
+        return pixels.subarray(offset, offset + 4).toString("hex");
+      };
+      expect(
+        new Set([
+          sample(0, 0),
+          sample(size / 4, size / 2),
+          sample(size / 2, size / 2),
+        ]).size,
+      ).toBe(3);
+      expect(png.equals(rendered.asPng())).toBe(true);
+    }
+    const ui = await renderWorkspace();
+    try {
+      const brand = ui.select(".lyo-left__head");
+      expect(brand.textContent).toBe("Lyo");
+      expect(brand.querySelector("svg")?.getAttribute("viewBox")).toBe(
+        "0 0 20 20",
+      );
+      expect(
+        brand.querySelectorAll("stop")[0]?.getAttribute("style"),
+      ).toContain("var(--lyo-brand-from)");
+      expect(
+        brand.querySelectorAll("stop")[1]?.getAttribute("style"),
+      ).toContain("var(--lyo-brand-to)");
+    } finally {
+      await act(async () => ui.root.unmount());
+      ui.window.close();
+    }
+  });
+
+  it("AC-019-02 keeps pointer focus quiet and changes modality on unmodified navigation keys", async () => {
+    const ui = await renderWorkspace();
+    try {
+      const { document } = ui.window;
+      const mode = () => document.documentElement.dataset.focusModality;
+      expect(mode()).toBe("pointer");
+      await ui.click(ui.select(".lyo-nav-label"));
+      expect(document.activeElement).not.toBe(ui.select("#lyo-title"));
+      await ui.key(ui.select("#lyo-title"), "End", { metaKey: true });
+      await ui.key(ui.select("#lyo-title"), "ArrowLeft", { ctrlKey: true });
+      expect(mode()).toBe("pointer");
+      await ui.click(ui.select(".lyo-sync-pill"));
+      const tab = ui.select('dialog[open] [role="tab"]');
+      expect(document.activeElement).toBe(tab);
+      expect(mode()).toBe("pointer");
+      await ui.key(tab, "ArrowLeft");
+      expect(document.activeElement?.textContent).toBe("Koofr 容灾备份");
+      expect(mode()).toBe("keyboard");
+      await act(async () =>
+        tab.dispatchEvent(
+          new ui.window.MouseEvent("pointerdown", { bubbles: true }),
+        ),
+      );
+      expect(mode()).toBe("pointer");
+      await ui.key(tab, "Tab");
+      expect(mode()).toBe("keyboard");
+      expect(css).toMatch(
+        /\[data-focus-modality="keyboard"\] \.lyo-workspace :focus-visible\s*\{[^}]*outline: 2px solid var\(--lyo-accent-ring\)/,
+      );
+      expect(css).toMatch(
+        /\.lyo-title,[\s\S]*?\[role="tabpanel"\][\s\S]*?\):focus-visible\s*\{\s*outline: none/,
+      );
+      expect(css).toContain("box-shadow: inset 0 -2px 0 var(--lyo-accent)");
+    } finally {
+      await act(async () => ui.root.unmount());
+      await ui.key(ui.window.document, "Tab");
+      expect(
+        ui.window.document.documentElement.dataset.focusModality,
+      ).toBeUndefined();
+      ui.window.close();
+    }
+  });
+
+  it("AC-019-03 aligns leaf markers and keeps the reduced tree menu actionable", async () => {
+    const ui = await renderWorkspace(async (bridge) => {
+      const child = (await bridge.listPages()).find((page) => page.parent_id);
+      if (!child) throw new Error("Missing child page");
+      await bridge.setPageIcon(child.doc_id, "◆");
+      await bridge.renamePage(child.doc_id, "未命名页面");
+    });
+    try {
+      const leaf = ui.select(".lyo-tree-row:has([data-leaf])");
+      expect(
+        leaf.querySelector("[data-leaf] + .lyo-nav-label [data-untitled]")
+          ?.textContent,
+      ).toBe("未命名页面");
+      expect(leaf.querySelector(".lyo-page-icon")?.textContent).toBe("◆");
+      expect(css).toMatch(
+        /\.lyo-disclosure-spacer\[data-leaf\]::before\s*\{[^}]*var\(--lyo-fg-disabled\)/,
+      );
+      expect(css).toMatch(
+        /\.lyo-tree-row\s+:is\(\.lyo-nav-label, \.lyo-tree-disclosure\):enabled:hover\s*\{\s*background: transparent/,
+      );
+      expect(css).not.toContain(".lyo-tree-row:focus-within");
+      const trigger = ui.select<HTMLButtonElement>(
+        ".lyo-tree-row:has([data-leaf]) .lyo-tree-menu",
+      );
+      await ui.click(trigger);
+      const commands = [
+        ...ui.select('[role="menu"]').querySelectorAll("button"),
+      ];
+      expect(commands.map((item) => item.textContent?.trim())).toEqual([
+        "新建子页面",
+        "置顶收藏",
+        "重命名",
+        "移动到…",
+        "移入回收站",
+      ]);
+      expect(commands[4]?.dataset.tone).toBe("danger");
+      await ui.click(ui.select('[role="menu"] button:nth-of-type(4)'));
+      expect(ui.select('select[aria-label="移动到"] option').textContent).toBe(
+        "顶层（我的页面）",
+      );
+      await ui.key(ui.select(".lyo-page-actions"), "Escape");
+      expect(document.activeElement).toBe(trigger);
+    } finally {
+      await act(async () => ui.root.unmount());
+      ui.window.close();
+    }
+  });
+
+  it("AC-019-04 restores the last page, folds a deep path, and opens a hidden ancestor", async () => {
+    const ui = await renderWorkspace(async (bridge) => {
+      let parent: string | null = null;
+      for (const title of ["项目", "规划", "年度", "季度", "本周"]) {
+        parent = await bridge.createPage(parent, title);
+      }
+      if (parent) await bridge.recordPageOpened(parent);
+      const [other] = await bridge.listPages();
+      if (other)
+        await bridge.saveFirstPaintCache({
+          doc_id: other.doc_id,
+          html: "<p>旧的缓存</p>",
+        });
+    });
+    try {
+      const crumb = ui.select(".lyo-breadcrumbs");
+      expect(crumb.textContent).toBe("项目…季度本周");
+      expect(crumb.querySelector('[aria-current="page"]')?.tagName).toBe(
+        "SPAN",
+      );
+      await ui.click(ui.select('button[aria-label="显示隐藏的祖先页面"]'));
+      const hidden = ui.select('[role="menu"][aria-label="祖先页面"]');
+      expect(hidden.textContent).toBe("规划年度");
+      await ui.key(hidden, "End");
+      expect(document.activeElement?.textContent).toBe("年度");
+      await ui.click(ui.select('[aria-label="祖先页面"] button:last-child'));
+      expect(crumb.textContent).toBe("项目规划年度");
+      await ui.click(ui.select(".lyo-home-entry"));
+      expect(crumb.textContent).toBe("主页");
+      await ui.click(ui.select(".lyo-trash-button"));
+      expect(crumb.textContent).toBe("回收站");
+      expect(uiSource).not.toContain("知识库");
+      expect(homeSource).not.toContain("知识库");
+    } finally {
+      await act(async () => ui.root.unmount());
+      ui.window.close();
+    }
+  });
+
+  it("AC-019-05 starts at Home without a prior page and supports shortcuts, tabs, and row actions", async () => {
+    const ui = await renderWorkspace();
+    try {
+      const sidebar = ui.select(".lyo-left");
+      expect(sidebar.textContent).not.toContain("最近访问");
+      expect(
+        [...sidebar.querySelectorAll("h2")].map(
+          (heading) => heading.textContent,
+        ),
+      ).toEqual(["我的页面"]);
+      expect(ui.select(".lyo-home-entry").getAttribute("aria-current")).toBe(
+        "page",
+      );
+      expect(ui.select(".lyo-home h1").textContent).toBe("主页");
+      expect(ui.select(".lyo-home .lyo-overlay-empty").textContent).toContain(
+        "暂无最近访问",
+      );
+      expect(ui.select(".lyo-home-card kbd").textContent).toBe("⌘N");
+      await ui.click(ui.select(".lyo-home-card:last-child"));
+      expect(ui.select("dialog[open] h2").textContent).toBe("导入与导出");
+      await ui.key(ui.select("dialog[open]"), "Escape");
+      await ui.key(ui.window.document, "n", { metaKey: true });
+      const created = ui.select("[data-page]").dataset.page;
+      expect(document.activeElement).toBe(ui.select("#lyo-title"));
+      expect(await ui.bridge.getDocumentMeta(created ?? "")).toMatchObject({
+        title: "未命名页面",
+      });
+      await ui.click(ui.select(".lyo-home-entry"));
+      expect(ui.select(".lyo-home-row").textContent).toContain("刚刚");
+      await ui.click(ui.select(".lyo-home-menu"));
+      const menu = ui.select('[role="menu"]');
+      expect(
+        [...menu.querySelectorAll("button")].map((item) =>
+          item.textContent?.trim(),
+        ),
+      ).toEqual(["打开", "置顶收藏", "移入回收站"]);
+      await ui.click(ui.select('[role="menu"] button:nth-of-type(2)'));
+      expect(
+        [...sidebar.querySelectorAll("h2")].map(
+          (heading) => heading.textContent,
+        ),
+      ).toEqual(["置顶", "我的页面"]);
+      await ui.key(ui.select('.lyo-home [role="tab"]'), "ArrowRight");
+      expect(
+        ui.select('.lyo-home [role="tab"][aria-selected="true"]').textContent,
+      ).toBe("置顶");
+      expect(ui.select(".lyo-home-row").textContent).toContain("未命名页面");
+      await ui.click(ui.select(".lyo-home-menu"));
+      await ui.click(ui.select('[role="menu"] button:first-child'));
+      expect(ui.select("[data-page]").dataset.page).toBe(created);
+      expect(css).toMatch(
+        /@container \(width < 720px\)[\s\S]*?\.lyo-home-location\s*\{\s*display: none/,
+      );
+    } finally {
+      await act(async () => ui.root.unmount());
+      ui.window.close();
+    }
+  });
+
+  it("AC-019-06 shows a sync failure after using the configured connection", async () => {
+    const ui = await renderWorkspace(async (bridge) => {
+      await bridge.saveKoofrSyncConfig("user", "pass", "space");
+      const status = await bridge.getVaultStatus();
+      vi.spyOn(bridge, "getVaultStatus").mockResolvedValue({
+        ...status,
+        sync_state: "synced",
+        pending_outbox: 0,
+      });
+      vi.spyOn(bridge, "triggerSync").mockRejectedValueOnce(
+        new Error("同步连接不可用"),
+      );
+    });
+    try {
+      const pill = ui.select(".lyo-sync-pill");
+      expect(pill.textContent).toBe("已同步");
+      await ui.click(pill);
+      await ui.click(ui.select(".lyo-sync-hero button"));
+      expect(pill.textContent).toBe("同步失败");
+      expect(pill.dataset.state).toBe("error");
+      await ui.click(ui.select(".lyo-sync-hero button"));
+      expect(pill.textContent).toBe("已同步");
+    } finally {
+      await act(async () => ui.root.unmount());
+      ui.window.close();
+    }
+  });
+
+  it("AC-019-06 applies the Overlay window setup and keeps only the native toolbar controls and sync capsule", async () => {
+    const config = JSON.parse(read("apps/lyo-app/src-tauri/tauri.conf.json"));
+    const capability = JSON.parse(
+      read("apps/lyo-app/src-tauri/capabilities/main.json"),
+    );
+    expect(config.app.windows[0]).toMatchObject({
+      titleBarStyle: "Overlay",
+      hiddenTitle: true,
+      trafficLightPosition: { x: 16, y: 20 },
+    });
+    expect(capability.permissions).toContain(
+      "core:window:allow-start-dragging",
+    );
+    const ui = await renderWorkspace(async (bridge) => {
+      const [page] = await bridge.listPages();
+      if (page) await bridge.recordPageOpened(page.doc_id);
+    });
+    try {
+      expect(
+        ui.select(".lyo-left__head").hasAttribute("data-tauri-drag-region"),
+      ).toBe(true);
+      expect(
+        ui.select(".lyo-top__drag").hasAttribute("data-tauri-drag-region"),
+      ).toBe(true);
+      expect(
+        [...ui.select(".lyo-tools").querySelectorAll("button")].map((button) =>
+          button.getAttribute("aria-label"),
+        ),
+      ).toEqual(["历史版本", "切换大纲与反链", "更多操作"]);
+      expect(ui.select(".lyo-status").textContent).toBe("仅本地保存");
+      expect(ui.select(".lyo-sync-pill").dataset.state).toBe("offline");
+      await ui.click(ui.select('button[aria-label="切换大纲与反链"]'));
+      expect(ui.select(".lyo-right").hidden).toBe(true);
+      await ui.click(ui.select('button[aria-label="更多操作"]'));
+      expect(ui.select('[role="menu"]').textContent).toBe(
+        "外观全宽页面导入与导出…",
+      );
+      await ui.click(
+        ui.select('[role="menuitemcheckbox"][aria-checked="false"]'),
+      );
+      expect(ui.select(".lyo-document-body").dataset.width).toBe("wide");
+      await ui.click(ui.select('button[aria-label="更多操作"]'));
+      expect(
+        ui.select('[role="menuitemcheckbox"]').getAttribute("aria-checked"),
+      ).toBe("true");
+      await ui.click(ui.select('[role="menu"] button:last-child'));
+      expect(ui.select("dialog[open] h2").textContent).toBe("导入与导出");
+    } finally {
+      await act(async () => ui.root.unmount());
+      ui.window.close();
+    }
   });
 });

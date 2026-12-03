@@ -2,6 +2,11 @@
 
 > 仅滚动保留最近 20 条，更早记录留在 git 历史。
 
+- **2026-12-03** | 主控：Gemini 4 Neon | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-019
+  - 完成用户实机反馈 + Claude Opus 5.5 定稿方案 Phase A（`F-019` 原生桌面外壳、导航重构、焦点环治理与品牌应用图标）：扩展 `tokens.json` `brand`/`size` 变量与 16px 图标库，新增母版 SVG（`lyo-icon.svg`）+ `scripts/gen-app-icon.mjs` 生成 1024/128/32 高清 Squircle 图标及侧栏 `BrandMark`；落地 `focusModality.ts` 区分鼠标/键盘输入模态消除鼠标点击与弹窗初始聚焦的蓝色外框并全面切换原生桌面光标/不可误选文字手感；移除残废「更换图标」入口与全局「知识库」措辞；修复侧栏树行 Hover 双层重叠底色并补齐 4px 叶子圆点对齐与 >3 层可折叠面包屑；重构侧栏为「主页」单行入口 + 飞书/Linear 风格 `HomeView` 消除最近访问与全部页面重复；上线 macOS `Overlay` 标题栏与窗口拖动区域、精简顶栏 `[历史][右栏][⋯]`、无噪状态栏（「仅本地保存」+ 去除 3 个「尚无记录」）、32px 标题与悬浮自动隐藏 6px 滚动条；登记 `ADR-0013` 与 Specs `019`–`021`。
+  - 主控独立审查 diff 并复跑 `just verify`（129 Vitest + 65 Rust + 5 fuzz + 10/10 harness + Biome 0 errors + Vite build）与 `check-specs --verify-ac F-019` 全绿。
+  - 下一步：推进 Phase B（`F-020`：统一 `position: fixed` 浮层定位器、wolai 风单列块菜单、底部点击区 + `prosemirror-gapcursor`、22 门语言可切换 + `lowlight` 离线高亮代码块、单层卡片 + Lyo 主题图表块）。
+
 - **2026-12-03** | 主控：Gemini 4 Neon | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-018
   - 完成基于 Claude Opus 5.5（`xhigh`）蓝图的收官阶段 `F-018`（统一弹窗、抽屉与 Spotlight 命令面板体系）：重构统一 `Dialog` 骨架（支持 `dialog`/`drawer`/`palette` 变体与 `md`/`lg` 尺寸，`<dialog>` 自绘暗色兼容遮罩、防拖选误关遮罩守卫、`Esc`/关闭按钮与焦点自动归还）；将超长同步与备份弹窗拆分为 3 Tab（状态与同步 / VPS 服务器 / Koofr 容灾备份，面板常驻 DOM 以 `hidden` 切换、键盘方向键导航、顶部同步健康概览卡 + 3×2 状态栅格与设备 ID 复制 + 2 列紧凑表单）；卡片化无 Tab 导入与导出弹窗（3 列磁贴导出 + 并排次按钮导入 + 成功/警告色反馈条）；升级 ⌘K 为 Spotlight 命令面板（52px 搜索行、左蓝条高亮、`mark` 命中与底部键盘提示）；统一历史版本（竖向时间线 + 绿红 Diff + footer 恢复）与回收站抽屉；将错误提示与大批量删除撤销横幅迁至 `main.lyo-workspace` 内固定底部 `.lyo-toast-region`（不占文档流、永不自动消失）。
   - 在 `tests/app-shell.test.ts` 新增 6 项真实 JSDOM 交互测试完整覆盖 `AC-018-01`…`AC-018-06`；主控逐行审计一次通过，独立复跑 `just verify`（119 Vitest + 65 Rust + 10/10 harness + Biome 0 error/0 warning + Vite build）与 `check-specs --verify-ac F-018` 全绿。

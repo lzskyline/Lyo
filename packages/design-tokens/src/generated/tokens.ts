@@ -148,6 +148,8 @@ export const tokens = {
   "z-popover": "50",
   "z-toast": "60",
   "z-tooltip": "70",
+  "brand-from": "#6A85FF",
+  "brand-to": "#3A4FE0",
   "size-titlebar": "44px",
   "size-sidebar": "256px",
   "size-rail": "240px",
@@ -164,7 +166,12 @@ export const tokens = {
   "size-dialog-md": "560px",
   "size-dialog-lg": "680px",
   "size-drawer": "420px",
-  "size-palette": "600px"
+  "size-palette": "600px",
+  "size-menu": "220px",
+  "size-menu-wide": "248px",
+  "size-menu-max-h": "360px",
+  "size-doc-tail": "240px",
+  "size-titlebar-inset": "80px"
 } as const;
 export const darkTokens = {
   "semantic-default-text": "#FFFFFF",

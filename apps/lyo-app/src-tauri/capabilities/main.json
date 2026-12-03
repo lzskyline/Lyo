@@ -2,5 +2,9 @@
   "identifier": "main",
   "description": "Allow the local workspace to save before the window closes",
   "windows": ["main"],
-  "permissions": ["core:event:default", "core:window:allow-destroy"]
+  "permissions": [
+    "core:event:default",
+    "core:window:allow-destroy",
+    "core:window:allow-start-dragging"
+  ]
 }

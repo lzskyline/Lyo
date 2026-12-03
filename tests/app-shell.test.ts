@@ -232,6 +232,7 @@ describe("F-010 wolai migration", () => {
   it("AC-010-03 forwards typed IPC and opens the first imported page", async () => {
     const bridge = memory();
     const original = await bridge.createPage(null, "既有页面");
+    await bridge.recordPageOpened(original);
     const loadDocument = vi.spyOn(bridge, "loadDocumentSnapshotBytes");
     const listPages = vi.spyOn(bridge, "listPages");
     const importCommand = vi.spyOn(bridge, "importWolai");
@@ -290,7 +291,12 @@ describe("F-010 wolai migration", () => {
       expect(host.querySelector("[data-page]")?.getAttribute("data-page")).toBe(
         original,
       );
-      await act(async () => button("导入/导出")?.click());
+      await act(async () =>
+        host
+          .querySelector<HTMLButtonElement>('button[aria-label="更多操作"]')
+          ?.click(),
+      );
+      await act(async () => button("导入与导出…")?.click());
       const input = host.querySelector<HTMLInputElement>(
         'input[aria-label="wolai 导出路径"]',
       );
@@ -478,7 +484,23 @@ describe("F-018 dialogs & overlays", () => {
       });
     const dialog = () =>
       get<HTMLDialogElement>("main.lyo-workspace dialog[open]");
-    return { host, window, get, button, click, key, type, dialog };
+    const transferTrigger = () => get('button[aria-label="更多操作"]');
+    const openTransfer = async () => {
+      await click(transferTrigger());
+      await click(button("导入与导出…", get('[role="menu"]')));
+    };
+    return {
+      host,
+      window,
+      get,
+      button,
+      click,
+      key,
+      type,
+      dialog,
+      transferTrigger,
+      openTransfer,
+    };
   }
 
   let cleanup: (() => Promise<void>) | undefined;
@@ -493,8 +515,8 @@ describe("F-018 dialogs & overlays", () => {
 
   it("AC-018-01 closes from Escape, the close button and deliberate backdrop clicks and restores focus", async () => {
     const ui = await mount();
-    const trigger = ui.button("导入/导出");
-    await ui.click(trigger);
+    const trigger = ui.transferTrigger();
+    await ui.openTransfer();
     const dialog = ui.dialog();
     expect(dialog.dataset.variant).toBe("dialog");
     expect(dialog.dataset.size).toBe("md");
@@ -518,19 +540,19 @@ describe("F-018 dialogs & overlays", () => {
     expect(dialog.isConnected).toBe(false);
     expect(document.activeElement).toBe(trigger);
 
-    await ui.click(trigger);
+    await ui.openTransfer();
     await ui.key(document.activeElement ?? ui.dialog(), "Escape");
     expect(ui.host.querySelector("dialog")).toBeNull();
     expect(document.activeElement).toBe(trigger);
 
-    await ui.click(trigger);
+    await ui.openTransfer();
     await ui.click(
       ui.get('button.lyo-icon-btn[aria-label="关闭"]', ui.dialog()),
     );
     expect(ui.host.querySelector("dialog")).toBeNull();
     expect(document.activeElement).toBe(trigger);
 
-    await ui.click(trigger);
+    await ui.openTransfer();
     await act(async () => {
       ui.dialog().dispatchEvent(
         new ui.window.Event("cancel", { cancelable: true }),
@@ -612,7 +634,7 @@ describe("F-018 dialogs & overlays", () => {
 
   it("AC-018-03 exposes both transfer cards and reports skipped files as warnings", async () => {
     const bridge = memory();
-    await bridge.createPage(null, "导出页");
+    await bridge.recordPageOpened(await bridge.createPage(null, "导出页"));
     const initialSummary = await bridge.importWolai("example.zip", null);
     vi.spyOn(bridge, "importWolai").mockResolvedValue({
       ...initialSummary,
@@ -620,7 +642,7 @@ describe("F-018 dialogs & overlays", () => {
       warnings: [],
     });
     const ui = await mount(bridge);
-    await ui.click(ui.button("导入/导出"));
+    await ui.openTransfer();
     const dialog = ui.dialog();
     expect(dialog.querySelector('[role="tablist"]')).toBeNull();
     expect(
@@ -701,6 +723,7 @@ describe("F-018 dialogs & overlays", () => {
     const page = await bridge.createPage(null, "历史页");
     const trash = await bridge.createPage(null, "已删除页");
     await updateText(bridge, page, "旧正文", "old");
+    await bridge.recordPageOpened(page);
     await bridge.softDeletePage(trash);
     await updateText(bridge, trash, "删除后编辑", "trash-edit");
     const ui = await mount(bridge);
@@ -760,13 +783,11 @@ describe("F-018 dialogs & overlays", () => {
       new Error("目录不可用"),
     );
     const ui = await mount(bridge);
-    await ui.click(ui.button("导入/导出"));
+    await ui.openTransfer();
     await ui.click(ui.get('button[aria-label="关闭"]', ui.dialog()));
     const region = ui.get("main.lyo-workspace .lyo-toast-region");
     expect(
-      ui
-        .get(".lyo-document-body")
-        .querySelector('[role="alert"], [role="status"]'),
+      ui.get(".lyo-document").querySelector('[role="alert"], [role="status"]'),
     ).toBeNull();
     expect(
       ui.get('.lyo-toast[data-tone="danger"][role="alert"]', region)
