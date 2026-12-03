@@ -10,6 +10,7 @@ import {
 } from "prosemirror-state";
 import { canJoin, canSplit } from "prosemirror-transform";
 import fixtureTextSource from "../../../tests/fixtures/editor/keymatrix.yaml?raw";
+import { moveBlockTransaction } from "./blockActions";
 import { applyMarkdownBlockOnEnter, undoMarkdownInput } from "./inputRules";
 import { editorSchema } from "./schema";
 import { returnToToggleSummary } from "./toggleView";
@@ -498,6 +499,13 @@ export function runKeyAction(
   state: EditorState,
   onTransaction?: (transaction: Transaction) => void,
 ): boolean {
+  if (key === "Mod-Shift-ArrowUp" || key === "Mod-Shift-ArrowDown") {
+    const from = state.selection.$from.index(0);
+    const to = from + (key === "Mod-Shift-ArrowUp" ? -1 : 1);
+    const move = moveBlockTransaction(state, from, to);
+    if (move) onTransaction?.(move);
+    return true;
+  }
   const tr = state.tr;
   let handled = false;
   if (key === "Enter") handled = applyEnter(state, tr);
@@ -530,6 +538,22 @@ export function createEditorKeymap(): Plugin {
         )
           return false;
         const mod = event.metaKey || event.ctrlKey;
+        if (
+          mod &&
+          event.shiftKey &&
+          (event.key === "ArrowUp" || event.key === "ArrowDown")
+        ) {
+          return (
+            view.editable &&
+            runKeyAction(
+              event.key === "ArrowUp"
+                ? "Mod-Shift-ArrowUp"
+                : "Mod-Shift-ArrowDown",
+              view.state,
+              (tr) => view.dispatch(tr.scrollIntoView()),
+            )
+          );
+        }
         if (mod && !["Enter", "a"].includes(event.key)) return false;
         const selection = view.state.selection;
         if (

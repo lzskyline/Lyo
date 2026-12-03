@@ -560,39 +560,36 @@
         "date": "2026-12-04"
       },
       "notes": "源自用户实机 7 项反馈（2026-12-04）"
+    },
+    {
+      "id": "F-023",
+      "title": "Backlog 正确性清理（GFM 表格粘贴、只读状态、移动防环、导出路径记忆、Koofr 凭据复用、块下移）（Phase E）",
+      "phase": "P3",
+      "spec": "docs/specs/023-backlog-correctness.md",
+      "status": "done",
+      "depends_on": ["F-022"],
+      "acceptance": [
+        "AC-023-01",
+        "AC-023-02",
+        "AC-023-03",
+        "AC-023-04",
+        "AC-023-05",
+        "AC-023-06"
+      ],
+      "evidence": {
+        "executor": "codex/icodeproxy/gpt-6.2-sol",
+        "commands": [
+          "just verify",
+          "node scripts/harness/check-specs.mjs --verify-ac F-023",
+          "just release mac"
+        ],
+        "summary": "GFM pipe tables parsed into table/table_header/table_cell (alignment row, optional outer pipes, pad/truncate, \\| escape, inline marks) with CommonMark fence handling; status bar read_only -> data-state=readonly '只读 · 需更新 Lyo' with tooltip, no longer '同步失败'; 移动到 excludes self+descendants with cycle-safe traversal, depth indent, guard; export dir remembered in localStorage lyo-export-dir, InMemory/Rust defaults no longer '.'; upload_snapshot_to_koofr(Option<KoofrCredentials>) reuses saved Koofr account + WebDAV URL via shared koofr_client helper, UI hides inputs with '使用其他账号' toggle; moveBlock unified to final-index semantics on moveBlockTransaction with selection mapping + Mod-Shift-Arrow keymap; 180 Vitest + 73 Rust + 5 fuzz + 10/10 harness + Vite build",
+        "date": "2026-12-04"
+      },
+      "notes": "收敛 backlog B-1～B-6（2026-12-04）"
     }
   ],
   "backlog": [
-    {
-      "id": "B-1",
-      "title": "Markdown 粘贴解析器支持 GFM 管道表格自动转为表格节点",
-      "area": "packages/editor/src/inputRules.ts"
-    },
-    {
-      "id": "B-2",
-      "title": "状态栏区分 sync_state=read_only（只读）与 offline（离线）文案语义",
-      "area": "packages/ui/src/index.tsx"
-    },
-    {
-      "id": "B-3",
-      "title": "页面“移动到”下拉排除当前页及其后代节点防止形成环",
-      "area": "packages/ui/src/index.tsx"
-    },
-    {
-      "id": "B-4",
-      "title": "导入导出默认导出路径改用上次路径或系统文稿目录替代 '.'",
-      "area": "packages/ui/src/index.tsx"
-    },
-    {
-      "id": "B-5",
-      "title": "上传本地快照到 Koofr 复用已保存的 Koofr 凭据配置",
-      "area": "packages/ui/src/index.tsx"
-    },
-    {
-      "id": "B-6",
-      "title": "修复 blockActions.moveBlock(i, i+1) 因 adjusted = toIndex - 1 导致下移无操作的历史行为",
-      "area": "packages/editor/src/blockActions.ts"
-    },
     {
       "id": "B-7",
       "title": "附件分块流式上传（突破 v1 单文件 50MB 上限）",

@@ -9,7 +9,6 @@ import {
 } from "prosemirror-state";
 import { ReplaceStep, type Step } from "prosemirror-transform";
 import type { EditorView } from "prosemirror-view";
-import { normalizeMarkdownPaste } from "./markdownPaste";
 import { editorSchema, parseDocumentJson } from "./schema";
 
 export type MarkdownRule = {
@@ -143,11 +142,84 @@ function paragraph(text: string, schema: Schema): Record<string, unknown> {
   };
 }
 
+const codeFence = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+const tableDelimiter = /^:?-+:?$/;
+
+function pipeCells(line: string) {
+  const text = line.trim();
+  const cells: string[] = [];
+  let cell = "";
+  let start = 0;
+  let hasSeparator = false;
+  for (
+    let index = text.indexOf("|");
+    index >= 0;
+    index = text.indexOf("|", start)
+  ) {
+    let escapeStart = index;
+    while (escapeStart > start && text[escapeStart - 1] === "\\") escapeStart--;
+    if ((index - escapeStart) % 2) {
+      cell += `${text.slice(start, index - 1)}|`;
+      start = index + 1;
+      continue;
+    }
+    hasSeparator = true;
+    if (index > 0) cells.push((cell + text.slice(start, index)).trim());
+    cell = "";
+    start = index + 1;
+  }
+  if (cell || start < text.length)
+    cells.push((cell + text.slice(start)).trim());
+  return { cells, hasSeparator };
+}
+
+function parsePipeTable(lines: string[], start: number, schema: Schema) {
+  const headerLine = lines[start] ?? "";
+  const delimiterLine = lines[start + 1];
+  if (
+    !delimiterLine ||
+    (!headerLine.includes("|") && !delimiterLine.includes("|"))
+  )
+    return null;
+  const header = pipeCells(headerLine);
+  const delimiter = pipeCells(delimiterLine);
+  const headers = header.cells;
+  if (
+    (!header.hasSeparator && !delimiter.hasSeparator) ||
+    (!header.hasSeparator && delimiter.cells.length > 1) ||
+    (headers.length > 1 && !delimiter.hasSeparator) ||
+    !headers.length ||
+    headers.every((cell) => tableDelimiter.test(cell)) ||
+    !delimiter.cells.length ||
+    !delimiter.cells.every((cell) => tableDelimiter.test(cell)) ||
+    !schema.nodes.table
+  )
+    return null;
+
+  const row = (cells: string[], type: "table_header" | "table_cell") => ({
+    type: "table_row",
+    content: headers.map((_, column) => ({
+      type,
+      content: [paragraph(cells[column] ?? "", schema)],
+    })),
+  });
+  const rows = [row(headers, "table_header")];
+  let end = start + 2;
+  for (
+    let line = lines[end];
+    line?.includes("|") && !codeFence.test(line);
+    line = lines[++end]
+  ) {
+    rows.push(row(pipeCells(line).cells, "table_cell"));
+  }
+  return { table: { type: "table", content: rows }, end };
+}
+
 export function parseMarkdown(
   markdown: string,
   schema: Schema = editorSchema,
 ): ProseMirrorNode {
-  const source = normalizeMarkdownPaste(markdown);
+  const source = markdown.replace(/\r\n?/g, "\n").trim();
   const lines = source ? source.split("\n") : [""];
   const blocks: Record<string, unknown>[] = [];
   let index = 0;
@@ -174,37 +246,35 @@ export function parseMarkdown(
       index += 1;
       continue;
     }
-    if (/^```(?:mermaid|plantuml)\s*$/i.test(line)) {
-      const engine = line.slice(3).trim().toLowerCase();
-      const sourceLines: string[] = [];
-      index += 1;
-      while (index < lines.length && !/^```/.test(lines[index] ?? "")) {
-        sourceLines.push(lines[index] ?? "");
-        index += 1;
-      }
-      if (index < lines.length) index += 1;
-      blocks.push({
-        type: "diagram",
-        attrs: { engine, source: sourceLines.join("\n") },
-      });
-      continue;
-    }
-    if (/^```/.test(line)) {
-      const language = line.slice(3).trim() || null;
+    const fence = codeFence.exec(line);
+    if (fence) {
+      const [, marker, info] = fence;
+      const language = info.trim() || null;
       const code: string[] = [];
       index += 1;
-      while (index < lines.length && !/^```/.test(lines[index] ?? "")) {
-        code.push(lines[index] ?? "");
+      while (index < lines.length) {
+        const codeLine = lines[index] ?? "";
         index += 1;
+        const closing = codeFence.exec(codeLine);
+        if (closing?.[1].startsWith(marker) && !closing[2].trim()) break;
+        code.push(codeLine);
       }
-      if (index < lines.length) index += 1;
-      blocks.push({
-        type: "code_block",
-        attrs: { language },
-        content: code.join("\n")
-          ? [{ type: "text", text: code.join("\n") }]
-          : undefined,
-      });
+      const source = code.join("\n");
+      if (
+        marker.startsWith("`") &&
+        /^(mermaid|plantuml)$/i.test(language ?? "")
+      ) {
+        blocks.push({
+          type: "diagram",
+          attrs: { engine: language?.toLowerCase(), source },
+        });
+      } else {
+        blocks.push({
+          type: "code_block",
+          attrs: { language },
+          content: source ? [{ type: "text", text: source }] : undefined,
+        });
+      }
       continue;
     }
     if (/^>\s?/.test(line)) {
@@ -272,6 +342,12 @@ export function parseMarkdown(
       }
       if (index < lines.length) index += 1;
       blocks.push({ type: "math_block", attrs: { source: math.join("\n") } });
+      continue;
+    }
+    const table = parsePipeTable(lines, index, schema);
+    if (table) {
+      blocks.push(table.table);
+      index = table.end;
       continue;
     }
     blocks.push(paragraph(line, schema));

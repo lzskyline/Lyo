@@ -114,6 +114,9 @@ const savedTheme = (): Theme => {
 };
 const savedWidth = (): Width =>
   localStorage.getItem("lyo-width") === "wide" ? "wide" : "standard";
+const exportDirKey = "lyo-export-dir";
+const readonlySyncTitle =
+  "其他设备使用了更新版本的文档格式，本机暂停上传，请更新 Lyo";
 
 function clock(time: number | null | undefined) {
   return time === null || time === undefined
@@ -137,6 +140,49 @@ function pdfOutputPath(path: string, title: string) {
     (title.trim() || "lyo-export").replace(/[\\/:*?"<>|]/g, "-").trim() ||
     "lyo-export";
   return `${directory}/${filename}.pdf`;
+}
+
+function parentDirectory(path: string) {
+  const separator = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  if (separator < 0) return ".";
+  const directory = path.slice(0, separator);
+  return !directory || /^[a-z]:$/i.test(directory)
+    ? path.slice(0, separator + 1)
+    : directory;
+}
+
+function pageDescendants(
+  tree: Map<string | null, PageEntry[]>,
+  pageId: string,
+) {
+  const visited = new Set([pageId]);
+  const pending = [pageId];
+  for (const parentId of pending) {
+    for (const child of tree.get(parentId) ?? []) {
+      if (visited.has(child.doc_id)) continue;
+      visited.add(child.doc_id);
+      pending.push(child.doc_id);
+    }
+  }
+  return visited;
+}
+
+function moveOptions(
+  tree: Map<string | null, PageEntry[]>,
+  excluded: Set<string>,
+): { page: PageEntry; depth: number }[] {
+  const visited = new Set(excluded);
+  const options: { page: PageEntry; depth: number }[] = [];
+  function visit(parentId: string | null, depth: number) {
+    for (const page of tree.get(parentId) ?? []) {
+      if (visited.has(page.doc_id)) continue;
+      visited.add(page.doc_id);
+      options.push({ page, depth });
+      visit(page.doc_id, depth + 1);
+    }
+  }
+  visit(null, 0);
+  return options;
 }
 
 function StaticPage({ cache }: { cache: FirstPaintCache }) {
@@ -550,17 +596,20 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
   }, [right]);
 
   useEffect(() => {
-    if (panel !== "transfer" || transferPath) return;
+    if (panel !== "transfer") return;
+    const saved = localStorage.getItem(exportDirKey);
+    setTransferPath(saved ?? "");
+    if (saved) return;
     let current = true;
     safely(
       bridge.defaultExportDir().then((directory) => {
-        if (current) setTransferPath(directory);
+        if (current) setTransferPath((path) => path || directory);
       }),
     );
     return () => {
       current = false;
     };
-  }, [bridge, panel, safely, transferPath]);
+  }, [bridge, panel, safely]);
 
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
@@ -723,13 +772,15 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
   }
 
   async function exportMarkdown(includeChildren: boolean) {
-    if (!docId || !transferPath.trim()) return;
+    const directory = transferPath.trim();
+    if (!docId || !directory) return;
     await saves.current?.queue.flush();
     const summary = await bridge.exportMarkdown(
       docId,
-      transferPath.trim(),
+      directory,
       includeChildren,
     );
+    localStorage.setItem(exportDirKey, directory);
     setTransferResult({ kind: "markdown", summary });
   }
 
@@ -742,6 +793,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
       pdfOutputPath(transferPath, doc?.meta.title ?? ""),
       pdfTheme,
     );
+    localStorage.setItem(exportDirKey, parentDirectory(summary.output_path));
     setTransferResult({ kind: "pdf", summary });
   }
 
@@ -809,7 +861,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
       throw problem;
     }
     setSyncFailed(
-      result.read_only || (!result.vps_healthy && !result.koofr_healthy),
+      !result.read_only && !result.vps_healthy && !result.koofr_healthy,
     );
     setSyncRun(result);
     await refresh();
@@ -1049,20 +1101,17 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
       syncConfig?.koofr_webdav_url ||
       syncConfig?.koofr_configured,
   );
-  const synced =
-    status?.sync_state === "synced" &&
-    (configured || status.last_sync_at != null);
   let syncState = "offline";
   let syncLabel = "仅本地保存";
-  if (
-    configured &&
-    (syncFailed ||
-      status?.sync_state === "error" ||
-      status?.sync_state === "read_only")
-  ) {
+  const syncTitle =
+    status?.sync_state === "read_only" ? readonlySyncTitle : undefined;
+  if (status?.sync_state === "read_only") {
+    syncState = "readonly";
+    syncLabel = "只读 · 需更新 Lyo";
+  } else if (configured && (syncFailed || status?.sync_state === "error")) {
     syncState = "error";
     syncLabel = "同步失败";
-  } else if (synced) {
+  } else if (configured && status?.sync_state === "synced") {
     syncState = "synced";
     syncLabel = "已同步";
   } else if (configured) {
@@ -1085,6 +1134,10 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
       <StaticPage cache={cache} />
     ) : null;
   const menuPage = popup && "id" in popup ? byId.get(popup.id) : undefined;
+  const moveExcluded =
+    menuPage && popup?.kind === "move"
+      ? pageDescendants(tree, menuPage.doc_id)
+      : null;
   const hiddenCrumbs = crumbs.length > 2 ? crumbs.slice(1, -1) : [];
 
   function closePopup(restoreFocus: boolean) {
@@ -1465,6 +1518,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
           type="button"
           className="lyo-sync-pill"
           data-state={syncState}
+          title={syncTitle}
           onClick={(event) => {
             event.currentTarget.focus();
             setPanel("backup");
@@ -1837,6 +1891,8 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
           status={status}
           syncConfig={syncConfig}
           syncLabel={syncLabel}
+          syncState={syncState}
+          syncTitle={syncTitle}
           syncRun={syncRun}
           busy={busy}
           error={error}
@@ -1936,7 +1992,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
                   </MenuItem>
                 ),
               )}
-            {menuPage && popup.kind === "move" && (
+            {menuPage && popup.kind === "move" && moveExcluded && (
               <>
                 <MenuItem
                   icon="chevron-left"
@@ -1957,6 +2013,11 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
                   value={menuPage.parent_id ?? ""}
                   onChange={(event) => {
                     const parentId = event.target.value || null;
+                    if (parentId && moveExcluded.has(parentId)) {
+                      setError("不能移动到自身或子页面下");
+                      closePopup(true);
+                      return;
+                    }
                     const siblingCount = pages.filter(
                       (item) =>
                         item.parent_id === parentId &&
@@ -1971,13 +2032,12 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
                   }}
                 >
                   <option value="">顶层（我的页面）</option>
-                  {pages
-                    .filter((item) => item.doc_id !== menuPage.doc_id)
-                    .map((item) => (
-                      <option value={item.doc_id} key={item.doc_id}>
-                        {pageTitle(item)}
-                      </option>
-                    ))}
+                  {moveOptions(tree, moveExcluded).map(({ page, depth }) => (
+                    <option value={page.doc_id} key={page.doc_id}>
+                      {"\u00a0\u00a0".repeat(depth)}
+                      {pageTitle(page)}
+                    </option>
+                  ))}
                 </select>
               </>
             )}
@@ -2289,6 +2349,8 @@ function SyncDialog({
   status,
   syncConfig,
   syncLabel,
+  syncState,
+  syncTitle,
   syncRun,
   busy,
   error,
@@ -2303,6 +2365,8 @@ function SyncDialog({
   status: VaultStatus | null;
   syncConfig: SyncConfigView | null;
   syncLabel: string;
+  syncState: string;
+  syncTitle: string | undefined;
   syncRun: SyncRunSummary | null;
   busy: boolean;
   error: string;
@@ -2314,6 +2378,9 @@ function SyncDialog({
   close: () => void;
 }) {
   const [tab, setTab] = useState(0);
+  const [otherKoofrAccount, setOtherKoofrAccount] = useState(false);
+  const useSavedKoofrAccount =
+    syncConfig?.koofr_configured && !otherKoofrAccount;
   const pair = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
@@ -2376,19 +2443,19 @@ function SyncDialog({
         hidden={tab !== 0}
       >
         <div className="lyo-sync-hero lyo-card">
-          <span className="lyo-sync-hero__icon" data-state={status?.sync_state}>
+          <span className="lyo-sync-hero__icon" data-state={syncState}>
             <Icon
               name={
-                status?.sync_state === "synced"
+                syncState === "synced"
                   ? "check-circle"
-                  : status?.sync_state === "error"
+                  : syncState === "error" || syncState === "readonly"
                     ? "alert"
                     : "sync"
               }
             />
           </span>
           <div>
-            <strong>{syncLabel}</strong>
+            <strong title={syncTitle}>{syncLabel}</strong>
             <span>最后同步 {clock(status?.last_sync_at)}</span>
           </div>
           <button
@@ -2403,7 +2470,7 @@ function SyncDialog({
             立即双向同步
           </button>
         </div>
-        {!syncConfig?.vps_paired && (
+        {!syncConfig?.vps_paired && syncState !== "readonly" && (
           <p className="lyo-banner">
             尚未配对 VPS，当前仅本机保存。{" "}
             <button
@@ -2601,23 +2668,47 @@ function SyncDialog({
               event.preventDefault();
               const fields = new FormData(event.currentTarget);
               confirm(async () => {
-                await bridge.uploadSnapshotToKoofr({
-                  username: String(fields.get("username") ?? ""),
-                  password: String(fields.get("password") ?? ""),
-                });
+                await bridge.uploadSnapshotToKoofr(
+                  useSavedKoofrAccount
+                    ? undefined
+                    : {
+                        username: String(fields.get("username") ?? ""),
+                        password: String(fields.get("password") ?? ""),
+                      },
+                );
                 await refresh();
               });
             }}
           >
+            {syncConfig?.koofr_configured && (
+              <>
+                {useSavedKoofrAccount && (
+                  <p>将使用已保存的 Koofr 账号 {syncConfig.koofr_username}</p>
+                )}
+                <button
+                  className="lyo-btn"
+                  data-variant="ghost"
+                  type="button"
+                  aria-expanded={otherKoofrAccount}
+                  onClick={() => setOtherKoofrAccount((open) => !open)}
+                >
+                  使用其他账号
+                </button>
+              </>
+            )}
             <div className="lyo-form-grid">
-              <label>
-                Koofr 用户名
-                <input name="username" type="email" required />
-              </label>
-              <label>
-                Koofr 应用密码
-                <input name="password" type="password" required />
-              </label>
+              {!useSavedKoofrAccount && (
+                <>
+                  <label>
+                    Koofr 用户名
+                    <input name="username" type="email" required />
+                  </label>
+                  <label>
+                    Koofr 应用密码
+                    <input name="password" type="password" required />
+                  </label>
+                </>
+              )}
               <div className="lyo-form-actions">
                 <button
                   className="lyo-btn"

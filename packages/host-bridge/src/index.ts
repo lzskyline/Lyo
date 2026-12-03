@@ -164,7 +164,7 @@ export interface LyoHostBridge {
   diffRevision(docId: string, revisionId: string): Promise<DiffBlock[]>;
   createLocalSnapshot(): Promise<void>;
   getVaultStatus(): Promise<VaultStatus>;
-  uploadSnapshotToKoofr(credentials: KoofrCredentials): Promise<void>;
+  uploadSnapshotToKoofr(credentials?: KoofrCredentials): Promise<void>;
   saveFirstPaintCache(cache: FirstPaintCache): Promise<void>;
   loadFirstPaintCache(): Promise<FirstPaintCache | null>;
   getDiagramSvg(cacheKey: string): Promise<string | null>;
@@ -219,8 +219,11 @@ type StructuredCommand = Exclude<
   | "openAttachment"
   | "downloadAttachment"
   | "revealAttachment"
+  | "uploadSnapshotToKoofr"
 >;
 type CommandBindings = AttachmentCommands & {
+  uploadSnapshotToKoofr(credentials: KoofrCredentials | null): Promise<null>;
+} & {
   [Name in StructuredCommand]: (
     ...args: Parameters<LyoHostBridge[Name]>
   ) => ReturnType<LyoHostBridge[Name]> extends Promise<void>
@@ -328,8 +331,8 @@ export class TauriHostBridge implements LyoHostBridge {
   getVaultStatus() {
     return this.bindings.getVaultStatus();
   }
-  async uploadSnapshotToKoofr(credentials: KoofrCredentials) {
-    await this.bindings.uploadSnapshotToKoofr(credentials);
+  async uploadSnapshotToKoofr(credentials?: KoofrCredentials) {
+    await this.bindings.uploadSnapshotToKoofr(credentials ?? null);
   }
   async saveFirstPaintCache(cache: FirstPaintCache) {
     await this.bindings.saveFirstPaintCache(cache);

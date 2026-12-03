@@ -409,6 +409,7 @@ describe("F-018 dialogs & overlays", () => {
   ) {
     const { window } = new JSDOM("<!doctype html><body></body>", {
       pretendToBeVisual: true,
+      url: "https://sync.lyo.local",
     });
     for (const key of [
       "document",
@@ -421,7 +422,7 @@ describe("F-018 dialogs & overlays", () => {
     ] as const)
       vi.stubGlobal(key, window[key]);
     vi.stubGlobal("window", window);
-    vi.stubGlobal("localStorage", { getItem: () => null, setItem: vi.fn() });
+    vi.stubGlobal("localStorage", window.localStorage);
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     vi.stubGlobal("matchMedia", () => ({
       matches: true,
@@ -515,6 +516,212 @@ describe("F-018 dialogs & overlays", () => {
       cleanup = undefined;
       vi.unstubAllGlobals();
     }
+  });
+
+  it("AC-023-02 prioritizes read-only in the status bar and sync health panel", async () => {
+    const bridge = memory();
+    const status = await bridge.getVaultStatus();
+    const read = vi.spyOn(bridge, "getVaultStatus").mockResolvedValue({
+      ...status,
+      sync_state: "read_only",
+    });
+    vi.spyOn(bridge, "triggerSync").mockRejectedValueOnce(
+      new Error("连接中断"),
+    );
+    const ui = await mount(bridge);
+    const pill = ui.get(".lyo-sync-pill");
+    expect(pill.dataset.state).toBe("readonly");
+    expect(pill.textContent).toBe("只读 · 需更新 Lyo");
+    const title = "其他设备使用了更新版本的文档格式，本机暂停上传，请更新 Lyo";
+    expect(pill.title).toBe(title);
+    await ui.click(pill);
+    expect(ui.get(".lyo-sync-hero strong").title).toBe(title);
+    await ui.click(ui.button("立即双向同步", ui.dialog()));
+    expect(pill.textContent).toBe("只读 · 需更新 Lyo");
+    expect(ui.get(".lyo-sync-hero").textContent).not.toContain("同步失败");
+    read.mockResolvedValue({ ...status, sync_state: "error" });
+    await ui.click(ui.button("立即本地快照", ui.dialog()));
+    expect(pill.dataset.state).toBe("offline");
+    expect(pill.textContent).toBe("仅本地保存");
+    await bridge.saveKoofrSyncConfig("user@example.test", "test", "space");
+    await ui.click(ui.button("立即本地快照", ui.dialog()));
+    expect(pill.dataset.state).toBe("error");
+    expect(pill.textContent).toBe("同步失败");
+  });
+
+  it("AC-023-03 lists valid parents in sidebar order and rejects injected cycle targets", async () => {
+    const bridge = memory();
+    const current = await bridge.createPage(null, "当前页");
+    const child = await bridge.createPage(current, "子页面");
+    const grandchild = await bridge.createPage(child, "孙页面");
+    const sibling = await bridge.createPage(null, "另一页");
+    const nest = await bridge.createPage(sibling, "另一页的子页面");
+    const selfCycle = await bridge.createPage(null, "自环");
+    const cycleA = await bridge.createPage(null, "环 A");
+    const cycleB = await bridge.createPage(null, "环 B");
+    await bridge.togglePin(cycleA);
+    const entries = await bridge.listPages();
+    const cycles = new Map([
+      [selfCycle, selfCycle],
+      [cycleA, cycleB],
+      [cycleB, cycleA],
+    ]);
+    vi.spyOn(bridge, "listPages").mockResolvedValue(
+      entries.map((entry) => ({
+        ...entry,
+        parent_id: cycles.get(entry.doc_id) ?? entry.parent_id,
+      })),
+    );
+    const move = vi.spyOn(bridge, "movePage");
+    const ui = await mount(bridge);
+    async function openMove() {
+      await ui.click(ui.get('.lyo-tree-menu[aria-label="当前页 的页面操作"]'));
+      await ui.click(ui.button("移动到…", ui.get('[role="menu"]')));
+      return ui.get<HTMLSelectElement>('select[aria-label="移动到"]');
+    }
+    const first = await openMove();
+    expect(
+      Array.from(first.options, ({ value, textContent }) => [
+        value,
+        textContent,
+      ]),
+    ).toEqual([
+      ["", "顶层（我的页面）"],
+      [sibling, "另一页"],
+      [nest, "\u00a0\u00a0另一页的子页面"],
+    ]);
+    for (const target of [current, grandchild]) {
+      const select = target === current ? first : await openMove();
+      await act(async () => {
+        select.add(new ui.window.Option("测试注入", target));
+        select.value = target;
+        select.dispatchEvent(new ui.window.Event("change", { bubbles: true }));
+      });
+      expect(move).not.toHaveBeenCalled();
+      expect(ui.get('.lyo-toast[role="alert"]').textContent).toContain(
+        "不能移动到自身或子页面下",
+      );
+    }
+    const valid = await openMove();
+    await act(async () => {
+      valid.value = nest;
+      valid.dispatchEvent(new ui.window.Event("change", { bubbles: true }));
+    });
+    expect(move).toHaveBeenCalledWith(current, nest, 0);
+
+    const cycleMenu = vi
+      .spyOn(bridge, "showContextMenu")
+      .mockResolvedValueOnce("move");
+    const cyclePage = Array.from(
+      ui.host.querySelectorAll<HTMLElement>("[data-context-page]"),
+    ).find((row) => row.dataset.contextPage === cycleA);
+    if (!cyclePage) throw new Error("Missing pinned cycle page");
+    await act(async () => {
+      cyclePage.dispatchEvent(
+        new ui.window.MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(cycleMenu).toHaveBeenCalled();
+    const cycleSelect = ui.get<HTMLSelectElement>(
+      'select[aria-label="移动到"]',
+    );
+    expect(Array.from(cycleSelect.options, ({ value }) => value)).not.toContain(
+      cycleB,
+    );
+    await act(async () => {
+      cycleSelect.add(new ui.window.Option("测试注入", cycleB));
+      cycleSelect.value = cycleB;
+      cycleSelect.dispatchEvent(
+        new ui.window.Event("change", { bubbles: true }),
+      );
+    });
+    expect(move).toHaveBeenCalledTimes(1);
+  });
+
+  it("AC-023-04 remembers only successful export directories and restores them on reopen", async () => {
+    const bridge = memory();
+    await bridge.recordPageOpened(await bridge.createPage(null, "导出页"));
+    const fallback = vi.spyOn(bridge, "defaultExportDir");
+    const markdown = vi.spyOn(bridge, "exportMarkdown");
+    const pdf = vi.spyOn(bridge, "exportPdf");
+    const ui = await mount(bridge);
+    const field = () =>
+      ui.get<HTMLInputElement>('input[aria-label="导出路径"]', ui.dialog());
+    const reopen = async () => {
+      await ui.key(field(), "Escape");
+      await ui.openTransfer();
+    };
+    await ui.openTransfer();
+    expect(field().value).toBe("~/Documents");
+    await ui.type(field(), " /tmp/markdown ");
+    await ui.click(ui.button("当前页 Markdown", ui.dialog()));
+    expect(markdown).toHaveBeenCalledWith(
+      expect.any(String),
+      "/tmp/markdown",
+      false,
+    );
+    expect(localStorage.getItem("lyo-export-dir")).toBe("/tmp/markdown");
+    await reopen();
+    expect(field().value).toBe("/tmp/markdown");
+    pdf.mockRejectedValueOnce(new Error("导出失败"));
+    await ui.type(field(), "/tmp/pdf/report.pdf");
+    await ui.click(ui.button("当前页 PDF", ui.dialog()));
+    expect(localStorage.getItem("lyo-export-dir")).toBe("/tmp/markdown");
+    await ui.click(ui.button("当前页 PDF", ui.dialog()));
+    expect(pdf).toHaveBeenLastCalledWith(
+      expect.any(String),
+      "/tmp/pdf/report.pdf",
+      expect.any(String),
+    );
+    expect(localStorage.getItem("lyo-export-dir")).toBe("/tmp/pdf");
+    await reopen();
+    expect(field().value).toBe("/tmp/pdf");
+    expect(fallback).toHaveBeenCalledTimes(1);
+  });
+
+  it("AC-023-05 uploads with the saved Koofr account and permits an explicit alternate account", async () => {
+    const bridge = memory();
+    await expect(bridge.uploadSnapshotToKoofr()).rejects.toThrow(
+      "请先在 Koofr 容灾备份中保存凭据",
+    );
+    await bridge.saveKoofrSyncConfig("saved@example.test", "test", "space");
+    await bridge.createLocalSnapshot();
+    const upload = vi.spyOn(bridge, "uploadSnapshotToKoofr");
+    const ui = await mount(bridge);
+    await ui.click(ui.get(".lyo-sync-pill"));
+    await ui.click(ui.button("Koofr 容灾备份", ui.dialog()));
+    const submit = ui.button("上传快照到 Koofr", ui.dialog());
+    const card = submit.closest("section");
+    if (!card) throw new Error("Missing snapshot card");
+    expect(card.textContent).toContain(
+      "将使用已保存的 Koofr 账号 saved@example.test",
+    );
+    expect(card.querySelector("input")).toBeNull();
+    await ui.click(submit);
+    expect(upload).toHaveBeenLastCalledWith(undefined);
+    expect((await bridge.getVaultStatus()).last_backup_at).not.toBeNull();
+
+    const alternate = ui.button("使用其他账号", card);
+    await ui.click(alternate);
+    expect(alternate.getAttribute("aria-expanded")).toBe("true");
+    await ui.type(
+      ui.get<HTMLInputElement>('input[name="username"]', card),
+      "other@example.test",
+    );
+    await ui.type(
+      ui.get<HTMLInputElement>('input[name="password"]', card),
+      "other-test-password",
+    );
+    await ui.click(submit);
+    expect(upload).toHaveBeenLastCalledWith({
+      username: "other@example.test",
+      password: "other-test-password",
+    });
+    await ui.click(alternate);
+    expect(card.querySelector("input")).toBeNull();
   });
 
   it("AC-022-07 shows matching page and input menus and suppresses the blank-area menu", async () => {

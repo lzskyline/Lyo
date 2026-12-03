@@ -49,7 +49,10 @@ import {
   readKeyMatrix,
   runKeyAction,
 } from "../packages/editor/src/keymap";
-import { normalizeMarkdownPaste } from "../packages/editor/src/markdownPaste";
+import {
+  normalizeMarkdownPaste,
+  pasteMarkdown,
+} from "../packages/editor/src/markdownPaste";
 import {
   insertPageMention,
   parseMentionQuery,
@@ -111,6 +114,70 @@ describe("F-005 AC-005-02 markdown", () => {
     expect(doc.child(1).type.name).toBe("bullet_list");
     expect(doc.textContent).toContain("粗体");
     expect(doc.toJSON()).toMatchObject({ type: "doc" });
+  });
+
+  it("AC-023-01 parses GFM tables with aligned separators, inline marks, escapes and uneven data rows", () => {
+    const doc = pasteMarkdown(
+      [
+        "标题 | **列名** | `列码`",
+        ":--- | :--: | ---: | ---",
+        String.raw`| a\|b |`,
+        "x | y | z | ignored",
+        "下一个段落",
+        "| 单列 |",
+        "| --- |",
+      ].join("\n"),
+    );
+    doc.check();
+    expect(doc.childCount).toBe(3);
+    const table = doc.child(0);
+    expect(table.type.name).toBe("table");
+    const header = table.child(0);
+    expect(header.type.name).toBe("table_row");
+    expect(header.content.content.map((cell) => cell.type.name)).toEqual([
+      "table_header",
+      "table_header",
+      "table_header",
+    ]);
+    expect(header.child(1).firstChild?.firstChild?.marks[0]?.type.name).toBe(
+      "bold",
+    );
+    expect(header.child(2).firstChild?.firstChild?.marks[0]?.type.name).toBe(
+      "code",
+    );
+    expect(
+      table
+        .child(1)
+        .content.content.map((cell) => [cell.type.name, cell.textContent]),
+    ).toEqual([
+      ["table_cell", "a|b"],
+      ["table_cell", ""],
+      ["table_cell", ""],
+    ]);
+    expect(
+      table.child(2).content.content.map((cell) => cell.textContent),
+    ).toEqual(["x", "y", "z"]);
+    expect(doc.child(1).textContent).toBe("下一个段落");
+    expect(doc.child(2).childCount).toBe(1);
+  });
+
+  it("AC-023-01 preserves literal pipes and fenced code and accepts long cells", () => {
+    const fencedText = "| a | b |\n| --- | --- |\n\n\n| x | y |";
+    const doc = parseMarkdown(
+      `a | b\n| --- | invalid |\n\n| --- | --- |\n\n~~~text\n${fencedText}\n~~~`,
+    );
+    expect(doc.content.content.map((node) => node.type.name)).toEqual([
+      "paragraph",
+      "paragraph",
+      "paragraph",
+      "code_block",
+    ]);
+    expect(doc.firstChild?.textContent).toBe("a | b");
+    expect(doc.lastChild?.textContent).toBe(fencedText);
+    const wide = "a | ".repeat(150_000);
+    expect(() =>
+      parseMarkdown(`a | b\n--- | ---\n${wide}`).check(),
+    ).not.toThrow();
   });
 
   it("folds consecutive empty paragraphs on paste", () => {
@@ -1004,6 +1071,72 @@ describe("F-017 editor floating UX", () => {
     expect(converted).not.toBeNull();
     if (!converted) throw new Error("convert transaction missing");
     expect(state.apply(converted).doc.firstChild?.attrs.level).toBe(2);
+  });
+
+  it("AC-023-06 applies final-index moves and treats edge moves as no-ops", () => {
+    const state = EditorState.create({ doc: paragraphs("甲", "乙", "丙") });
+    const order = (value: EditorState) =>
+      value.doc.textBetween(0, value.doc.content.size, "/");
+    expect(order(moveBlock(state, 0, 1))).toBe("乙/甲/丙");
+    expect(order(moveBlock(state, 2, 1))).toBe("甲/丙/乙");
+    expect(moveBlock(state, 0, -1)).toBe(state);
+    expect(moveBlock(state, 2, 3)).toBe(state);
+  });
+
+  it("AC-023-06 moves via the block menu and shortcuts and undoes each move in one step", async () => {
+    vi.spyOn(window, "scrollBy").mockImplementation(() => {});
+    vi.spyOn(EditorView.prototype, "coordsAtPos").mockReturnValue({
+      top: 20,
+      left: 0,
+      right: 10,
+      bottom: 40,
+    } as DOMRect);
+    const mounted = mountLyoEditor({
+      docId: "f023-move",
+      initialSnapshot: paragraphs("甲", "乙", "丙").toJSON(),
+    });
+    await hydrate();
+    const view = mounted.view();
+    const order = () =>
+      view.state.doc.textBetween(0, view.state.doc.content.size, "/");
+    act(() => {
+      select(view, 1);
+      view.dom.firstElementChild?.dispatchEvent(
+        new MouseEvent("pointermove", { bubbles: true }),
+      );
+    });
+    act(() =>
+      mounted.host
+        .querySelector<HTMLButtonElement>('button[aria-label="块操作"]')
+        ?.click(),
+    );
+    const menu = mounted.host.querySelector(".lyo-editor__block-menu");
+    const down = [...(menu?.querySelectorAll("button") ?? [])].find(
+      (button) => button.textContent?.trim() === "下移",
+    );
+    expect(down).toBeDefined();
+    act(() => down?.click());
+    expect(order()).toBe("乙/甲/丙");
+    act(() => press(view, "z", { ctrlKey: true }));
+    expect(order()).toBe("甲/乙/丙");
+    await hydrate();
+
+    act(() => select(view, 1));
+    const modShift = { ctrlKey: true, shiftKey: true };
+    act(() => press(view, "ArrowUp", modShift));
+    expect(order()).toBe("甲/乙/丙");
+    act(() => press(view, "ArrowDown", modShift));
+    expect(order()).toBe("乙/甲/丙");
+    act(() => press(view, "ArrowDown", modShift));
+    expect(order()).toBe("乙/丙/甲");
+    act(() => press(view, "ArrowDown", modShift));
+    expect(order()).toBe("乙/丙/甲");
+    act(() => press(view, "z", { ctrlKey: true }));
+    expect(order()).toBe("乙/甲/丙");
+    await hydrate();
+    act(() => select(view, view.state.doc.child(0).nodeSize + 1));
+    act(() => press(view, "ArrowUp", modShift));
+    expect(order()).toBe("甲/乙/丙");
   });
 
   it("AC-017-09 keeps floating chrome free of forbidden layout elements", async () => {

@@ -282,7 +282,7 @@ export class InMemoryHostBridge implements LyoHostBridge {
   };
 
   async defaultExportDir() {
-    return ".";
+    return "~/Documents";
   }
   async exportMarkdown(
     _docId: string | null,
@@ -729,10 +729,12 @@ export class InMemoryHostBridge implements LyoHostBridge {
     };
   }
 
-  async uploadSnapshotToKoofr(credentials: KoofrCredentials) {
-    if (this.snapshotAt === null) throw new Error("请先创建本地快照");
-    if (!credentials.username.trim() || !credentials.password)
+  async uploadSnapshotToKoofr(credentials?: KoofrCredentials) {
+    if (!credentials && !this.syncConfig.koofr_configured)
+      throw new Error("请先在 Koofr 容灾备份中保存凭据");
+    if (credentials && (!credentials.username.trim() || !credentials.password))
       throw new Error("请输入 Koofr 用户名和应用密码");
+    if (this.snapshotAt === null) throw new Error("请先创建本地快照");
     this.backupAt = this.clock();
   }
 

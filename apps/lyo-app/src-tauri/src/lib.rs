@@ -171,9 +171,54 @@ fn sync_config_view(config: &PersistedSyncConfig) -> SyncConfigView {
         workspace_id: config.workspace_id.clone(),
         paired_device_id: config.device_id.clone(),
         vps_paired: config.token.as_ref().is_some_and(|value| !value.is_empty()),
-        koofr_configured: config.koofr_username.is_some() && config.koofr_password.is_some(),
+        koofr_configured: has_saved_koofr_credentials(config),
         koofr_username: config.koofr_username.clone(),
         koofr_webdav_url: config.koofr_webdav_url.clone(),
+    }
+}
+
+const KOOFR_CREDENTIALS_MISSING: &str = "请先在 Koofr 容灾备份中保存凭据";
+
+fn has_saved_koofr_credentials(config: &PersistedSyncConfig) -> bool {
+    config
+        .koofr_username
+        .as_ref()
+        .is_some_and(|username| !username.trim().is_empty())
+        && config
+            .koofr_password
+            .as_ref()
+            .is_some_and(|password| !password.is_empty())
+}
+
+fn resolve_koofr_credentials(
+    credentials: Option<KoofrCredentials>,
+    config: &PersistedSyncConfig,
+) -> CommandResult<(KoofrCredentials, Option<String>)> {
+    if let Some(credentials) = credentials {
+        return Ok((credentials, None));
+    }
+    match (&config.koofr_username, &config.koofr_password) {
+        (Some(username), Some(password)) if !username.trim().is_empty() && !password.is_empty() => {
+            Ok((
+                KoofrCredentials {
+                    username: username.clone(),
+                    password: password.clone(),
+                },
+                config.koofr_webdav_url.clone(),
+            ))
+        }
+        _ => Err(KOOFR_CREDENTIALS_MISSING.into()),
+    }
+}
+
+fn koofr_client(
+    credentials: Option<KoofrCredentials>,
+    config: &PersistedSyncConfig,
+) -> CommandResult<webdav::HttpWebDavClient> {
+    let (credentials, url) = resolve_koofr_credentials(credentials, config)?;
+    match url {
+        Some(url) => webdav::HttpWebDavClient::with_base_url(credentials, url),
+        None => webdav::HttpWebDavClient::new(credentials),
     }
 }
 
@@ -452,28 +497,14 @@ fn trigger_sync(state: State<'_, AppState>) -> CommandResult<SyncRunSummary> {
         _ => None,
     };
     let mut koofr = match (
-        config.koofr_username.as_deref(),
-        config.koofr_password.as_deref(),
+        has_saved_koofr_credentials(&config),
         config.koofr_workspace_id.as_deref(),
-        Some(device_id.as_str()),
     ) {
-        (Some(username), Some(password), Some(workspace), Some(device)) => {
-            let client = match config.koofr_webdav_url.clone() {
-                Some(url) => webdav::HttpWebDavClient::with_base_url(
-                    KoofrCredentials {
-                        username: username.to_owned(),
-                        password: password.to_owned(),
-                    },
-                    url,
-                ),
-                None => webdav::HttpWebDavClient::new(KoofrCredentials {
-                    username: username.to_owned(),
-                    password: password.to_owned(),
-                }),
-            }
-            .map_err(|_| String::from("无法初始化 Koofr WebDAV"))?;
+        (true, Some(workspace)) => {
+            let client =
+                koofr_client(None, &config).map_err(|_| String::from("无法初始化 Koofr WebDAV"))?;
             Some(
-                lyo_core::sync::KoofrWebDavTransport::new(client, workspace, device)
+                lyo_core::sync::KoofrWebDavTransport::new(client, workspace, &device_id)
                     .map_err(command_error)?,
             )
         }
@@ -769,11 +800,16 @@ fn get_vault_status(state: State<'_, AppState>) -> CommandResult<VaultStatus> {
 #[specta]
 async fn upload_snapshot_to_koofr(
     app: AppHandle,
-    credentials: KoofrCredentials,
+    credentials: Option<KoofrCredentials>,
 ) -> CommandResult<()> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        let mut sink = webdav::HttpWebDavSink::new(credentials)?;
+        let config = if credentials.is_none() {
+            read_sync_config(&state.paths.sync_config)?
+        } else {
+            PersistedSyncConfig::default()
+        };
+        let mut sink = koofr_client(credentials, &config)?;
         let status = state.with_vault(VaultStorage::vault_status)?;
         let timestamp = status.last_snapshot_at.ok_or("请先创建本地快照")?;
         let snapshot = state
@@ -1059,9 +1095,15 @@ struct ImportSummary {
 #[tauri::command]
 #[specta]
 fn default_export_dir() -> CommandResult<String> {
-    Ok(env::var("HOME")
-        .map(|home| format!("{home}/Documents"))
-        .unwrap_or_else(|_| String::from(".")))
+    Ok(export_dir_for_home(env::var_os("HOME")))
+}
+
+fn export_dir_for_home(home: Option<std::ffi::OsString>) -> String {
+    home.filter(|home| !home.is_empty())
+        .map(|home| PathBuf::from(home).join("Documents"))
+        .unwrap_or_else(env::temp_dir)
+        .to_string_lossy()
+        .into_owned()
 }
 
 #[tauri::command]
@@ -1394,6 +1436,53 @@ mod tests {
     use tauri::ipc::{CallbackFn, InvokeBody, InvokeResponseBody};
     use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, INVOKE_KEY};
     use tauri::webview::InvokeRequest;
+
+    #[test]
+    fn ac_023_04_export_directory_falls_back_to_temp_without_home() {
+        assert_eq!(export_dir_for_home(None), env::temp_dir().to_string_lossy());
+        assert_eq!(
+            export_dir_for_home(Some("/home/lyo".into())),
+            "/home/lyo/Documents"
+        );
+    }
+
+    #[test]
+    fn ac_023_05_resolves_saved_koofr_credentials_and_webdav_url() {
+        let config = PersistedSyncConfig {
+            koofr_username: Some("saved@example.test".into()),
+            koofr_password: Some("test-password".into()),
+            koofr_webdav_url: Some("https://example.test/dav".into()),
+            ..PersistedSyncConfig::default()
+        };
+        let (credentials, url) = resolve_koofr_credentials(None, &config).expect("saved account");
+        assert_eq!(credentials.username, "saved@example.test");
+        assert_eq!(credentials.password, "test-password");
+        assert_eq!(url.as_deref(), Some("https://example.test/dav"));
+
+        let alternate = KoofrCredentials {
+            username: "alternate@example.test".into(),
+            password: "other-password".into(),
+        };
+        let (credentials, url) =
+            resolve_koofr_credentials(Some(alternate), &config).expect("explicit account");
+        assert_eq!(credentials.username, "alternate@example.test");
+        assert_eq!(credentials.password, "other-password");
+        assert_eq!(url, None);
+    }
+
+    #[test]
+    fn ac_023_05_reports_missing_or_incomplete_koofr_credentials() {
+        let config = PersistedSyncConfig {
+            koofr_username: Some("saved@example.test".into()),
+            ..PersistedSyncConfig::default()
+        };
+        for config in [PersistedSyncConfig::default(), config] {
+            assert_eq!(
+                resolve_koofr_credentials(None, &config).err().as_deref(),
+                Some("请先在 Koofr 容灾备份中保存凭据"),
+            );
+        }
+    }
 
     #[test]
     // AC-021-01

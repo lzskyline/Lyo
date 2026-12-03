@@ -690,7 +690,8 @@ body {
 .lyo-sync-pill[data-state="synced"] .lyo-status-dot {
   background: var(--lyo-status-success);
 }
-.lyo-sync-pill[data-state="pending"] .lyo-status-dot {
+.lyo-sync-pill:is([data-state="pending"], [data-state="readonly"])
+  .lyo-status-dot {
   background: var(--lyo-status-warning);
 }
 .lyo-sync-pill[data-state="error"] .lyo-status-dot {
@@ -1181,8 +1182,11 @@ body {
   background: var(--lyo-status-danger-subtle);
   color: var(--lyo-status-danger);
 }
-.lyo-sync-hero__icon[data-state="offline"],
-.lyo-sync-hero__icon[data-state="read-only"] {
+.lyo-sync-hero__icon[data-state="readonly"] {
+  background: var(--lyo-status-warning-subtle);
+  color: var(--lyo-status-warning);
+}
+.lyo-sync-hero__icon[data-state="offline"] {
   background: var(--lyo-surface-active);
   color: var(--lyo-status-offline);
 }

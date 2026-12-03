@@ -38,7 +38,7 @@ export function pasteMarkdown(
   markdown: string,
   schema: Schema = editorSchema,
 ): ProseMirrorNode {
-  return parseMarkdown(normalizeClipboard(markdown), schema);
+  return parseMarkdown(markdown, schema);
 }
 
 export function parseMarkdownToSlice(

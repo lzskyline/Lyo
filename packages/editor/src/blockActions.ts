@@ -4,6 +4,7 @@ import {
   type Node as ProseMirrorNode,
 } from "prosemirror-model";
 import type { EditorState, Transaction } from "prosemirror-state";
+import { StepMap } from "prosemirror-transform";
 import type { SemanticColor } from "../../doc-schema/src/generated/schema";
 import { normalizeSemanticColor } from "./schema";
 
@@ -63,23 +64,8 @@ export function moveBlock(
   fromIndex: number,
   toIndex: number,
 ): EditorState {
-  if (
-    fromIndex === toIndex ||
-    fromIndex < 0 ||
-    toIndex < 0 ||
-    fromIndex >= state.doc.childCount ||
-    toIndex >= state.doc.childCount
-  )
-    return state;
-  const source = blockAt(state, fromIndex);
-  const sourceOffset = blockOffset(state, fromIndex);
-  let tr = state.tr.delete(sourceOffset, sourceOffset + source.nodeSize);
-  const adjusted = fromIndex < toIndex ? toIndex - 1 : toIndex;
-  let targetOffset = 0;
-  for (let current = 0; current < adjusted; current += 1)
-    targetOffset += tr.doc.child(current).nodeSize;
-  tr = tr.insert(targetOffset, source);
-  return state.apply(tr);
+  const tr = moveBlockTransaction(state, fromIndex, toIndex);
+  return tr ? state.apply(tr) : state;
 }
 
 export function moveBlockTransaction(
@@ -88,6 +74,8 @@ export function moveBlockTransaction(
   toIndex: number,
 ): Transaction | null {
   if (
+    !Number.isInteger(fromIndex) ||
+    !Number.isInteger(toIndex) ||
     fromIndex === toIndex ||
     fromIndex < 0 ||
     toIndex < 0 ||
@@ -99,14 +87,20 @@ export function moveBlockTransaction(
   const sourceOffset = blockOffset(state, fromIndex);
   const tr = state.tr.delete(sourceOffset, sourceOffset + source.nodeSize);
   let targetOffset = 0;
-  const targetIndex = toIndex;
-  for (
-    let current = 0;
-    current < targetIndex && current < tr.doc.childCount;
-    current += 1
-  )
+  for (let current = 0; current < toIndex; current += 1)
     targetOffset += tr.doc.child(current).nodeSize;
-  return tr.insert(targetOffset, source);
+  tr.insert(targetOffset, source);
+  const { selection } = state;
+  if (
+    selection.from >= sourceOffset &&
+    selection.to <= sourceOffset + source.nodeSize
+  ) {
+    const movedSelection = selection
+      .getBookmark()
+      .map(StepMap.offset(targetOffset - sourceOffset));
+    tr.setSelection(movedSelection.resolve(tr.doc));
+  }
+  return tr;
 }
 
 export function setBlockSemanticColorTransaction(
