@@ -54,6 +54,7 @@ type DiagramRequest = {
   fontStack?: string;
 };
 type DiagramOutput = { svg: string; error?: string; errorLine?: number };
+type AttachmentDownload = { sha256: string; name: string; path: string };
 
 type EditorProps = {
   docId: string;
@@ -63,6 +64,17 @@ type EditorProps = {
   onQueryPages: (query: string, heading?: string) => Promise<MentionPage[]>;
   onOutlineChange: (outline: EditorHeading[]) => void;
   renderDiagram?: (request: DiagramRequest) => Promise<DiagramOutput>;
+  attachments: Pick<
+    LyoHostBridge,
+    | "putAttachment"
+    | "getAttachmentMeta"
+    | "openAttachment"
+    | "downloadAttachment"
+    | "revealAttachment"
+  > & {
+    onDownload: (sha256: string, name: string, path: string) => void;
+    onError: (error: unknown) => void;
+  };
 };
 
 type Popup =
@@ -189,6 +201,8 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
   const [right, setRight] = useState(widePreference);
   const [panel, setPanel] = useState<Panel>(null);
   const [error, setError] = useState("");
+  const [downloadedAttachment, setDownloadedAttachment] =
+    useState<AttachmentDownload | null>(null);
   const [opening, setOpening] = useState(true);
   const [popup, setPopup] = useState<Popup | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
@@ -218,6 +232,23 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
   const report = useCallback((problem: unknown) => {
     setError(problem instanceof Error ? problem.message : String(problem));
   }, []);
+  // Recheck mounted cards after synchronization can make missing blobs local.
+  const attachments = useMemo<EditorProps["attachments"]>(
+    () => ({
+      putAttachment: (name, mime, bytes) =>
+        bridge.putAttachment(name, mime, bytes),
+      getAttachmentMeta: (sha256) => bridge.getAttachmentMeta(sha256),
+      openAttachment: (sha256, name) => bridge.openAttachment(sha256, name),
+      downloadAttachment: (sha256, name) =>
+        bridge.downloadAttachment(sha256, name),
+      revealAttachment: (sha256, name, path) =>
+        bridge.revealAttachment(sha256, name, path),
+      onDownload: (sha256, name, path) =>
+        setDownloadedAttachment({ sha256, name, path }),
+      onError: report,
+    }),
+    [bridge, report, syncRun],
+  );
   const loadDiagramRenderer = useMemo(() => {
     const load = async () => {
       const diagrams = await import("@lyo/diagrams/src/index");
@@ -1219,6 +1250,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
                     onQueryPages={queryMentionPages}
                     onOutlineChange={setEditorOutline}
                     renderDiagram={diagramRenderer}
+                    attachments={attachments}
                   />
                 </Suspense>
               )}
@@ -1321,7 +1353,9 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
           </span>
         )}
       </footer>
-      {(error || bulkAlerts.some((alert) => !alert.dismissed)) && (
+      {(error ||
+        downloadedAttachment ||
+        bulkAlerts.some((alert) => !alert.dismissed)) && (
         <div className="lyo-toast-region">
           {error && (
             <div className="lyo-toast" data-tone="danger" role="alert">
@@ -1332,6 +1366,36 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
                 className="lyo-icon-btn"
                 aria-label="关闭提示"
                 onClick={() => setError("")}
+              >
+                <Icon name="close" />
+              </button>
+            </div>
+          )}
+          {downloadedAttachment && (
+            <div className="lyo-toast" data-tone="success" role="status">
+              <Icon name="check-circle" />
+              <span>已保存到「下载」</span>
+              <button
+                type="button"
+                className="lyo-btn"
+                data-variant="ghost"
+                onClick={() =>
+                  safely(
+                    bridge.revealAttachment(
+                      downloadedAttachment.sha256,
+                      downloadedAttachment.name,
+                      downloadedAttachment.path,
+                    ),
+                  )
+                }
+              >
+                在 Finder 中显示
+              </button>
+              <button
+                type="button"
+                className="lyo-icon-btn"
+                aria-label="关闭下载提示"
+                onClick={() => setDownloadedAttachment(null)}
               >
                 <Icon name="close" />
               </button>

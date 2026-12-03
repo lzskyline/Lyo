@@ -1,9 +1,14 @@
 use std::env;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use base64::{engine::general_purpose::STANDARD, Engine};
+use lyo_core::blobs::{
+    copy_attachment_to_downloads, materialize_attachment, sanitize_attachment_name, BlobMeta,
+};
 use lyo_core::VaultStorage;
 use serde::{Deserialize, Serialize};
 use specta::{specta, Type};
@@ -829,6 +834,205 @@ fn prune_diagram_cache(state: State<'_, AppState>, max_entries: u32) -> CommandR
     u32::try_from(removed).map_err(|_| String::from("图表缓存清理计数超出范围"))
 }
 
+const MAX_ATTACHMENT_BYTES: usize = 50 * 1024 * 1024;
+const ATTACHMENT_TOO_LARGE: &str = "附件超过 50 MB 上限";
+
+#[derive(Serialize, Type)]
+struct AttachmentMeta {
+    sha256: String,
+    name: String,
+    mime: String,
+    size: u32,
+}
+
+#[derive(Serialize, Type)]
+struct AttachmentBlobMeta {
+    sha256: String,
+    mime: String,
+    size: u32,
+}
+
+impl TryFrom<BlobMeta> for AttachmentBlobMeta {
+    type Error = String;
+
+    fn try_from(meta: BlobMeta) -> CommandResult<Self> {
+        Ok(Self {
+            sha256: meta.sha256,
+            mime: meta.mime,
+            size: u32::try_from(meta.size).map_err(|_| "附件大小超出范围")?,
+        })
+    }
+}
+
+fn save_attachment(
+    state: &AppState,
+    name: &str,
+    mime: &str,
+    data_base64: &str,
+) -> CommandResult<AttachmentMeta> {
+    if data_base64.len() > MAX_ATTACHMENT_BYTES.div_ceil(3) * 4 {
+        return Err(ATTACHMENT_TOO_LARGE.to_owned());
+    }
+    let bytes = STANDARD
+        .decode(data_base64)
+        .map_err(|_| "附件数据编码无效")?;
+    if bytes.len() > MAX_ATTACHMENT_BYTES {
+        return Err(ATTACHMENT_TOO_LARGE.to_owned());
+    }
+    let mime = if mime.trim().is_empty() {
+        "application/octet-stream"
+    } else {
+        mime
+    };
+    let blob =
+        state.with_vault(|vault| vault.put_blob(&state.paths.blobs, &bytes, mime, None, None))?;
+    let blob = AttachmentBlobMeta::try_from(blob)?;
+    Ok(AttachmentMeta {
+        sha256: blob.sha256,
+        name: sanitize_attachment_name(name),
+        mime: blob.mime,
+        size: blob.size,
+    })
+}
+
+#[tauri::command]
+#[specta]
+async fn attachment_put(
+    app: AppHandle,
+    name: String,
+    mime: String,
+    data_base64: String,
+) -> CommandResult<AttachmentMeta> {
+    tauri::async_runtime::spawn_blocking(move || {
+        save_attachment(&app.state::<AppState>(), &name, &mime, &data_base64)
+    })
+    .await
+    .map_err(|_| "附件保存任务中断")?
+}
+
+#[tauri::command]
+#[specta]
+fn attachment_meta(
+    state: State<'_, AppState>,
+    sha256: String,
+) -> CommandResult<Option<AttachmentBlobMeta>> {
+    state
+        .with_vault(|vault| vault.get_blob_meta(&state.paths.blobs, &sha256))?
+        .map(AttachmentBlobMeta::try_from)
+        .transpose()
+}
+
+fn attachment_cache_path(app: &AppHandle, sha256: &str, name: &str) -> CommandResult<PathBuf> {
+    let cache = app.path().app_cache_dir().map_err(|_| "无法定位附件缓存")?;
+    let state = app.state::<AppState>();
+    materialize_attachment(&state.paths.blobs, &cache, sha256, name)
+        .map_err(|_| "无法读取本机附件".to_owned())
+}
+
+fn run_attachment_action(path: &Path, reveal: bool) -> CommandResult<()> {
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = Command::new("/usr/bin/open");
+        if reveal {
+            command.arg("-R");
+        }
+        command.arg("--").arg(path);
+        command
+    };
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        if reveal {
+            let mut command = Command::new("explorer.exe");
+            let mut argument = std::ffi::OsString::from("/select,");
+            argument.push(path);
+            command.arg(argument);
+            command
+        } else {
+            use std::os::windows::process::CommandExt;
+            let mut command = Command::new("cmd.exe");
+            // Keep the command fixed and quote the path expansion. Windows
+            // filenames cannot contain a quote, and delayed expansion is off.
+            command
+                .args(["/D", "/V:OFF", "/C"])
+                .raw_arg("start \"\" \"%LYO_ATTACHMENT_PATH%\"")
+                .env("LYO_ATTACHMENT_PATH", path);
+            command
+        }
+    };
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let mut command = {
+        let mut command = Command::new("xdg-open");
+        command.arg(if reveal {
+            path.parent().ok_or("无法定位附件所在目录")?
+        } else {
+            path
+        });
+        command
+    };
+    #[cfg(target_os = "windows")]
+    let launched = command.spawn().is_ok();
+    #[cfg(not(target_os = "windows"))]
+    let launched = command.output().is_ok_and(|output| output.status.success());
+    if launched {
+        Ok(())
+    } else {
+        Err("系统无法打开附件".to_owned())
+    }
+}
+
+#[tauri::command]
+#[specta]
+async fn attachment_open(app: AppHandle, sha256: String, name: String) -> CommandResult<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        run_attachment_action(&attachment_cache_path(&app, &sha256, &name)?, false)
+    })
+    .await
+    .map_err(|_| "附件打开任务中断")?
+}
+
+#[tauri::command]
+#[specta]
+async fn attachment_download(
+    app: AppHandle,
+    sha256: String,
+    name: String,
+) -> CommandResult<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let downloads = app.path().download_dir().map_err(|_| "无法定位下载目录")?;
+        let path = copy_attachment_to_downloads(&state.paths.blobs, &downloads, &sha256, &name)
+            .map_err(|_| "无法将附件保存到下载目录")?;
+        Ok(path.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|_| "附件下载任务中断")?
+}
+
+fn downloaded_attachment_path(downloads: &Path, requested: &Path) -> CommandResult<PathBuf> {
+    let path = requested.canonicalize().map_err(|_| "找不到已下载的附件")?;
+    let downloads = downloads.canonicalize().map_err(|_| "无法定位下载目录")?;
+    if path.parent() != Some(downloads.as_path()) || !path.is_file() {
+        return Err("找不到已下载的附件".to_owned());
+    }
+    Ok(path)
+}
+
+#[tauri::command]
+#[specta]
+async fn attachment_reveal(app: AppHandle, sha256: String, name: String) -> CommandResult<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = if sha256.is_empty() {
+            let downloads = app.path().download_dir().map_err(|_| "无法定位下载目录")?;
+            downloaded_attachment_path(&downloads, Path::new(&name))?
+        } else {
+            attachment_cache_path(&app, &sha256, &name)?
+        };
+        run_attachment_action(&path, true)
+    })
+    .await
+    .map_err(|_| "附件定位任务中断")?
+}
+
 #[derive(Serialize, Type)]
 struct MarkdownExportSummary {
     exported_pages: u32,
@@ -1061,6 +1265,11 @@ pub fn typed_commands() -> Commands<tauri::Wry> {
             get_diagram_svg,
             put_diagram_svg,
             prune_diagram_cache,
+            attachment_put,
+            attachment_meta,
+            attachment_open,
+            attachment_download,
+            attachment_reveal,
             load_document_snapshot_bytes,
             apply_document_update_bytes,
         ]),
@@ -1106,7 +1315,12 @@ pub fn typed_commands() -> Commands<tauri::Wry> {
                 load_first_paint_cache,
                 get_diagram_svg,
                 put_diagram_svg,
-                prune_diagram_cache
+                prune_diagram_cache,
+                attachment_put,
+                attachment_meta,
+                attachment_open,
+                attachment_download,
+                attachment_reveal
             ](types),
             accessor_names: std::collections::BTreeMap::new(),
         }),
@@ -1180,6 +1394,45 @@ mod tests {
     use tauri::ipc::{CallbackFn, InvokeBody, InvokeResponseBody};
     use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, INVOKE_KEY};
     use tauri::webview::InvokeRequest;
+
+    #[test]
+    // AC-021-01
+    fn attachment_put_rejects_oversized_and_invalid_payloads_without_residue() {
+        let sandbox = std::env::temp_dir().join(format!("lyo-f021-put-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&sandbox);
+        let state = AppState::open(sandbox.clone()).expect("test vault");
+        let encoded = "A".repeat(MAX_ATTACHMENT_BYTES.div_ceil(3) * 4);
+        let error = save_attachment(&state, "large.pdf", "application/pdf", &encoded)
+            .err()
+            .expect("decoded payload exceeds limit by one byte");
+        assert_eq!(error, ATTACHMENT_TOO_LARGE);
+        assert!(save_attachment(&state, "invalid.pdf", "application/pdf", "?").is_err());
+        assert_eq!(
+            fs::read_dir(&state.paths.blobs)
+                .expect("CAS entries")
+                .count(),
+            0
+        );
+        for channel in ["vps", "koofr"] {
+            assert!(state
+                .with_vault(|vault| vault.list_pending_blob_uploads(channel))
+                .expect("no pending metadata")
+                .is_empty());
+        }
+        drop(encoded);
+        let saved = save_attachment(&state, " report/summary.pdf ", "application/pdf", "YWJj")
+            .expect("save valid attachment");
+        assert_eq!(saved.name, "reportsummary.pdf");
+        assert_eq!(saved.size, 3);
+        let meta = state
+            .with_vault(|vault| vault.get_blob_meta(&state.paths.blobs, &saved.sha256))
+            .expect("query metadata")
+            .expect("local blob");
+        assert_eq!(meta.mime, saved.mime);
+        assert_eq!(meta.size, u64::from(saved.size));
+        drop(state);
+        fs::remove_dir_all(sandbox).expect("remove test vault");
+    }
 
     #[test]
     // AC-008-02

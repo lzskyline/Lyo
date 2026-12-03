@@ -2,6 +2,11 @@
 
 > 仅滚动保留最近 20 条，更早记录留在 git 历史。
 
+- **2026-12-03** | 主控：Gemini 4 Neon | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-021
+  - 完成用户实机反馈 + Claude Opus 5.5 定稿方案最终阶段 Phase C（`F-021` 附件块全栈落地）：在 `crates/lyo-core/src/blobs.rs` 实现文件名净化（含 Windows 保留设备名防护与 UTF-8 255 字节边界截断）、缓存幂等物化、`hard_link` 并发防覆盖自动编号下载及 `VaultStorage::get_blob_meta`；在 `apps/lyo-app/src-tauri/src/lib.rs` 注册 5 条 `tauri-specta` 强类型 IPC（`attachment_put` 50 MiB 硬上限零残留拒收、`attachment_meta`、`attachment_open` 使用 `/usr/bin/open --` 防参数注入、`attachment_download`、`attachment_reveal` canonicalize 路径越界拦截）并生成零漂移绑定；`tauri.conf.json` 设 `dragDropEnabled: false` 统一 HTML5 拖放与文件选择路径；在 `packages/host-bridge` 与 `InMemoryHostBridge` 补齐 WebCrypto SHA-256 附件桥接；落地 4 态交互式 `fileAttachmentView.ts`（空态主动弹选文件/拖拽上传、上传中进度条、已上传类型色块 + 保留扩展名截断 + 打开/下载/替换/Finder 定位/复制/删除、本机缺失态）及正文拖放/粘贴文件直接插入，配合下载完成 Toast 一键在 Finder 中显示。
+  - 主控独立安全与代码审计并复跑 `just verify`（145 Vitest + 70 Rust + 5 fuzz + 10/10 harness + Biome 0 errors + Vite build）、`cargo deny check` 与 `check-specs --verify-ac F-021` 全绿。
+  - 下一步：提交 `F-021`，执行 `just release mac` 重新编译并签名输出最终版 `dist/mac/Lyo.app` 与 `dist/server/lyo-sync-server`，全量复核交付。
+
 - **2026-12-03** | 主控：Gemini 4 Neon | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-020
   - 完成用户实机反馈 + Claude Opus 5.5 定稿方案 Phase B（`F-020` 编辑器浮层重做、底部点击区、代码块离线高亮与融合风格图表块）：扩展 `ui.syntax.*` 与 `ui.diagram.*` 双主题 Token；重写 `floating.ts`（`visibleBoundary` / `computePosition` / `watchFloating` 固定视口定位与上下左右翻转/钳位/`maxHeight`）；将块操作菜单重构为 220px 单列 `.lyo-menu`（转换/颜色二级子菜单、8 列文字 "A"/底色网格）、选区浮条拖选隐藏 `mouseup` 显示、Slash 菜单 248px 带 Markdown 提示与无匹配自动关闭；新增 wolai 同款 240px 底部点击热区 + `prosemirror-gapcursor` + 键盘退出代码块与原子块 + 标题间距阶梯；落地 `codeBlockView.ts`（22 门可搜可切换语言、自动换行、一键复制、禁用 `spellcheck`/`autocorrect`/`insertReplacementText`/智能弯引号、Tab/Enter 缩进与 `Mod-A`）及 `lowlight` 按需拆块增量高亮插件（21 个语法分包、9.12kB gz 核心、`check-startup-imports` 硬拦截且带 IME 避让与 `doc.toJSON()` 零变更断言）；重构单层卡片图表块（预览/分栏/代码三态、自定义引擎菜单、出错保留旧预览 + 错误条），Mermaid 切至 `theme: "base"` 字面 Token 色值（`DIAGRAM_THEME_VERSION = "lyo-base-1"`），PlantUML 前置 `plantumlSkin` 并回算行号。
   - 主控独立审计 diff 并复跑 `just verify`（139 Vitest + 65 Rust + 5 fuzz + 10/10 harness + Biome 0 errors + Vite build）与 `check-specs --verify-ac F-020` 全绿。

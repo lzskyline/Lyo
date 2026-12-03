@@ -48,6 +48,11 @@ if (root === process.cwd()) {
     "get_diagram_svg",
     "put_diagram_svg",
     "prune_diagram_cache",
+    "attachment_put",
+    "attachment_meta",
+    "attachment_open",
+    "attachment_download",
+    "attachment_reveal",
   ];
   for (const name of structuredCommands) {
     if (!text.includes(`("${name}",`)) fail(`missing IPC command binding: ${name}`);

@@ -47,7 +47,12 @@ export const commands = {
 	getDiagramSvg: (cacheKey: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("get_diagram_svg", { cacheKey }, options),
 	putDiagramSvg: (cacheKey: string, engine: string, svg: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("put_diagram_svg", { cacheKey, engine, svg }, options),
 	pruneDiagramCache: (maxEntries: number, options?: InvokeOptions) => __TAURI_INVOKE<number>("prune_diagram_cache", { maxEntries }, options),
+	attachmentPut: (name: string, mime: string, dataBase64: string, options?: InvokeOptions) => __TAURI_INVOKE<AttachmentMeta>("attachment_put", { name, mime, dataBase64 }, options),
+	attachmentMeta: (sha256: string, options?: InvokeOptions) => __TAURI_INVOKE<AttachmentBlobMeta | null>("attachment_meta", { sha256 }, options),
+	attachmentOpen: (sha256: string, name: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("attachment_open", { sha256, name }, options),
+	attachmentDownload: (sha256: string, name: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("attachment_download", { sha256, name }, options),
+	attachmentReveal: (sha256: string, name: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("attachment_reveal", { sha256, name }, options),
 };
 
-import type { Backlink, BulkDeleteAlertView, DiffBlock, DiffKind, DocumentMeta, DocumentMeta_Deserialize, DocumentMeta_Serialize, FirstPaintCache, HealthResponse, ImportSummary, KoofrCredentials, MarkdownExportSummary, OutlineItem, PageEntry, PageEntry_Deserialize, PageEntry_Serialize, PdfExportSummary, Revision, SearchHit, SearchHit_Deserialize, SearchHit_Serialize, SyncConfigView, SyncConfigView_Deserialize, SyncConfigView_Serialize, SyncRunSummary, VaultStatus, VaultStatus_Deserialize, VaultStatus_Serialize } from "./types";
+import type { AttachmentBlobMeta, AttachmentMeta, Backlink, BulkDeleteAlertView, DiffBlock, DiffKind, DocumentMeta, DocumentMeta_Deserialize, DocumentMeta_Serialize, FirstPaintCache, HealthResponse, ImportSummary, KoofrCredentials, MarkdownExportSummary, OutlineItem, PageEntry, PageEntry_Deserialize, PageEntry_Serialize, PdfExportSummary, Revision, SearchHit, SearchHit_Deserialize, SearchHit_Serialize, SyncConfigView, SyncConfigView_Deserialize, SyncConfigView_Serialize, SyncRunSummary, VaultStatus, VaultStatus_Deserialize, VaultStatus_Serialize } from "./types";
 export type * from "./types";

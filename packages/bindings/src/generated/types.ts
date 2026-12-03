@@ -1,5 +1,18 @@
 // GENERATED FILE — DO NOT EDIT
 /* Types */
+export type AttachmentBlobMeta = {
+	sha256: string,
+	mime: string,
+	size: number,
+};
+
+export type AttachmentMeta = {
+	sha256: string,
+	name: string,
+	mime: string,
+	size: number,
+};
+
 export type Backlink = {
 	source_doc_id: string,
 	source_title: string,

@@ -6,6 +6,141 @@ use rusqlite::{params, OptionalExtension};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use ulid::Ulid;
+
+const ATTACHMENT_NAME_BYTES: usize = 255;
+
+pub fn sanitize_attachment_name(name: &str) -> String {
+    let mut name: String = name
+        .chars()
+        .filter(|&character| {
+            !character.is_control()
+                && !matches!(
+                    character,
+                    '/' | '\\' | '<' | '>' | ':' | '"' | '|' | '?' | '*'
+                )
+        })
+        .collect();
+    name.truncate(name.floor_char_boundary(ATTACHMENT_NAME_BYTES));
+    let name = name
+        .trim_start()
+        .trim_end_matches(|c: char| c.is_whitespace() || c == '.');
+    if name.is_empty() {
+        return "attachment".to_owned();
+    }
+    // DOS device names are reserved even with an extension.
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_ascii_uppercase();
+    if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || stem
+            .strip_prefix("COM")
+            .or_else(|| stem.strip_prefix("LPT"))
+            .is_some_and(|suffix| {
+                matches!(
+                    suffix,
+                    "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+                )
+            })
+    {
+        let end = name.floor_char_boundary(ATTACHMENT_NAME_BYTES - 1);
+        return format!("_{}", name.get(..end).unwrap_or_default());
+    }
+    name.to_owned()
+}
+
+pub fn materialize_attachment(
+    blobs_root: &Path,
+    cache_root: &Path,
+    sha256: &str,
+    name: &str,
+) -> Result<PathBuf> {
+    let source = BlobStore::new(blobs_root.to_path_buf()).path_for(sha256)?;
+    let directory = cache_root.join("open").join(sha256);
+    let path = directory.join(sanitize_attachment_name(name));
+    match fs::symlink_metadata(&path) {
+        Ok(meta) if meta.is_file() => {
+            if sha256_hex(&fs::read(&path).map_err(map_io)?) == sha256 {
+                return Ok(path);
+            }
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(map_io(error)),
+    }
+    let bytes = read_blob(&source, sha256)?;
+    fs::create_dir_all(&directory).map_err(map_io)?;
+    with_blob_temp(&directory, &bytes, |temp| {
+        fs::rename(temp, &path).map_err(map_io)?;
+        Ok(path)
+    })
+}
+
+pub fn copy_attachment_to_downloads(
+    blobs_root: &Path,
+    downloads_dir: &Path,
+    sha256: &str,
+    name: &str,
+) -> Result<PathBuf> {
+    let source = BlobStore::new(blobs_root.to_path_buf()).path_for(sha256)?;
+    let bytes = read_blob(&source, sha256)?;
+    let name = sanitize_attachment_name(name);
+    let (stem, extension) = name
+        .rsplit_once('.')
+        .filter(|(stem, _)| !stem.is_empty())
+        .unwrap_or((&name, ""));
+    fs::create_dir_all(downloads_dir).map_err(map_io)?;
+    with_blob_temp(downloads_dir, &bytes, |temp| {
+        for number in 0..=u32::MAX {
+            let candidate = if number == 0 {
+                name.clone()
+            } else {
+                let suffix = format!(" ({number})");
+                let available = ATTACHMENT_NAME_BYTES - suffix.len();
+                let extension_end = extension.floor_char_boundary(available - 1);
+                let extension = extension.get(..extension_end).unwrap_or_default();
+                let extension_len = extension.len() + usize::from(!extension.is_empty());
+                let stem_end = stem.floor_char_boundary(available - extension_len);
+                let stem = stem.get(..stem_end).unwrap_or_default();
+                if extension.is_empty() {
+                    format!("{stem}{suffix}")
+                } else {
+                    format!("{stem}{suffix}.{extension}")
+                }
+            };
+            let path = downloads_dir.join(candidate);
+            // Linking the complete temporary file publishes it atomically,
+            // and fails if another download already claimed this name.
+            match fs::hard_link(temp, &path) {
+                Ok(()) => return Ok(path),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(map_io(error)),
+            }
+        }
+        Err(CoreError::Io("no available download filename".to_owned()))
+    })
+}
+
+fn with_blob_temp<T>(
+    directory: &Path,
+    bytes: &[u8],
+    publish: impl FnOnce(&Path) -> Result<T>,
+) -> Result<T> {
+    let temporary = directory.join(format!(".lyo-{}.tmp", Ulid::new()));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)
+        .map_err(map_io)?;
+    let written = write_and_sync(&mut file, bytes);
+    drop(file);
+    let result = written.and_then(|()| publish(&temporary));
+    let _ = fs::remove_file(&temporary);
+    result
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlobMeta {
@@ -49,26 +184,14 @@ impl BlobStore {
             .parent()
             .ok_or_else(|| CoreError::InvalidInput("invalid blob root".to_owned()))?;
         fs::create_dir_all(parent).map_err(map_io)?;
-        let tmp_path = parent.join(format!(".{sha256}.{}.tmp", std::process::id()));
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp_path)
-            .map_err(map_io)?;
-        if let Err(error) = write_and_sync(&mut file, bytes) {
-            let _ = fs::remove_file(&tmp_path);
-            return Err(error);
-        }
-        drop(file);
-        if path.exists() {
-            let existing = fs::read(&path).map_err(map_io)?;
-            let _ = fs::remove_file(&tmp_path);
-            if sha256_hex(&existing) != sha256 {
-                return Err(CoreError::ChecksumMismatch);
+        with_blob_temp(parent, bytes, |temp| {
+            if path.exists() {
+                read_blob(&path, sha256)?;
+            } else {
+                fs::rename(temp, &path).map_err(map_io)?;
             }
-            return Ok(path);
-        }
-        fs::rename(&tmp_path, &path).map_err(map_io)?;
+            Ok(())
+        })?;
         Ok(path)
     }
 }
@@ -117,13 +240,33 @@ impl VaultStorage {
     }
 
     pub fn get_blob(&self, blobs_root: &Path, sha256: &str) -> Result<Vec<u8>> {
-        validate_sha256(sha256)?;
         let path = BlobStore::new(blobs_root.to_path_buf()).path_for(sha256)?;
-        let bytes = fs::read(path).map_err(map_io)?;
-        if sha256_hex(&bytes) != sha256 {
-            return Err(CoreError::ChecksumMismatch);
+        read_blob(&path, sha256)
+    }
+
+    pub fn get_blob_meta(&self, blobs_root: &Path, sha256: &str) -> Result<Option<BlobMeta>> {
+        let path = BlobStore::new(blobs_root.to_path_buf()).path_for(sha256)?;
+        let meta = self
+            .conn
+            .query_row(
+                "SELECT sha256,mime,size,width,height,present,uploaded_vps,uploaded_koofr,created_at FROM blobs WHERE sha256=?1",
+                params![sha256],
+                blob_from_row,
+            )
+            .optional()
+            .map_err(|error| CoreError::Storage(error.to_string()))?;
+        let Some(mut meta) = meta else {
+            return Ok(None);
+        };
+        match fs::symlink_metadata(path) {
+            Ok(file) if file.is_file() && file.len() == meta.size => {
+                meta.present = true;
+                Ok(Some(meta))
+            }
+            Ok(_) => Ok(None),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(map_io(error)),
         }
-        Ok(bytes)
     }
 
     pub fn list_pending_blob_uploads(&self, channel: &str) -> Result<Vec<BlobMeta>> {
@@ -247,6 +390,14 @@ impl VaultStorage {
             .map_err(|error| CoreError::Storage(error.to_string()))?;
         Ok(keys.len())
     }
+}
+
+fn read_blob(path: &Path, sha256: &str) -> Result<Vec<u8>> {
+    let bytes = fs::read(path).map_err(map_io)?;
+    if sha256_hex(&bytes) != sha256 {
+        return Err(CoreError::ChecksumMismatch);
+    }
+    Ok(bytes)
 }
 
 fn blob_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<BlobMeta> {

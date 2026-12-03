@@ -509,14 +509,6 @@
   color: var(--lyo-semantic-blue-text);
 }
 
-.lyo-editor .ProseMirror [data-type="file-attachment"] {
-  display: block;
-  padding: var(--lyo-space-3);
-  border: 1px solid var(--lyo-border-default);
-  border-radius: var(--lyo-radius-md);
-  background: var(--lyo-surface-subtle);
-}
-
 .lyo-editor
   .ProseMirror
   :is([data-type="math-block"], pre[data-type="diagram"]) {
@@ -1198,4 +1190,211 @@
 
 .lyo-tok-deleted {
   color: var(--lyo-syntax-deleted);
+}
+
+.lyo-attachment {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--lyo-space-3);
+  box-sizing: border-box;
+  block-size: calc(var(--lyo-space-8) + var(--lyo-space-6));
+  min-inline-size: 0;
+  margin-block: var(--lyo-space-2);
+  padding-inline: var(--lyo-space-3);
+  border: 1px solid var(--lyo-border-hairline);
+  border-radius: var(--lyo-radius-md);
+  color: var(--lyo-fg-primary);
+  font:
+    var(--lyo-weight-medium) var(--lyo-type-14) / var(--lyo-leading-14)
+    var(--lyo-font-ui);
+}
+
+.lyo-attachment:hover {
+  background: var(--lyo-surface-hover);
+}
+
+.lyo-attachment[data-state="empty"] {
+  border: 1px dashed var(--lyo-border-default);
+  color: var(--lyo-fg-secondary);
+  cursor: pointer;
+}
+
+.lyo-attachment[data-state="empty"]:is(:hover, :focus-within, [data-dragging]) {
+  border-color: var(--lyo-accent);
+  background: var(--lyo-accent-subtle);
+}
+
+.lyo-attachment[data-state="empty"][data-dragging] {
+  border-style: solid;
+}
+
+.lyo-attachment.ProseMirror-selectednode {
+  outline: none;
+  box-shadow: 0 0 0 var(--lyo-space-half) var(--lyo-accent-ring);
+}
+
+.lyo-attachment__badge {
+  display: grid;
+  flex: none;
+  align-items: center;
+  justify-items: center;
+  box-sizing: border-box;
+  inline-size: var(--lyo-space-8);
+  block-size: var(--lyo-space-8);
+  overflow: hidden;
+  border-radius: var(--lyo-radius-sm);
+  background: var(--lyo-attachment-tint, var(--lyo-tint-gray));
+  color: var(--lyo-fg-primary);
+  font:
+    var(--lyo-weight-bold) var(--lyo-type-11) / var(--lyo-leading-11)
+    var(--lyo-font-ui);
+  white-space: nowrap;
+}
+
+.lyo-attachment__badge[data-tint="red"] {
+  --lyo-attachment-tint: var(--lyo-tint-red);
+}
+.lyo-attachment__badge[data-tint="blue"] {
+  --lyo-attachment-tint: var(--lyo-tint-blue);
+}
+.lyo-attachment__badge[data-tint="green"] {
+  --lyo-attachment-tint: var(--lyo-tint-green);
+}
+.lyo-attachment__badge[data-tint="orange"] {
+  --lyo-attachment-tint: var(--lyo-tint-orange);
+}
+.lyo-attachment__badge[data-tint="purple"] {
+  --lyo-attachment-tint: var(--lyo-tint-purple);
+}
+.lyo-attachment__badge[data-tint="yellow"] {
+  --lyo-attachment-tint: var(--lyo-tint-yellow);
+}
+
+.lyo-attachment[data-state="empty"] .lyo-attachment__badge {
+  background: transparent;
+  color: inherit;
+}
+
+.lyo-attachment[data-state="missing"] .lyo-attachment__badge {
+  background: var(--lyo-status-warning-subtle);
+  color: var(--lyo-status-warning);
+}
+
+.lyo-attachment__details {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.lyo-attachment__filename {
+  display: flex;
+  white-space: nowrap;
+}
+
+.lyo-attachment__stem,
+.lyo-attachment__info {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lyo-attachment__ext {
+  flex: none;
+}
+
+.lyo-attachment__info {
+  display: block;
+  color: var(--lyo-fg-tertiary);
+  font:
+    var(--lyo-weight-regular) var(--lyo-type-12) / var(--lyo-leading-12)
+    var(--lyo-font-ui);
+}
+
+.lyo-attachment__controls {
+  display: flex;
+  align-items: center;
+  gap: var(--lyo-space-1);
+}
+
+.lyo-attachment[data-state="available"]:not(:is(:hover, :focus-within))
+  .lyo-attachment__controls {
+  opacity: 0;
+}
+
+@media (hover: none) {
+  .lyo-attachment[data-state="available"]:not(:is(:hover, :focus-within))
+    .lyo-attachment__controls {
+    opacity: 1;
+  }
+}
+
+.lyo-attachment__controls > button {
+  display: grid;
+  place-items: center;
+  block-size: var(--lyo-size-control);
+  min-inline-size: var(--lyo-size-control);
+  padding-inline: var(--lyo-space-2);
+  border: 0;
+  border-radius: var(--lyo-radius-sm);
+  background: transparent;
+  color: var(--lyo-fg-secondary);
+  font:
+    var(--lyo-weight-medium) var(--lyo-type-12) / var(--lyo-leading-12)
+    var(--lyo-font-ui);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.lyo-attachment__controls > button:hover {
+  background: var(--lyo-surface-selected);
+  color: var(--lyo-fg-primary);
+}
+
+.lyo-attachment[data-state="empty"] .lyo-attachment__controls > button {
+  background: var(--lyo-accent-subtle);
+  color: var(--lyo-fg-link);
+}
+
+.lyo-attachment__controls > button[data-danger] {
+  color: var(--lyo-status-danger);
+}
+
+.lyo-attachment [hidden] {
+  display: none;
+}
+
+.lyo-attachment__progress {
+  position: absolute;
+  inset-inline: var(--lyo-radius-md);
+  inset-block-end: 0;
+  block-size: var(--lyo-space-half);
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.lyo-attachment__progress::before {
+  display: block;
+  inline-size: 40%;
+  block-size: 100%;
+  border-radius: var(--lyo-radius-pill);
+  background: var(--lyo-accent);
+  content: "";
+  animation: lyo-attachment-progress 1.2s var(--lyo-ease-standard) infinite;
+}
+
+@keyframes lyo-attachment-progress {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(250%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lyo-attachment__progress::before {
+    inline-size: 100%;
+    animation: none;
+  }
 }

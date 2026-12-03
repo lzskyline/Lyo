@@ -2,6 +2,10 @@
 // biome-ignore-all lint/a11y/useAriaPropsForRole: Swatches provide aria-checked at runtime.
 
 import {
+  ATTACHMENT_TOO_LARGE,
+  MAX_ATTACHMENT_BYTES,
+} from "@lyo/host-bridge/src/index";
+import {
   type LoroDocType,
   loroSyncPluginKey,
   redo,
@@ -9,7 +13,11 @@ import {
   updateLoroToPmState,
 } from "loro-prosemirror";
 import { gapCursor } from "prosemirror-gapcursor";
-import type { Node as ProseMirrorNode } from "prosemirror-model";
+import {
+  Fragment,
+  type Node as ProseMirrorNode,
+  Slice,
+} from "prosemirror-model";
 import {
   EditorState,
   NodeSelection,
@@ -17,6 +25,7 @@ import {
   TextSelection,
 } from "prosemirror-state";
 import { CellSelection, isInTable } from "prosemirror-tables";
+import { dropPoint } from "prosemirror-transform";
 import {
   Decoration,
   DecorationSet,
@@ -43,7 +52,7 @@ import {
   moveBlockTransaction,
   setBlockSemanticColorTransaction,
 } from "./blockActions";
-import { blockHandlePosition } from "./blockHandle";
+import { blockHandlePosition, posAtCoords } from "./blockHandle";
 import { normalizeClipboardPayload } from "./clipboardNormalizer";
 import {
   anchoredMenu,
@@ -53,6 +62,12 @@ import {
   disableTextCorrection,
 } from "./codeBlockView";
 import { semanticColorLabels, semanticColors } from "./colors";
+import {
+  type AttachmentActions,
+  emptyAttachmentAttrs,
+  type FileAttachmentView,
+  fileAttachmentView,
+} from "./fileAttachmentView";
 import {
   type Placement,
   type Rect,
@@ -124,6 +139,7 @@ export type LyoEditorProps = {
   onLocalUpdate?: (update: Uint8Array) => void;
   onQueryPages?: PageQuery;
   onOutlineChange?: (outline: EditorHeading[]) => void;
+  attachments?: AttachmentActions;
   renderDiagramSlot?: (node: ProseMirrorNode) => ReactNode;
   renderDiagram?: (
     request: DiagramRenderRequest,
@@ -810,17 +826,20 @@ export function LyoEditor({
   onLocalUpdate,
   onQueryPages,
   onOutlineChange,
+  attachments,
   renderDiagramSlot,
   renderDiagram,
 }: LyoEditorProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const diagramViews = useRef(new Set<DiagramNodeView>());
+  const attachmentViews = useRef(new Map<Node, FileAttachmentView>());
   const queueRef = useRef<ImeRemoteUpdateQueue | null>(null);
   const callbacks = useRef({
     onLocalUpdate,
     onOutlineChange,
     onQueryPages,
+    attachments,
     renderDiagramSlot,
     renderDiagram,
     readOnly,
@@ -829,6 +848,7 @@ export function LyoEditor({
     onLocalUpdate,
     onOutlineChange,
     onQueryPages,
+    attachments,
     renderDiagramSlot,
     renderDiagram,
     readOnly,
@@ -979,6 +999,45 @@ export function LyoEditor({
     };
 
     const views = diagramViews.current;
+    const fileViews = attachmentViews.current;
+    function insertFiles(view: EditorView, files: FileList, dropAt?: number) {
+      const actions = callbacks.current.attachments;
+      if (!actions || !view.editable) return;
+      const uploads = new Map<ProseMirrorNode, File>();
+      for (const file of Array.from(files)) {
+        if (file.size > MAX_ATTACHMENT_BYTES) {
+          actions.onError?.(new Error(ATTACHMENT_TOO_LARGE));
+          continue;
+        }
+        uploads.set(
+          schema.nodes.file_attachment.create(emptyAttachmentAttrs),
+          file,
+        );
+      }
+      if (!uploads.size) return;
+      const slice = new Slice(Fragment.fromArray([...uploads.keys()]), 0, 0);
+      const tr = view.state.tr;
+      if (dropAt === undefined) {
+        const at = view.state.selection.to;
+        tr.replaceRange(at, at, slice);
+      } else {
+        const position = dropPoint(tr.doc, dropAt, slice);
+        if (position === null) return;
+        tr.replace(position, position, slice);
+      }
+      if (!tr.docChanged) return;
+      const positions: Array<{ position: number; file: File }> = [];
+      tr.doc.descendants((node, position) => {
+        const file = uploads.get(node);
+        if (file) positions.push({ position, file });
+      });
+      if (!positions.length) return;
+      view.dispatch(tr);
+      for (const { position, file } of positions) {
+        const dom = view.nodeDOM(position);
+        if (dom) void fileViews.get(dom)?.upload(file);
+      }
+    }
     const view = new EditorView(host, {
       state,
       editable: () => !callbacks.current.readOnly,
@@ -997,6 +1056,16 @@ export function LyoEditor({
         return false;
       },
       handleDOMEvents: {
+        drop(view, event) {
+          if (!event.dataTransfer?.files.length) return false;
+          if (
+            view.editable &&
+            posAtCoords(view, event.clientX, event.clientY) !== null
+          )
+            return false;
+          event.preventDefault();
+          return true;
+        },
         beforeinput(view, event) {
           if (
             event.inputType !== "historyUndo" &&
@@ -1011,10 +1080,23 @@ export function LyoEditor({
           return true;
         },
       },
+      handleDrop(view, event) {
+        const files = event.dataTransfer?.files;
+        if (!files?.length) return false;
+        event.preventDefault();
+        const position = posAtCoords(view, event.clientX, event.clientY);
+        if (position !== null) insertFiles(view, files, position);
+        return true;
+      },
       handlePaste(view, event) {
         if (!view.editable) return false;
         const clipboard = event.clipboardData;
         if (!clipboard) return false;
+        if (clipboard.files?.length) {
+          event.preventDefault();
+          insertFiles(view, clipboard.files);
+          return true;
+        }
         const plainText = clipboard.getData("text/plain");
         if (view.state.selection.$from.parent.type.spec.code && plainText) {
           view.dispatch(
@@ -1033,6 +1115,17 @@ export function LyoEditor({
         return true;
       },
       nodeViews: {
+        file_attachment(node, view, getPos) {
+          const attachment = fileAttachmentView(
+            node,
+            view,
+            getPos,
+            () => callbacks.current.attachments,
+            () => fileViews.delete(attachment.dom),
+          );
+          fileViews.set(attachment.dom, attachment);
+          return attachment;
+        },
         task_item: taskItemView,
         code_block: codeBlockView,
         diagram(node, view, getPos) {
@@ -1091,6 +1184,11 @@ export function LyoEditor({
             callbacks.current.onLocalUpdate?.(
               session.doc.export({ mode: "update" }),
             );
+        }
+        const chooseAt: unknown = transaction.getMeta("chooseAttachmentAt");
+        if (typeof chooseAt === "number") {
+          const dom = view.nodeDOM(chooseAt);
+          if (dom) fileViews.get(dom)?.chooseFile();
         }
       },
     });
@@ -1161,6 +1259,12 @@ export function LyoEditor({
   useEffect(() => {
     for (const diagram of diagramViews.current) diagram.refresh();
   }, [readOnly, renderDiagram]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The metadata and editability of existing cards use the current adapter.
+  useEffect(() => {
+    for (const attachment of attachmentViews.current.values())
+      attachment.refresh();
+  }, [readOnly, attachments]);
 
   useEffect(() => {
     const current = trigger;

@@ -17,6 +17,7 @@ path = "src/bin/export-bindings.rs"
 [build-dependencies]
 tauri-build.workspace = true
 [dependencies]
+base64.workspace = true
 lyo-core = { path = "../../../crates/lyo-core" }
 lyo-sync-proto = { path = "../../../crates/lyo-sync-proto" }
 tauri = { workspace = true, features = ["specta", "custom-protocol"] }

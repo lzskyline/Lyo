@@ -1,5 +1,6 @@
 /** @vitest-environment jsdom */
 
+import { webcrypto } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -61,6 +62,7 @@ import {
   type MenuTrigger,
   visibleSlashMenu,
 } from "../packages/editor/src/slashMenu";
+import { InMemoryHostBridge } from "../packages/host-bridge/src";
 
 // AC-005-01: schema coverage, constrained colors, unknown preservation, read-only contract.
 describe("F-005 AC-005-01 schema", () => {
@@ -1389,5 +1391,293 @@ describe("F-020 editor menus and blocks", () => {
     expect(view.state.selection.toJSON()).toEqual(selection);
     act(() => view.dispatch(view.state.tr.insertText("def ", 1, 5)));
     expect(view.dom.querySelector(".lyo-tok-keyword")?.textContent).toBe("def");
+  });
+});
+
+describe("F-021 attachment cards", () => {
+  function attachBridge() {
+    vi.stubGlobal("crypto", webcrypto);
+    const bridge = new InMemoryHostBridge(() => createLoroSession().doc);
+    return {
+      bridge,
+      attachments: {
+        putAttachment: vi.fn(bridge.putAttachment.bind(bridge)),
+        getAttachmentMeta: bridge.getAttachmentMeta.bind(bridge),
+        openAttachment: bridge.openAttachment.bind(bridge),
+        downloadAttachment: bridge.downloadAttachment.bind(bridge),
+        revealAttachment: bridge.revealAttachment.bind(bridge),
+        onDownload: vi.fn(),
+        onError: vi.fn(),
+      },
+    };
+  }
+
+  function fileList(...files: File[]): FileList {
+    return Object.assign(files, {
+      item: (index: number) => files[index] ?? null,
+    });
+  }
+
+  function choose(input: HTMLInputElement, file: File) {
+    Object.defineProperty(input, "files", {
+      value: fileList(file),
+      configurable: true,
+    });
+    act(() => input.dispatchEvent(new Event("change", { bubbles: true })));
+  }
+
+  function transferEvent(
+    target: Element,
+    type: "paste" | "drop" | "dragenter",
+    files: FileList,
+  ) {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(
+      event,
+      type === "paste" ? "clipboardData" : "dataTransfer",
+      {
+        value: { files, types: ["Files"], getData: () => "" },
+      },
+    );
+    act(() => target.dispatchEvent(event));
+    expect(event.defaultPrevented).toBe(true);
+  }
+
+  it("AC-021-03 opens the picker on new slash insertion and saves, opens, downloads, replaces and deletes", async () => {
+    const { bridge, attachments } = attachBridge();
+    const picker = vi
+      .spyOn(HTMLInputElement.prototype, "click")
+      .mockImplementation(() => {});
+    const mounted = mountLyoEditor({ docId: "attach", attachments });
+    await hydrate();
+    const view = mounted.view();
+    act(() => view.dispatch(view.state.tr.insertText("/fj")));
+    act(() =>
+      view.dom.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          bubbles: true,
+          cancelable: true,
+        }),
+      ),
+    );
+    expect(picker).toHaveBeenCalledTimes(1);
+    const card = requiredElement(mounted.host, ".lyo-attachment");
+    expect(card.dataset.state).toBe("empty");
+    expect(card.textContent).toContain("选择文件，或拖拽到这里");
+    expect(view.state.doc.firstChild?.attrs).toMatchObject({
+      id: "",
+      name: "",
+      size: 0,
+    });
+    const input = requiredElement<HTMLInputElement>(card, 'input[type="file"]');
+    act(() => requiredElement(card, ".lyo-attachment__stem").click());
+    expect(picker).toHaveBeenCalledTimes(2);
+
+    const file = new File(["abc"], "旅行记录.pdf", { type: "application/pdf" });
+    choose(input, file);
+    expect(card.dataset.state).toBe("uploading");
+    expect(
+      card.querySelector('[role="progressbar"]:not([hidden])'),
+    ).not.toBeNull();
+    expect(card.textContent).toContain("正在保存…");
+    await act(async () => {
+      await vi.waitFor(() => expect(card.dataset.state).toBe("available"));
+    });
+    const sha256 =
+      "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    expect(view.state.doc.firstChild?.attrs.id).toBe(sha256);
+    expect(card.querySelector(".lyo-attachment__stem")?.textContent).toBe(
+      "旅行记录",
+    );
+    expect(card.querySelector(".lyo-attachment__ext")?.textContent).toBe(
+      ".pdf",
+    );
+    expect(card.querySelector(".lyo-attachment__info")?.textContent).toBe(
+      "3 B · PDF",
+    );
+    expect(
+      card.querySelector(".lyo-attachment__badge")?.getAttribute("data-tint"),
+    ).toBe("red");
+
+    act(() => card.click());
+    expect(view.state.selection).toBeInstanceOf(NodeSelection);
+    expect(card.classList.contains("ProseMirror-selectednode")).toBe(true);
+    act(() =>
+      card.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })),
+    );
+    expect(bridge.openedAttachments).toEqual([{ sha256, name: file.name }]);
+    const cardButton = (label: string) =>
+      Array.from(
+        card.querySelectorAll<HTMLButtonElement>("button:not([hidden])"),
+      ).find((button) => button.textContent === label) ??
+      requiredElement<HTMLButtonElement>(card, `button[aria-label="${label}"]`);
+    await act(async () => cardButton("打开").click());
+    expect(bridge.openedAttachments).toHaveLength(2);
+    await act(async () => cardButton("下载").click());
+    expect(attachments.onDownload).toHaveBeenCalledWith(
+      sha256,
+      file.name,
+      "/Downloads/旅行记录.pdf",
+    );
+
+    const menu = () => act(() => cardButton("附件操作").click());
+    menu();
+    await act(async () => cardButton("在 Finder 中显示").click());
+    expect(bridge.revealedAttachments).toEqual([{ sha256, name: file.name }]);
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    menu();
+    await act(async () => cardButton("复制文件名").click());
+    expect(writeText).toHaveBeenCalledWith(file.name);
+
+    menu();
+    act(() => cardButton("替换文件").click());
+    expect(picker).toHaveBeenCalledTimes(3);
+    choose(input, new File(["replacement"], "行程.xlsx"));
+    await act(async () => {
+      await vi.waitFor(() => expect(card.dataset.state).toBe("available"));
+    });
+    expect(view.state.doc.firstChild?.attrs.name).toBe("行程.xlsx");
+    menu();
+    act(() => cardButton("删除").click());
+    expect(mounted.host.querySelector(".lyo-attachment")).toBeNull();
+    expect(await bridge.getAttachmentMeta(sha256)).toMatchObject({
+      sha256,
+      size: 3,
+    });
+    expect(attachments.onError).not.toHaveBeenCalled();
+  });
+
+  it("AC-021-03 shows missing files and never opens a file picker for stored placeholders", async () => {
+    const { attachments } = attachBridge();
+    const picker = vi
+      .spyOn(HTMLInputElement.prototype, "click")
+      .mockImplementation(() => {});
+    const initialSnapshot = {
+      type: "doc",
+      content: [
+        {
+          type: "file_attachment",
+          attrs: {
+            id: "",
+            name: "",
+            mime: "application/octet-stream",
+            size: 0,
+          },
+        },
+        {
+          type: "file_attachment",
+          attrs: {
+            id: "e".repeat(64),
+            name: "远端.zip",
+            mime: "application/zip",
+            size: 1024,
+          },
+        },
+      ],
+    };
+    const mounted = mountLyoEditor({
+      docId: "missing-attachment",
+      initialSnapshot,
+      attachments,
+    });
+    await hydrate();
+    const missing = requiredElement(
+      mounted.host,
+      '.lyo-attachment[data-state="missing"]',
+    );
+    expect(missing.textContent).toContain("文件尚未同步到本机");
+    const visibleButtons = missing.querySelectorAll<HTMLButtonElement>(
+      "button:not([hidden])",
+    );
+    expect(Array.from(visibleButtons, (button) => button.textContent)).toEqual([
+      "删除",
+    ]);
+    expect(picker).not.toHaveBeenCalled();
+    act(() => visibleButtons.item(0).click());
+    expect(mounted.host.querySelector('[data-state="missing"]')).toBeNull();
+  });
+
+  it("AC-021-04 uploads multiple dropped files at the drop position and supports file paste", async () => {
+    const { attachments } = attachBridge();
+    const mounted = mountLyoEditor({
+      docId: "transfer-attachments",
+      initialSnapshot: paragraphs("第一段", "第二段").toJSON(),
+      attachments,
+    });
+    await hydrate();
+    const view = mounted.view();
+    const position = view.state.doc.firstChild?.nodeSize ?? 0;
+    vi.spyOn(EditorView.prototype, "posAtCoords").mockReturnValue({
+      pos: position,
+      inside: -1,
+    });
+    transferEvent(
+      view.dom,
+      "drop",
+      fileList(new File(["one"], "一.txt"), new File(["two"], "二.txt")),
+    );
+    await act(async () => {
+      await vi.waitFor(() =>
+        expect(view.state.doc.child(2).attrs.name).toBe("二.txt"),
+      );
+    });
+    expect(view.state.doc.child(0).textContent).toBe("第一段");
+    expect(view.state.doc.child(1).attrs.name).toBe("一.txt");
+    expect(view.state.doc.child(3).textContent).toBe("第二段");
+
+    act(() =>
+      view.dispatch(
+        view.state.tr.setSelection(TextSelection.atEnd(view.state.doc)),
+      ),
+    );
+    transferEvent(view.dom, "paste", fileList(new File(["three"], "三.txt")));
+    await act(async () => {
+      await vi.waitFor(() =>
+        expect(view.state.doc.lastChild?.attrs.name).toBe("三.txt"),
+      );
+    });
+    expect(attachments.putAttachment).toHaveBeenCalledTimes(3);
+  });
+
+  it("AC-021-04 handles empty-card drag feedback and rejects >50 MB before any write or file read", async () => {
+    const { attachments } = attachBridge();
+    const mounted = mountLyoEditor({ docId: "large-attachment", attachments });
+    await hydrate();
+    const view = mounted.view();
+    const file = new File([], "超限.dat");
+    Object.defineProperty(file, "size", { value: 50 * 1024 * 1024 + 1 });
+    const read = vi.spyOn(FileReader.prototype, "readAsArrayBuffer");
+    transferEvent(view.dom, "paste", fileList(file));
+    expect(view.state.doc.firstChild?.type.name).toBe("paragraph");
+    vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => {});
+    act(() => view.dispatch(view.state.tr.insertText("/fj")));
+    act(() =>
+      view.dom.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          bubbles: true,
+          cancelable: true,
+        }),
+      ),
+    );
+    const card = requiredElement(mounted.host, ".lyo-attachment");
+    choose(requiredElement<HTMLInputElement>(card, "input"), file);
+    expect(attachments.onError).toHaveBeenCalledWith(
+      new Error("附件超过 50 MB 上限"),
+    );
+    expect(view.state.doc.firstChild?.attrs.id).toBe("");
+    expect(attachments.putAttachment).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+
+    const small = new File(["ok"], "正常.md");
+    transferEvent(card, "dragenter", fileList(small));
+    expect(card.textContent).toContain("松开以上传");
+    transferEvent(card, "drop", fileList(small));
+    await act(async () => {
+      await vi.waitFor(() => expect(card.dataset.state).toBe("available"));
+    });
+    expect(view.state.doc.firstChild?.attrs.name).toBe("正常.md");
   });
 });

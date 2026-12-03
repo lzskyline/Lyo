@@ -510,7 +510,7 @@
       "title": "附件块全栈落地（本地 CAS 读写、系统打开/下载与交互式卡片）（Phase C）",
       "phase": "P3",
       "spec": "docs/specs/021-attachments-fullstack.md",
-      "status": "in_progress",
+      "status": "done",
       "depends_on": ["F-020"],
       "acceptance": [
         "AC-021-01",
@@ -518,7 +518,17 @@
         "AC-021-03",
         "AC-021-04"
       ],
-      "evidence": null,
+      "evidence": {
+        "executor": "codex/icodeproxy/gpt-6.2-sol",
+        "commands": [
+          "just gen-bindings",
+          "just verify",
+          "cargo deny check",
+          "node scripts/harness/check-specs.mjs --verify-ac F-021"
+        ],
+        "summary": "Implemented full-stack attachment pipeline: lyo-core blobs.rs filename sanitization (incl. Windows reserved device names & UTF-8 255B cap), idempotent cache materialization, concurrent hard_link auto-numbered download copy, and VaultStorage::get_blob_meta; 5 zero-drift tauri-specta IPC commands (attachment_put with 50MiB guard & zero-residue rejection, attachment_meta, attachment_open with '/usr/bin/open --', attachment_download, attachment_reveal with canonicalized downloads-parent containment); tauri.conf.json dragDropEnabled=false for unified HTML5 drop + file-picker path; HostBridge + InMemoryHostBridge WebCrypto CAS support; interactive 4-state fileAttachmentView (empty/uploading/available/missing) with type-colored badges, stem/ext truncation, open/download/replace/reveal/copy/delete actions, download toast with Reveal in Finder, and drop/paste file insertion; 145/145 Vitest + 70/70 Rust + 5 fuzz + 10/10 harness + cargo deny check + Vite build passed",
+        "date": "2026-12-03"
+      },
       "notes": "源自用户实机 12 项反馈 + Claude Opus 5.5 最终定稿方案 Phase C（v1 单文件上限 50MB）"
     }
   ],

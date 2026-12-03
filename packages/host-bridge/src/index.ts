@@ -1,4 +1,6 @@
 import type {
+  AttachmentBlobMeta,
+  AttachmentMeta,
   Backlink,
   BulkDeleteAlertView,
   DiffBlock,
@@ -20,6 +22,8 @@ export type DocumentMeta = DocumentMeta_Serialize;
 export type SearchHit = SearchHit_Serialize;
 export type VaultStatus = VaultStatus_Serialize;
 export type {
+  AttachmentBlobMeta,
+  AttachmentMeta,
   Backlink,
   BulkDeleteAlertView,
   DiffBlock,
@@ -36,6 +40,8 @@ export interface HostBridge {
 }
 
 export type UpdateOrigin = "local" | "vps" | "koofr" | "import" | "restore";
+export const MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024;
+export const ATTACHMENT_TOO_LARGE = "附件超过 50 MB 上限";
 
 export interface LyoHostBridge {
   defaultExportDir(): Promise<string>;
@@ -97,6 +103,15 @@ export interface LyoHostBridge {
   getDiagramSvg(cacheKey: string): Promise<string | null>;
   putDiagramSvg(cacheKey: string, engine: string, svg: string): Promise<void>;
   pruneDiagramCache(maxEntries: number): Promise<number>;
+  putAttachment(
+    name: string,
+    mime: string,
+    bytes: Uint8Array,
+  ): Promise<AttachmentMeta>;
+  getAttachmentMeta(sha256: string): Promise<AttachmentBlobMeta | null>;
+  openAttachment(sha256: string, name: string): Promise<void>;
+  downloadAttachment(sha256: string, name: string): Promise<string>;
+  revealAttachment(sha256: string, name: string, path?: string): Promise<void>;
   getSyncConfig(): Promise<SyncConfigView>;
   pairVps(
     vpsUrl: string,
@@ -115,11 +130,29 @@ export interface LyoHostBridge {
   dismissBulkDeleteAlert(alertId: string): Promise<void>;
 }
 
+type AttachmentCommands = {
+  attachmentPut(
+    name: string,
+    mime: string,
+    dataBase64: string,
+  ): Promise<AttachmentMeta>;
+  attachmentMeta(sha256: string): Promise<AttachmentBlobMeta | null>;
+  attachmentOpen(sha256: string, name: string): Promise<null>;
+  attachmentDownload(sha256: string, name: string): Promise<string>;
+  attachmentReveal(sha256: string, name: string): Promise<null>;
+};
+
 type StructuredCommand = Exclude<
   keyof LyoHostBridge,
-  "loadDocumentSnapshotBytes" | "applyDocumentUpdateBytes"
+  | "loadDocumentSnapshotBytes"
+  | "applyDocumentUpdateBytes"
+  | "putAttachment"
+  | "getAttachmentMeta"
+  | "openAttachment"
+  | "downloadAttachment"
+  | "revealAttachment"
 >;
-type CommandBindings = {
+type CommandBindings = AttachmentCommands & {
   [Name in StructuredCommand]: (
     ...args: Parameters<LyoHostBridge[Name]>
   ) => ReturnType<LyoHostBridge[Name]> extends Promise<void>
@@ -243,6 +276,33 @@ export class TauriHostBridge implements LyoHostBridge {
   }
   pruneDiagramCache(maxEntries: number) {
     return this.bindings.pruneDiagramCache(maxEntries);
+  }
+  async putAttachment(name: string, mime: string, bytes: Uint8Array) {
+    if (bytes.byteLength > MAX_ATTACHMENT_BYTES) {
+      throw new Error(ATTACHMENT_TOO_LARGE);
+    }
+    // Each non-final chunk encodes without padding.
+    const chunkSize = 3 * 8192;
+    const parts: string[] = [];
+    for (let start = 0; start < bytes.length; start += chunkSize) {
+      parts.push(
+        btoa(String.fromCharCode(...bytes.subarray(start, start + chunkSize))),
+      );
+    }
+    return this.bindings.attachmentPut(name, mime, parts.join(""));
+  }
+  getAttachmentMeta(sha256: string) {
+    return this.bindings.attachmentMeta(sha256);
+  }
+  async openAttachment(sha256: string, name: string) {
+    await this.bindings.attachmentOpen(sha256, name);
+  }
+  downloadAttachment(sha256: string, name: string) {
+    return this.bindings.attachmentDownload(sha256, name);
+  }
+  async revealAttachment(sha256: string, name: string, path?: string) {
+    if (path === undefined) await this.bindings.attachmentReveal(sha256, name);
+    else await this.bindings.attachmentReveal("", path);
   }
   getSyncConfig() {
     return this.bindings.getSyncConfig();

@@ -402,7 +402,11 @@ describe("F-013 sync and bulk-delete host bridge", () => {
 });
 
 describe("F-018 dialogs & overlays", () => {
-  async function mount(bridge = memory()) {
+  async function mount(
+    bridge = memory(),
+    Editor: Parameters<typeof LyoWorkspaceApp>[0]["Editor"] = ({ docId }) =>
+      createElement("div", { "data-page": docId }),
+  ) {
     const { window } = new JSDOM("<!doctype html><body></body>", {
       pretendToBeVisual: true,
     });
@@ -439,7 +443,7 @@ describe("F-018 dialogs & overlays", () => {
       root.render(
         createElement(Workspace, {
           bridge,
-          Editor: ({ docId }) => createElement("div", { "data-page": docId }),
+          Editor,
         }),
       );
     });
@@ -511,6 +515,58 @@ describe("F-018 dialogs & overlays", () => {
       cleanup = undefined;
       vi.unstubAllGlobals();
     }
+  });
+
+  it("AC-021-02 and AC-021-03 wire the editor attachment adapter and reveal the downloaded copy from the toast", async () => {
+    const bridge = memory();
+    const docId = await bridge.createPage(null, "附件测试");
+    await bridge.recordPageOpened(docId);
+    const file = await bridge.putAttachment(
+      "记录.pdf",
+      "application/pdf",
+      new Uint8Array([11, 22, 33]),
+    );
+    await bridge.downloadAttachment(file.sha256, file.name);
+    const ui = await mount(bridge, ({ attachments }) =>
+      createElement(
+        "button",
+        {
+          type: "button",
+          onClick: async () => {
+            try {
+              const path = await attachments.downloadAttachment(
+                file.sha256,
+                file.name,
+              );
+              attachments.onDownload(file.sha256, file.name, path);
+            } catch (error) {
+              attachments.onError(error);
+            }
+          },
+        },
+        "下载测试附件",
+      ),
+    );
+    await ui.click(ui.button("下载测试附件"));
+    const toast = ui.get('.lyo-toast[role="status"]');
+    expect(toast.textContent).toContain("已保存到「下载」");
+    await ui.click(ui.button("在 Finder 中显示", toast));
+    expect(bridge.revealedAttachments).toEqual([
+      {
+        sha256: file.sha256,
+        name: file.name,
+        path: "/Downloads/记录 (1).pdf",
+      },
+    ]);
+    await ui.click(ui.get('[aria-label="关闭下载提示"]', toast));
+    expect(ui.host.querySelector(".lyo-toast")).toBeNull();
+    vi.spyOn(bridge, "downloadAttachment").mockRejectedValueOnce(
+      new Error("无法将附件保存到下载目录"),
+    );
+    await ui.click(ui.button("下载测试附件"));
+    expect(ui.get('.lyo-toast[role="alert"]').textContent).toContain(
+      "无法将附件保存到下载目录",
+    );
   });
 
   it("AC-018-01 closes from Escape, the close button and deliberate backdrop clicks and restores focus", async () => {
@@ -809,5 +865,66 @@ describe("F-018 dialogs & overlays", () => {
     await ui.click(ui.button("忽略", ui.get('[role="status"]', region)));
     expect(dismiss).toHaveBeenCalledExactlyOnceWith("dismiss");
     expect(ui.host.querySelector(".lyo-toast")).toBeNull();
+  });
+});
+
+describe("F-021 attachment IPC", () => {
+  it("AC-021-02 encodes the complete upload and routes all attachment calls", async () => {
+    const meta = {
+      sha256: "a".repeat(64),
+      name: "记录.txt",
+      mime: "text/plain",
+      size: 24577,
+    };
+    const path = "/Downloads/记录 (1).txt";
+    const bindings = {
+      attachmentPut: vi.fn(async () => meta),
+      attachmentMeta: vi.fn(async () => ({
+        sha256: meta.sha256,
+        mime: meta.mime,
+        size: meta.size,
+      })),
+      attachmentOpen: vi.fn(async () => null),
+      attachmentDownload: vi.fn(async () => path),
+      attachmentReveal: vi.fn(async () => null),
+    };
+    const bridge = new TauriHostBridge(
+      bindings as unknown as typeof commands,
+      vi.fn(),
+    );
+    const bytes = Uint8Array.from(
+      { length: meta.size },
+      (_, index) => index % 256,
+    );
+    expect(await bridge.putAttachment(meta.name, meta.mime, bytes)).toEqual(
+      meta,
+    );
+    expect(bindings.attachmentPut).toHaveBeenCalledWith(
+      meta.name,
+      meta.mime,
+      Buffer.from(bytes).toString("base64"),
+    );
+    expect(await bridge.getAttachmentMeta(meta.sha256)).toEqual({
+      sha256: meta.sha256,
+      mime: meta.mime,
+      size: meta.size,
+    });
+    expect(bindings.attachmentMeta).toHaveBeenCalledWith(meta.sha256);
+    await bridge.openAttachment(meta.sha256, meta.name);
+    expect(bindings.attachmentOpen).toHaveBeenCalledWith(
+      meta.sha256,
+      meta.name,
+    );
+    expect(await bridge.downloadAttachment(meta.sha256, meta.name)).toBe(path);
+    expect(bindings.attachmentDownload).toHaveBeenCalledWith(
+      meta.sha256,
+      meta.name,
+    );
+    await bridge.revealAttachment(meta.sha256, meta.name);
+    await bridge.revealAttachment(meta.sha256, meta.name, path);
+    expect(bindings.attachmentReveal.mock.calls).toEqual([
+      [meta.sha256, meta.name],
+      ["", path],
+    ]);
   });
 });

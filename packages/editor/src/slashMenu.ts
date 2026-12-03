@@ -4,6 +4,7 @@ import {
   TextSelection,
   type Transaction,
 } from "prosemirror-state";
+import { emptyAttachmentAttrs } from "./fileAttachmentView";
 import type { IconName } from "./Icon";
 import { type MentionQuery, parseMentionQuery } from "./mentions";
 import { editorSchema } from "./schema";
@@ -297,12 +298,7 @@ function createSlashBlock(
       caption: null,
     });
   if (item.type === "file_attachment")
-    return schema.nodes.file_attachment.create({
-      id: "",
-      name: "",
-      mime: "application/octet-stream",
-      size: 0,
-    });
+    return schema.nodes.file_attachment.create(emptyAttachmentAttrs);
   if (item.type === "unknown_block")
     return schema.nodes.unknown_block.create({
       original_type: "unknown_block",
@@ -371,6 +367,8 @@ function slashTransaction(
     ? [replacement, state.schema.nodes.paragraph.create()]
     : replacement;
   tr.replaceWith(position, end, blocks);
+  if (item.type === "file_attachment")
+    tr.setMeta("chooseAttachmentAt", position);
   const cursor = position + (replacement.isAtom ? replacement.nodeSize : 0) + 1;
   return tr.setSelection(TextSelection.near(tr.doc.resolve(cursor)));
 }

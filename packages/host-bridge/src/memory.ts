@@ -14,6 +14,7 @@ import type {
   UpdateOrigin,
   VaultStatus,
 } from "./index";
+import { ATTACHMENT_TOO_LARGE, MAX_ATTACHMENT_BYTES } from "./index";
 
 type Frontier = { peer: `${number}`; counter: number };
 
@@ -80,6 +81,21 @@ function diff(before: string[], after: string[]): DiffBlock[] {
 
 export class InMemoryHostBridge implements LyoHostBridge {
   private readonly pages = new Map<string, StoredPage>();
+  private readonly attachments = new Map<
+    string,
+    { bytes: Uint8Array; name: string; mime: string }
+  >();
+  readonly openedAttachments: Array<{ sha256: string; name: string }> = [];
+  readonly downloadedAttachments: Array<{
+    sha256: string;
+    name: string;
+    path: string;
+  }> = [];
+  readonly revealedAttachments: Array<{
+    sha256: string;
+    name: string;
+    path?: string;
+  }> = [];
   private readonly diagramCache = new Map<
     string,
     { svg: string; lastUsedAt: number }
@@ -209,6 +225,67 @@ export class InMemoryHostBridge implements LyoHostBridge {
     const count = Math.max(0, oldest.length - maxEntries);
     for (const [key] of oldest.slice(0, count)) this.diagramCache.delete(key);
     return count;
+  }
+
+  async putAttachment(name: string, mime: string, bytes: Uint8Array) {
+    if (bytes.byteLength > MAX_ATTACHMENT_BYTES) {
+      throw new Error(ATTACHMENT_TOO_LARGE);
+    }
+    const copy = new Uint8Array(bytes);
+    const digest = await crypto.subtle.digest("SHA-256", copy);
+    const sha256 = Array.from(new Uint8Array(digest), (byte) =>
+      byte.toString(16).padStart(2, "0"),
+    ).join("");
+    const filename =
+      name
+        .replace(/[\\/<>:"|?*\p{Cc}]/gu, "")
+        .trim()
+        .replace(/[.\s]+$/u, "") || "attachment";
+    const type = mime.trim() ? mime : "application/octet-stream";
+    this.attachments.set(sha256, { bytes: copy, name: filename, mime: type });
+    return { sha256, name: filename, mime: type, size: copy.byteLength };
+  }
+
+  async getAttachmentMeta(sha256: string) {
+    const attachment = this.attachments.get(sha256);
+    return attachment
+      ? { sha256, mime: attachment.mime, size: attachment.bytes.byteLength }
+      : null;
+  }
+
+  async openAttachment(sha256: string, name: string) {
+    if (!this.attachments.has(sha256)) throw new Error("无法读取本机附件");
+    this.openedAttachments.push({ sha256, name });
+  }
+
+  async downloadAttachment(sha256: string, name: string) {
+    if (!this.attachments.has(sha256)) throw new Error("无法读取本机附件");
+    const dot = name.lastIndexOf(".");
+    const stem = dot > 0 ? name.slice(0, dot) : name;
+    const extension = dot > 0 ? name.slice(dot) : "";
+    let path = `/Downloads/${name}`;
+    for (
+      let suffix = 1;
+      this.downloadedAttachments.some((item) => item.path === path);
+      suffix++
+    ) {
+      path = `/Downloads/${stem} (${suffix})${extension}`;
+    }
+    this.downloadedAttachments.push({ sha256, name, path });
+    return path;
+  }
+
+  async revealAttachment(sha256: string, name: string, path?: string) {
+    const exists =
+      path === undefined
+        ? this.attachments.has(sha256)
+        : this.downloadedAttachments.some((item) => item.path === path);
+    if (!exists) throw new Error("无法读取本机附件");
+    this.revealedAttachments.push({
+      sha256,
+      name,
+      ...(path === undefined ? {} : { path }),
+    });
   }
 
   async listPages() {

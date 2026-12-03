@@ -3620,6 +3620,7 @@ dependencies = [
 name = "lyo-app"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "loro",
  "lyo-core",
  "lyo-sync-proto",
