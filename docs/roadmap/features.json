@@ -800,6 +800,22 @@
         "AC-032-05"
       ],
       "notes": "用户反馈 F-031 后代码块光标仍难看。主控测量截图：系统 WKWebView（macOS 27）在代码有字行的原生光标同样整行高约 21px、上移约 4.75px，且取语法 token 颜色；F-031 只覆盖空行，且用 Playwright WebKit 测量未复现（2026-12-04）"
+    },
+    {
+      "id": "F-033",
+      "title": "GitHub Actions 云端自动构建发布（Phase E）",
+      "phase": "P3",
+      "spec": "docs/specs/033-github-release-ci.md",
+      "status": "in_progress",
+      "depends_on": [],
+      "acceptance": [
+        "AC-033-01",
+        "AC-033-02",
+        "AC-033-03",
+        "AC-033-04",
+        "AC-033-05"
+      ],
+      "notes": "用户要求推送到 GitHub 后云端自动编译 Release：main 推送更新滚动预发布 main-latest，v* tag 发布正式版；mac arm64 app + mac/linux 同步服务端（2026-12-04）"
     }
   ],
   "backlog": [
