@@ -1043,7 +1043,9 @@ const PAGE_TEMPLATE: &str = r#"
   }
   else { body() }
 }
-#align(center, text(size: px(lyo-heading-1), weight: "bold", data.title))
+#if data.title.trim() != "" {
+  align(center, text(size: px(lyo-heading-1), weight: "bold", data.title))
+}
 #if data.has_headings { outline(title: [目录]) }
 #render(data.ast)
 "#;

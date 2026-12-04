@@ -518,6 +518,159 @@ describe("F-018 dialogs & overlays", () => {
     }
   });
 
+  it("AC-029-01 stores blank titles and distinguishes them from the literal placeholder", async () => {
+    const bridge = memory();
+    const named = await bridge.createPage(null, "未命名页面");
+    const ui = await mount(bridge);
+    await ui.click(ui.get('button[aria-label="新建根页面"]'));
+    const blank = (await bridge.listPages()).find(
+      (page) => page.doc_id !== named,
+    );
+    expect(blank?.title).toBe("");
+    const input = ui.get<HTMLInputElement>("#lyo-title");
+    expect(input.value).toBe("");
+    expect(input.placeholder).toBe("未命名页面");
+    const row = (id: string) =>
+      ui.get(`[data-context-page="${id}"] .lyo-nav-label`);
+    expect(row(named).querySelector("[data-untitled]")).toBeNull();
+    expect(
+      row(blank?.doc_id ?? "").querySelector('[data-untitled="true"]')
+        ?.textContent,
+    ).toBe("未命名页面");
+    expect(ui.get('.lyo-crumb[aria-current="page"]').dataset.untitled).toBe(
+      "true",
+    );
+    expect(ui.window.document.title).toBe("未命名页面");
+
+    await ui.click(row(named));
+    expect(ui.get<HTMLInputElement>("#lyo-title").value).toBe("未命名页面");
+    await act(async () => input.focus());
+    await ui.type(input, "   ");
+    await act(async () => input.blur());
+    expect((await bridge.getDocumentMeta(named)).title).toBe("");
+    expect(input.value).toBe("");
+    const exportPdf = vi.spyOn(bridge, "exportPdf");
+    await ui.openTransfer();
+    await ui.click(ui.button("当前页 PDF", ui.dialog()));
+    expect(exportPdf).toHaveBeenCalledWith(
+      named,
+      expect.stringMatching(/\/lyo-export\.pdf$/),
+      expect.any(String),
+    );
+  });
+
+  it("AC-029-01 marks untitled labels in home, search, mentions, backlinks, and trash", async () => {
+    const bridge = memory();
+    const blank = await bridge.createPage(null, "");
+    const named = await bridge.createPage(null, "未命名页面");
+    const current = await bridge.createPage(blank, "当前文档");
+    for (const id of [blank, named]) {
+      await updateText(bridge, id, `共同关键词 [[${current}]]`, `link-${id}`);
+      await bridge.recordPageOpened(id);
+      await bridge.togglePin(id);
+    }
+    await bridge.recordPageOpened(current);
+    const queryMention = vi.fn<(query: string) => Promise<unknown>>();
+    const ui = await mount(bridge, ({ docId, onQueryPages }) => {
+      queryMention.mockImplementation(onQueryPages);
+      return createElement("div", { "data-page": docId });
+    });
+    expect(await queryMention("共同关键词")).toEqual(
+      expect.arrayContaining([
+        { pageId: blank, label: "未命名页面", untitled: true },
+        { pageId: named, label: "未命名页面" },
+      ]),
+    );
+    const muted = '[data-untitled="true"]';
+    await ui.click(ui.get(`[data-context-page="${current}"] .lyo-nav-label`));
+    expect(ui.get(`.lyo-crumb${muted}`).textContent).toBe("未命名页面");
+    function expectPair(selector: string) {
+      const labels = [
+        ...ui.host.querySelectorAll<HTMLElement>(selector),
+      ].filter((label) => label.textContent === "未命名页面");
+      expect(labels).toHaveLength(2);
+      expect(labels.filter((label) => label.matches(muted))).toHaveLength(1);
+    }
+    expectPair(".lyo-backlink strong");
+    await ui.click(ui.get(".lyo-home-entry"));
+    expectPair(".lyo-home-row__title button span:last-child");
+    await ui.click(ui.get(".lyo-search-trigger"));
+    await ui.type(ui.get<HTMLInputElement>(".lyo-search-input"), "共同关键词");
+    expectPair(".lyo-results strong");
+    await ui.key(ui.dialog(), "Escape");
+
+    await bridge.softDeletePage(blank);
+    await bridge.softDeletePage(named);
+    await ui.click(ui.get('button[aria-label="新建根页面"]'));
+    await ui.click(ui.get(".lyo-trash-button"));
+    expectPair(".lyo-record strong");
+  });
+
+  it("AC-029-06 forwards both trash modes to the generated desktop command", async () => {
+    const softDeletePage = vi.fn(async () => null);
+    const bridge = new TauriHostBridge(
+      { softDeletePage } as unknown as typeof commands,
+      vi.fn() as never,
+    );
+    await bridge.softDeletePage("parent", true);
+    await bridge.softDeletePage("parent");
+    expect(softDeletePage.mock.calls).toEqual([
+      ["parent", true],
+      ["parent", false],
+    ]);
+  });
+
+  it("AC-029-03 and AC-029-04 confirm, group, restore, and promote trashed subtrees", async () => {
+    const bridge = memory();
+    const root = await bridge.createPage(null, "上级");
+    const parent = await bridge.createPage(root, "父页面");
+    const after = await bridge.createPage(root, "相邻页面");
+    const first = await bridge.createPage(parent, "甲");
+    const second = await bridge.createPage(parent, "乙");
+    const leaf = await bridge.createPage(first, "孙页面");
+    await bridge.recordPageOpened(leaf);
+    const ui = await mount(bridge);
+    async function remove(id: string) {
+      await ui.click(ui.get(`[data-context-page="${id}"] .lyo-tree-menu`));
+      await ui.click(ui.button("移入回收站", ui.get('[role="menu"]')));
+    }
+
+    await remove(parent);
+    expect(ui.dialog().textContent).toContain("3 个子页面");
+    expect(ui.button("取消", ui.dialog())).toBeTruthy();
+    await ui.key(ui.dialog(), "Escape");
+    expect(await bridge.listTrash()).toEqual([]);
+
+    await remove(parent);
+    await ui.click(ui.button("连同子页面一起删除", ui.dialog()));
+    expect(ui.host.querySelector("[data-page]")).toBeNull();
+    expect((await bridge.listPages()).map((page) => page.doc_id)).toEqual([
+      root,
+      after,
+    ]);
+    await ui.click(ui.get(".lyo-trash-button"));
+    expect(ui.dialog().querySelectorAll(".lyo-record")).toHaveLength(1);
+    expect(ui.dialog().textContent).toContain("含 3 个子页面");
+    await ui.click(ui.button("恢复", ui.dialog()));
+    expect(await bridge.listTrash()).toEqual([]);
+    await ui.key(ui.dialog(), "Escape");
+
+    await remove(parent);
+    await ui.click(ui.button("仅删除此页面", ui.dialog()));
+    const active = await bridge.listPages();
+    expect(
+      active
+        .filter((page) => page.parent_id === root)
+        .map((page) => page.doc_id),
+    ).toEqual([first, second, after]);
+    expect(active.find((page) => page.doc_id === leaf)?.parent_id).toBe(first);
+    await remove(leaf);
+    expect(ui.host.querySelector("dialog[open]")).toBeNull();
+    expect((await bridge.listTrash()).map((page) => page.doc_id)).toContain(
+      leaf,
+    );
+  });
+
   it("AC-023-02 prioritizes read-only in the status bar and sync health panel", async () => {
     const bridge = memory();
     const status = await bridge.getVaultStatus();

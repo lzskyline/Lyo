@@ -15,7 +15,11 @@ use ulid::Ulid;
 
 pub(crate) const CURRENT_DB_SCHEMA_VERSION: i64 = 4;
 const WORKSPACE_DOC_ID: &str = "workspace";
-const DEFAULT_PAGE_TITLE: &str = "Untitled";
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrashPageMode {
+    WithChildren,
+    OnlyThis,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct BulkDeletePolicy {
@@ -568,9 +572,32 @@ impl VaultStorage {
         deleted_at: i64,
         policy: &BulkDeletePolicy,
     ) -> Result<()> {
+        self.trash_page(doc_id, deleted_at, None, policy)
+    }
+
+    pub fn soft_delete_page_with_mode(
+        &self,
+        doc_id: &str,
+        deleted_at: i64,
+        mode: TrashPageMode,
+    ) -> Result<()> {
+        if deleted_at <= 0 {
+            return Err(CoreError::InvalidInput("invalid timestamp".to_owned()));
+        }
+        self.trash_page(doc_id, deleted_at, Some(mode), &BulkDeletePolicy::default())
+    }
+
+    fn trash_page(
+        &self,
+        doc_id: &str,
+        deleted_at: i64,
+        mode: Option<TrashPageMode>,
+        policy: &BulkDeletePolicy,
+    ) -> Result<()> {
         if deleted_at < 0 {
             return Err(CoreError::InvalidInput("invalid timestamp".to_owned()));
         }
+        let tx = self.conn.unchecked_transaction().map_err(map_sqlite)?;
         self.check_page_write_schema(doc_id)?;
         let workspace = self.load_loro(WORKSPACE_DOC_ID)?;
         let before = workspace.oplog_vv();
@@ -579,26 +606,115 @@ impl VaultStorage {
             .find_node_by_doc_id(&tree, doc_id)?
             .ok_or(CoreError::NotFound)?;
         let meta = tree.get_meta(node).map_err(map_loro)?;
-        let document = self.load_loro(doc_id)?;
-        insert_meta(
-            &meta,
-            "delete_vv",
-            serde_json::to_string(&document.oplog_vv()).map_err(map_json)?,
-        )?;
-        insert_meta(&meta, "deleted_at", deleted_at)?;
-        insert_meta(&meta, "edited_after_delete", false)?;
+        if mode.is_some() && page_deleted_at(&meta).is_some() {
+            return Ok(());
+        }
+
+        let mut targets = vec![node];
+        let batch_timestamp = if let Some(mode) = mode {
+            let mut used_timestamps = HashSet::new();
+            for entry in tree.get_nodes(false) {
+                let meta = tree.get_meta(entry.id).map_err(map_loro)?;
+                if let Some(timestamp) = page_deleted_at(&meta) {
+                    used_timestamps.insert(timestamp);
+                } else if mode == TrashPageMode::WithChildren
+                    && entry.id != node
+                    && is_descendant(&tree, entry.id, node)
+                {
+                    targets.push(entry.id);
+                }
+            }
+
+            if mode == TrashPageMode::OnlyThis {
+                tree.enable_fractional_index(0);
+                let mut previous = node;
+                for child in tree.children(node).unwrap_or_default() {
+                    tree.mov_after(child, previous).map_err(map_loro)?;
+                    previous = child;
+                }
+            }
+
+            // A timestamp also identifies a batch. Avoid merging two local actions
+            // when the clock has not advanced since the previous deletion.
+            let mut candidate = deleted_at;
+            while used_timestamps.contains(&candidate) {
+                candidate = candidate.checked_add(1).ok_or_else(|| {
+                    CoreError::InvalidInput("trash timestamp exhausted".to_owned())
+                })?;
+            }
+            candidate
+        } else {
+            deleted_at
+        };
+
+        for target in targets {
+            let meta = tree.get_meta(target).map_err(map_loro)?;
+            let id = map_string(&meta, "doc_id")
+                .ok_or_else(|| CoreError::Integrity("page metadata missing id".to_owned()))?;
+            if target != node {
+                self.check_page_write_schema(&id)?;
+            }
+            let document = self.load_loro(&id)?;
+            insert_meta(
+                &meta,
+                "delete_vv",
+                serde_json::to_string(&document.oplog_vv()).map_err(map_json)?,
+            )?;
+            insert_meta(&meta, "deleted_at", batch_timestamp)?;
+            insert_meta(&meta, "edited_after_delete", false)?;
+        }
+
         workspace.commit();
-        let tx = self.conn.unchecked_transaction().map_err(map_sqlite)?;
         self.guard_page_deletions_tx(&tx, &workspace, deleted_at, policy)?;
         self.persist_workspace_tx(&tx, &workspace, &before, "local")?;
         tx.commit().map_err(map_sqlite)
     }
 
     pub fn restore_page(&self, doc_id: &str) -> Result<()> {
-        self.update_workspace_meta(doc_id, |meta| {
-            insert_meta(meta, "deleted_at", 0_i64)?;
-            insert_meta(meta, "edited_after_delete", false)
-        })
+        let tx = self.conn.unchecked_transaction().map_err(map_sqlite)?;
+        self.check_page_write_schema(doc_id)?;
+        let workspace = self.load_loro(WORKSPACE_DOC_ID)?;
+        let before = workspace.oplog_vv();
+        let tree = workspace.get_tree("pages");
+        let node = self
+            .find_node_by_doc_id(&tree, doc_id)?
+            .ok_or(CoreError::NotFound)?;
+        let meta = tree.get_meta(node).map_err(map_loro)?;
+        let Some(deleted_at) = page_deleted_at(&meta) else {
+            return Ok(());
+        };
+
+        let mut restored = Vec::new();
+        for entry in tree.get_nodes(false) {
+            if !is_descendant(&tree, entry.id, node) {
+                continue;
+            }
+            let meta = tree.get_meta(entry.id).map_err(map_loro)?;
+            if page_deleted_at(&meta) == Some(deleted_at) {
+                if entry.id != node {
+                    let id = map_string(&meta, "doc_id").ok_or_else(|| {
+                        CoreError::Integrity("page metadata missing id".to_owned())
+                    })?;
+                    self.check_page_write_schema(&id)?;
+                }
+                insert_meta(&meta, "deleted_at", 0_i64)?;
+                insert_meta(&meta, "edited_after_delete", false)?;
+                restored.push(entry.id);
+            }
+        }
+
+        tree.enable_fractional_index(0);
+        for restored_node in restored {
+            let parent = tree.parent(restored_node).and_then(parent_to_node);
+            let visible = nearest_live_parent(&tree, parent)?;
+            if visible != parent {
+                tree.mov(restored_node, visible).map_err(map_loro)?;
+            }
+        }
+
+        workspace.commit();
+        self.persist_workspace_tx(&tx, &workspace, &before, "local")?;
+        tx.commit().map_err(map_sqlite)
     }
 
     pub fn purge_expired_trash(&self, now_ms: i64, retention_days: i64) -> Result<Vec<String>> {
@@ -607,6 +723,7 @@ impl VaultStorage {
                 "invalid retention arguments".to_owned(),
             ));
         }
+        let tx = self.conn.unchecked_transaction().map_err(map_sqlite)?;
         let cutoff = now_ms.saturating_sub(retention_days.saturating_mul(86_400_000));
         let protected: HashSet<_> = self
             .list_bulk_delete_alerts()?
@@ -629,11 +746,38 @@ impl VaultStorage {
         let workspace = self.load_loro(WORKSPACE_DOC_ID)?;
         let before_vv = workspace.oplog_vv();
         let tree = workspace.get_tree("pages");
-        let tx = self.conn.unchecked_transaction().map_err(map_sqlite)?;
-        for doc_id in &expired {
-            if let Some(node) = self.find_node_by_doc_id(&tree, doc_id)? {
-                tree.delete(node).map_err(map_loro)?;
+        let expired_ids: HashSet<_> = expired.iter().map(String::as_str).collect();
+        let nodes = tree.get_nodes(false);
+        let mut expired_nodes = HashSet::new();
+        for entry in &nodes {
+            let meta = tree.get_meta(entry.id).map_err(map_loro)?;
+            if map_string(&meta, "doc_id")
+                .is_some_and(|doc_id| expired_ids.contains(doc_id.as_str()))
+            {
+                expired_nodes.insert(entry.id);
             }
+        }
+        tree.enable_fractional_index(0);
+        for entry in nodes
+            .iter()
+            .filter(|node| !expired_nodes.contains(&node.id))
+        {
+            let parent = parent_to_node(entry.parent);
+            if parent.is_some_and(|id| expired_nodes.contains(&id)) {
+                let visible = nearest_live_parent(&tree, parent)?;
+                tree.mov(entry.id, visible).map_err(map_loro)?;
+            }
+        }
+        // At this point every link from an expired node to a retained node
+        // has been removed. Deleting a node can only tombstone expired pages.
+        for entry in nodes {
+            if expired_nodes.contains(&entry.id)
+                && !tree.is_node_deleted(&entry.id).map_err(map_loro)?
+            {
+                tree.delete(entry.id).map_err(map_loro)?;
+            }
+        }
+        for doc_id in &expired {
             tx.execute("DELETE FROM page_index WHERE doc_id=?1", params![doc_id])
                 .map_err(map_sqlite)?;
             tx.execute(
@@ -683,6 +827,7 @@ impl VaultStorage {
             params![batch_id],
         )
         .map_err(map_sqlite)?;
+        self.rebuild_page_indexes_tx(&tx, &workspace)?;
         tx.commit().map_err(map_sqlite)?;
         Ok(expired)
     }
@@ -1620,10 +1765,10 @@ impl VaultStorage {
             node_id: node.to_string(),
             doc_id: doc_id.clone(),
             parent_id: parent_doc_id(tree, parent),
-            title: map_string(&meta, "title").unwrap_or_else(|| DEFAULT_PAGE_TITLE.to_owned()),
+            title: map_string(&meta, "title").unwrap_or_default(),
             icon: map_string(&meta, "icon").filter(|value| !value.is_empty()),
             pinned: map_bool(&meta, "pinned").unwrap_or(false),
-            deleted_at: map_i64(&meta, "deleted_at").filter(|value| *value > 0),
+            deleted_at: page_deleted_at(&meta),
             edited_after_delete: edited_after_delete(&self.conn, &meta, &doc_id)?,
             opened_at: row.0,
             updated_at: row.1,
@@ -1737,10 +1882,10 @@ impl VaultStorage {
             node_id: node.to_string(),
             doc_id: doc_id.clone(),
             parent_id: parent_doc_id(tree, parent),
-            title: map_string(&meta, "title").unwrap_or_else(|| DEFAULT_PAGE_TITLE.to_owned()),
+            title: map_string(&meta, "title").unwrap_or_default(),
             icon: map_string(&meta, "icon").filter(|value| !value.is_empty()),
             pinned: map_bool(&meta, "pinned").unwrap_or(false),
-            deleted_at: map_i64(&meta, "deleted_at").filter(|value| *value > 0),
+            deleted_at: page_deleted_at(&meta),
             edited_after_delete: edited_after_delete(tx, &meta, &doc_id)?,
             opened_at: row.0,
             updated_at: row.1,
@@ -2232,10 +2377,10 @@ fn insert_page_index_tx(
         params![
             doc_id,
             parent_doc_id(&tree, tree.parent(node)),
-            map_string(&meta, "title").unwrap_or_else(|| DEFAULT_PAGE_TITLE.to_owned()),
+            map_string(&meta, "title").unwrap_or_default(),
             map_string(&meta, "icon").filter(|value| !value.is_empty()),
             bool_int(map_bool(&meta, "pinned").unwrap_or(false)),
-            map_i64(&meta, "deleted_at").filter(|value| *value > 0),
+            page_deleted_at(&meta),
             bool_int(map_bool(&meta, "edited_after_delete").unwrap_or(false)),
             empty_hash(),
             now
@@ -2293,6 +2438,24 @@ fn map_i64(meta: &loro::LoroMap, key: &str) -> Option<i64> {
         Some(LoroValue::Double(value)) => Some(value as i64),
         _ => None,
     }
+}
+
+fn page_deleted_at(meta: &loro::LoroMap) -> Option<i64> {
+    map_i64(meta, "deleted_at").filter(|value| *value > 0)
+}
+
+fn nearest_live_parent(
+    tree: &loro::LoroTree,
+    mut parent: Option<TreeID>,
+) -> Result<Option<TreeID>> {
+    while let Some(node) = parent {
+        let meta = tree.get_meta(node).map_err(map_loro)?;
+        if page_deleted_at(&meta).is_none() {
+            return Ok(Some(node));
+        }
+        parent = tree.parent(node).and_then(parent_to_node);
+    }
+    Ok(None)
 }
 
 fn parent_to_node(parent: TreeParentId) -> Option<TreeID> {

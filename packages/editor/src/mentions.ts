@@ -7,7 +7,12 @@ export type MentionQuery = {
   heading?: string;
   trigger: "@" | "[[";
 };
-export type PageResult = { pageId: string; label: string; heading?: string };
+export type PageResult = {
+  pageId: string;
+  label: string;
+  heading?: string;
+  untitled?: boolean;
+};
 
 export function parseMentionQuery(input: string): MentionQuery | undefined {
   const trigger = input.startsWith("[[")

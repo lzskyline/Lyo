@@ -733,7 +733,7 @@ describe("F-019 native shell", () => {
       const child = (await bridge.listPages()).find((page) => page.parent_id);
       if (!child) throw new Error("Missing child page");
       await bridge.setPageIcon(child.doc_id, "◆");
-      await bridge.renamePage(child.doc_id, "未命名页面");
+      await bridge.renamePage(child.doc_id, "");
     });
     try {
       const leaf = ui.select(".lyo-tree-row:has([data-leaf])");
@@ -841,7 +841,7 @@ describe("F-019 native shell", () => {
       const created = ui.select("[data-page]").dataset.page;
       expect(document.activeElement).toBe(ui.select("#lyo-title"));
       expect(await ui.bridge.getDocumentMeta(created ?? "")).toMatchObject({
-        title: "未命名页面",
+        title: "",
       });
       await ui.click(ui.select(".lyo-home-entry"));
       expect(ui.select(".lyo-home-row").textContent).toContain("刚刚");

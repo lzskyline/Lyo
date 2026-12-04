@@ -36,7 +36,14 @@ import { BrandMark } from "./BrandMark";
 import { showTextInputContextMenu, textInputAt } from "./contextMenu";
 import { DocumentSave } from "./document-save";
 import { installFocusModality } from "./focusModality";
-import { activityDate, HomeView, pageTitle, Tabs } from "./HomeView";
+import {
+  activityDate,
+  HomeView,
+  isUntitled,
+  pageTitle,
+  Tabs,
+  untitledPageLabel,
+} from "./HomeView";
 import { Icon, type IconName } from "./Icon";
 
 type Width = "standard" | "wide";
@@ -44,7 +51,12 @@ type Theme = "system" | "light" | "dark";
 type Panel = "search" | "trash" | "history" | "backup" | "transfer" | null;
 
 type EditorHeading = { level: number; text: string; position: number };
-type MentionPage = { pageId: string; label: string; heading?: string };
+type MentionPage = {
+  pageId: string;
+  label: string;
+  heading?: string;
+  untitled?: boolean;
+};
 type TransferResult =
   | { kind: "markdown"; summary: MarkdownExportSummary }
   | { kind: "pdf"; summary: PdfExportSummary }
@@ -168,6 +180,32 @@ function pageDescendants(
   return visited;
 }
 
+function trashGroups(trash: PageEntry[], live: PageEntry[]) {
+  const pages = new Map([...trash, ...live].map((page) => [page.doc_id, page]));
+  const grouped = new Map<string, { count: number; edited: boolean }>();
+  const members = new Set<string>();
+  for (const page of trash) {
+    let root = page;
+    const seen = new Set([page.doc_id]);
+    let parentId = page.parent_id;
+    while (parentId && !seen.has(parentId)) {
+      seen.add(parentId);
+      const parent = pages.get(parentId);
+      if (parent?.deleted_at === page.deleted_at) root = parent;
+      parentId = parent?.parent_id ?? null;
+    }
+    if (root === page) continue;
+    const group = grouped.get(root.doc_id) ?? { count: 0, edited: false };
+    group.count++;
+    group.edited ||= page.edited_after_delete;
+    grouped.set(root.doc_id, group);
+    members.add(page.doc_id);
+  }
+  return trash
+    .filter((page) => !members.has(page.doc_id))
+    .map((page) => ({ page, group: grouped.get(page.doc_id) }));
+}
+
 function moveOptions(
   tree: Map<string | null, PageEntry[]>,
   excluded: Set<string>,
@@ -227,6 +265,11 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
   const [pages, setPages] = useState<PageEntry[]>([]);
   const [recent, setRecent] = useState<PageEntry[]>([]);
   const [trash, setTrash] = useState<PageEntry[]>([]);
+  const [deleteRequest, setDeleteRequest] = useState<{
+    page: PageEntry;
+    count: number;
+  } | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [doc, setDoc] = useState<OpenPage | null>(null);
   const [title, setTitle] = useState("");
   const [cache, setCache] = useState<FirstPaintCache | null>(null);
@@ -371,6 +414,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
     setStatus(vault);
     setSyncConfig(config);
     setBulkAlerts(alerts);
+    return tree;
   }, [bridge]);
 
   const refreshContext = useCallback(
@@ -433,7 +477,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
         }, report);
         saves.current = { docId: id, queue };
         setDoc({ meta, bytes, session: ++session.current, titleFocus });
-        setTitle(meta.title);
+        setTitle(isUntitled(meta) ? "" : meta.title);
         setOutline([]);
         setEditorOutline(null);
         setLinks([]);
@@ -506,6 +550,10 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
   useEffect(() => {
     localStorage.setItem("lyo-width", width);
   }, [width]);
+
+  useEffect(() => {
+    document.title = docId ? pageTitle({ title }) : "Lyo";
+  }, [docId, title]);
 
   useEffect(() => {
     const documentElement = editorRoot.current;
@@ -614,12 +662,18 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
   }, [bridge, panel, safely]);
 
   useEffect(() => {
+    if (deleteRequest) return;
     const shortcut = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
         setPanel((value) => (value === "search" ? null : "search"));
       }
     };
+    document.addEventListener("keydown", shortcut);
+    return () => document.removeEventListener("keydown", shortcut);
+  }, [deleteRequest]);
+
+  useEffect(() => {
     const flush = () =>
       safely(saves.current?.queue.flush() ?? Promise.resolve());
     const onVisibility = () => {
@@ -636,12 +690,10 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
       await saves.current?.queue.flush();
     });
     if (close) safely(close);
-    document.addEventListener("keydown", shortcut);
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("blur", flush);
     window.addEventListener("beforeunload", onUnload);
     return () => {
-      document.removeEventListener("keydown", shortcut);
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("blur", flush);
       window.removeEventListener("beforeunload", onUnload);
@@ -668,7 +720,8 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
         : await bridge.listRecent(8);
       const pages = found.map(({ doc_id, title }) => ({
         pageId: doc_id,
-        label: title || "未命名页面",
+        label: pageTitle({ title }),
+        ...(isUntitled({ title }) ? { untitled: true } : {}),
       }));
       if (heading === undefined) return pages;
       const matches = await Promise.all(
@@ -689,7 +742,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
 
   const createPage = useCallback(
     async (parentId: string | null) => {
-      const id = await bridge.createPage(parentId, "未命名页面");
+      const id = await bridge.createPage(parentId, "");
       if (parentId)
         setCollapsed((items) => {
           const next = new Set(items);
@@ -712,6 +765,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
         !event.isComposing &&
         event.key.toLowerCase() === "n" &&
         !panel &&
+        !deleteRequest &&
         !opening
       ) {
         event.preventDefault();
@@ -720,11 +774,11 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
     };
     document.addEventListener("keydown", shortcut);
     return () => document.removeEventListener("keydown", shortcut);
-  }, [createPage, opening, panel, safely]);
+  }, [createPage, deleteRequest, opening, panel, safely]);
 
   async function saveTitle() {
     if (!docId || doc.meta.read_only) return;
-    const value = title.trim() || "未命名页面";
+    const value = title.trim();
     const previous = pages.find((page) => page.doc_id === docId)?.title;
     if (previous !== value) {
       await bridge.renamePage(docId, value);
@@ -757,11 +811,43 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
     }
   }
 
-  async function removePage(id: string) {
-    if (active.current === id) await saves.current?.queue.flush();
-    await bridge.softDeletePage(id);
-    if (active.current === id) clearDocument();
-    await refresh();
+  async function removePage(id: string, includeChildren: boolean) {
+    if (includeChildren || active.current === id) {
+      await saves.current?.queue.flush();
+    }
+    await bridge.softDeletePage(id, includeChildren);
+    const remaining = await refresh();
+    if (
+      active.current &&
+      !remaining.some((page) => page.doc_id === active.current)
+    ) {
+      clearDocument();
+    }
+  }
+
+  async function requestDelete(page: PageEntry) {
+    const children = new Map<string | null, PageEntry[]>();
+    for (const entry of [...pages, ...trash]) {
+      const siblings = children.get(entry.parent_id) ?? [];
+      siblings.push(entry);
+      children.set(entry.parent_id, siblings);
+    }
+    const descendants = pageDescendants(children, page.doc_id);
+    const count = pages.filter(
+      (entry) => entry.doc_id !== page.doc_id && descendants.has(entry.doc_id),
+    ).length;
+    if (count > 0) setDeleteRequest({ page, count });
+    else await removePage(page.doc_id, false);
+  }
+
+  async function confirmDelete(id: string, includeChildren: boolean) {
+    setDeleting(true);
+    try {
+      await removePage(id, includeChildren);
+      setDeleteRequest(null);
+    } finally {
+      setDeleting(false);
+    }
   }
 
   async function showHistory() {
@@ -792,7 +878,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
     const pdfTheme = theme === "system" ? (dark ? "dark" : "light") : theme;
     const summary = await bridge.exportPdf(
       docId,
-      pdfOutputPath(transferPath, doc?.meta.title ?? ""),
+      pdfOutputPath(transferPath, title),
       pdfTheme,
     );
     localStorage.setItem(exportDirKey, parentDirectory(summary.output_path));
@@ -968,7 +1054,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
         label: "移入回收站",
         icon: "trash",
         danger: true,
-        run: () => finish(() => removePage(page.doc_id)),
+        run: () => finish(() => requestDelete(page)),
       },
     );
     return actions;
@@ -1012,9 +1098,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
         <span className="lyo-page-icon" aria-hidden>
           {page.icon ? page.icon : <Icon name="doc" />}
         </span>
-        <span data-untitled={pageTitle(page) === "未命名页面" || undefined}>
-          {pageTitle(page)}
-        </span>
+        <span data-untitled={isUntitled(page)}>{pageTitle(page)}</span>
       </button>
     );
   }
@@ -1238,6 +1322,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
                         className="lyo-crumb"
                         type="button"
                         title={pageTitle(page)}
+                        data-untitled={isUntitled(page)}
                         onClick={() => safely(openPage(page.doc_id))}
                       >
                         {pageTitle(page)}
@@ -1252,6 +1337,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
                   className="lyo-crumb"
                   aria-current="page"
                   title={pageTitle({ title })}
+                  data-untitled={isUntitled({ title })}
                 >
                   {pageTitle({ title })}
                 </span>
@@ -1403,7 +1489,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
                 aria-label="页面标题"
                 className="lyo-title"
                 value={title}
-                placeholder="未命名页面"
+                placeholder={untitledPageLabel}
                 readOnly={doc.meta.read_only}
                 onChange={(event) => setTitle(event.target.value)}
                 onBlur={() => safely(saveTitle())}
@@ -1494,7 +1580,11 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
                   key={`${link.source_doc_id}-${link.anchor}`}
                   onClick={() => safely(openPage(link.source_doc_id))}
                 >
-                  <strong>{link.source_title}</strong>
+                  <strong
+                    data-untitled={isUntitled({ title: link.source_title })}
+                  >
+                    {pageTitle({ title: link.source_title })}
+                  </strong>
                   <span>{link.snippet}</span>
                 </button>
               ))
@@ -1638,15 +1728,72 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
           }}
         />
       )}
+      {deleteRequest && (
+        <Dialog
+          label="移入回收站"
+          close={() => {
+            if (!deleting) setDeleteRequest(null);
+          }}
+          footer={
+            <>
+              <button
+                type="button"
+                className="lyo-btn"
+                data-variant="ghost"
+                disabled={deleting}
+                onClick={() => setDeleteRequest(null)}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="lyo-btn"
+                data-variant="secondary"
+                disabled={deleting}
+                onClick={() =>
+                  safely(confirmDelete(deleteRequest.page.doc_id, false))
+                }
+              >
+                仅删除此页面
+              </button>
+              <button
+                type="button"
+                className="lyo-btn"
+                data-variant="danger"
+                disabled={deleting}
+                onClick={() =>
+                  safely(confirmDelete(deleteRequest.page.doc_id, true))
+                }
+              >
+                连同子页面一起删除
+              </button>
+            </>
+          }
+        >
+          <p>
+            “
+            <span data-untitled={isUntitled(deleteRequest.page)}>
+              {pageTitle(deleteRequest.page)}
+            </span>
+            ”下有 {deleteRequest.count} 个子页面。
+          </p>
+          <p className="lyo-muted">仅删除此页面时，子页面会上移一级。</p>
+        </Dialog>
+      )}
       {panel === "trash" && (
         <Dialog label="回收站" variant="drawer" close={() => setPanel(null)}>
           {trash.length ? (
-            trash.map((page) => (
+            trashGroups(trash, pages).map(({ page, group }) => (
               <div className="lyo-record" key={page.doc_id}>
                 <Icon name="doc" />
                 <div>
-                  <strong>{page.title}</strong>
-                  {page.edited_after_delete && (
+                  <strong data-untitled={isUntitled(page)}>
+                    {pageTitle(page)}
+                  </strong>
+                  {group && (
+                    <span className="lyo-badge">含 {group.count} 个子页面</span>
+                  )}
+                  {(page.edited_after_delete || group?.edited) && (
                     <span className="lyo-badge" data-tone="warning">
                       删除后有修改
                     </span>
@@ -1975,7 +2122,9 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
                     safely(openPage(page.doc_id));
                   }}
                 >
-                  {pageTitle(page)}
+                  <span data-untitled={isUntitled(page)}>
+                    {pageTitle(page)}
+                  </span>
                 </MenuItem>
               ))}
             {menuPage &&
@@ -2035,7 +2184,11 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
                 >
                   <option value="">顶层（我的页面）</option>
                   {moveOptions(tree, moveExcluded).map(({ page, depth }) => (
-                    <option value={page.doc_id} key={page.doc_id}>
+                    <option
+                      value={page.doc_id}
+                      key={page.doc_id}
+                      data-untitled={isUntitled(page)}
+                    >
                       {"\u00a0\u00a0".repeat(depth)}
                       {pageTitle(page)}
                     </option>
@@ -2373,7 +2526,7 @@ function SyncDialog({
   busy: boolean;
   error: string;
   confirm: (operation: () => Promise<void>) => void;
-  refresh: () => Promise<void>;
+  refresh: () => Promise<unknown>;
   setSyncConfig: (value: SyncConfigView) => void;
   runSync: () => Promise<void>;
   setError: (value: string) => void;
@@ -2984,7 +3137,7 @@ function SearchDialog({
               onClick={() => select(row.doc_id)}
             >
               <Icon name="doc" />
-              <strong>{row.title}</strong>
+              <strong data-untitled={isUntitled(row)}>{pageTitle(row)}</strong>
               {row.snippet && (
                 <span>
                   <Highlight snippet={row.snippet} />

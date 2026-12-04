@@ -2,8 +2,11 @@ import { type ReactNode, useId, useRef, useState } from "react";
 import type { PageEntry } from "../../host-bridge/src";
 import { Icon } from "./Icon";
 
+export const untitledPageLabel = "未命名页面";
+export const isUntitled = (page: Pick<PageEntry, "title">) =>
+  !page.title.trim() || undefined;
 export const pageTitle = (page: Pick<PageEntry, "title">) =>
-  page.title.trim() ? page.title : "未命名页面";
+  isUntitled(page) ? untitledPageLabel : page.title;
 
 function dateLabel(time: number, now: Date, withRelativeMinutes: boolean) {
   const date = new Date(time);
@@ -88,15 +91,15 @@ export function Tabs({
 const tabs = ["最近访问", "置顶"];
 
 function pageLocation(page: PageEntry, byId: ReadonlyMap<string, PageEntry>) {
-  const parents: string[] = [];
+  const parents: PageEntry[] = [];
   const seen = new Set([page.doc_id]);
   let parent = page.parent_id ? byId.get(page.parent_id) : undefined;
   while (parent && !seen.has(parent.doc_id)) {
     seen.add(parent.doc_id);
-    parents.unshift(pageTitle(parent));
+    parents.unshift(parent);
     parent = parent.parent_id ? byId.get(parent.parent_id) : undefined;
   }
-  return parents.join(" › ") || "我的页面";
+  return parents;
 }
 
 export function HomeView({
@@ -196,11 +199,27 @@ export function HomeView({
                             <span className="lyo-page-icon" aria-hidden="true">
                               {page.icon || <Icon name="doc" />}
                             </span>
-                            <span>{pageTitle(page)}</span>
+                            <span data-untitled={isUntitled(page)}>
+                              {pageTitle(page)}
+                            </span>
                           </button>
                         </td>
-                        <td className="lyo-home-location" title={location}>
-                          {location}
+                        <td
+                          className="lyo-home-location"
+                          title={
+                            location.map(pageTitle).join(" › ") || "我的页面"
+                          }
+                        >
+                          {location.length
+                            ? location.map((parent, index) => (
+                                <span key={parent.doc_id}>
+                                  {index ? " › " : ""}
+                                  <span data-untitled={isUntitled(parent)}>
+                                    {pageTitle(parent)}
+                                  </span>
+                                </span>
+                              ))
+                            : "我的页面"}
                         </td>
                         <td>
                           {page.opened_at == null

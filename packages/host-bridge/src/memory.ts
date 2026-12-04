@@ -458,7 +458,9 @@ export class InMemoryHostBridge implements LyoHostBridge {
   }
 
   async listTrash() {
-    return this.entries().filter((page) => page.deleted_at !== null);
+    return this.entries()
+      .filter((page) => page.deleted_at !== null)
+      .sort((a, b) => (a.deleted_at ?? Infinity) - (b.deleted_at ?? Infinity));
   }
 
   async listRecent(limit: number) {
@@ -508,6 +510,10 @@ export class InMemoryHostBridge implements LyoHostBridge {
     ) {
       if (ancestor === docId) throw new Error("页面不能移动到其下级");
     }
+    this.moveEntry(docId, parentId, index);
+  }
+
+  private moveEntry(docId: string, parentId: string | null, index: number) {
     const siblings = this.entries().filter(
       (page) => page.parent_id === parentId && page.doc_id !== docId,
     );
@@ -533,15 +539,55 @@ export class InMemoryHostBridge implements LyoHostBridge {
     this.page(docId).entry.opened_at = this.clock();
   }
 
-  async softDeletePage(docId: string) {
-    this.change(docId, {
-      deleted_at: this.clock(),
-      edited_after_delete: false,
-    });
+  async softDeletePage(docId: string, includeChildren = false) {
+    const target = this.page(docId).entry;
+    if (target.deleted_at !== null) return;
+    const entries = this.entries();
+    const timestamps = new Set(entries.map((page) => page.deleted_at));
+    let deletedAt = Math.max(1, this.clock());
+    while (timestamps.has(deletedAt)) deletedAt++;
+
+    if (!includeChildren) {
+      const siblings = entries.filter(
+        (page) => page.parent_id === target.parent_id,
+      );
+      let index = siblings.findIndex((page) => page.doc_id === docId) + 1;
+      for (const child of entries.filter((page) => page.parent_id === docId)) {
+        this.moveEntry(child.doc_id, target.parent_id, index++);
+      }
+    }
+
+    for (const entry of entries) {
+      if (
+        entry.deleted_at === null &&
+        (entry.doc_id === docId ||
+          (includeChildren && this.isDescendant(entry, docId)))
+      ) {
+        this.change(entry.doc_id, {
+          deleted_at: deletedAt,
+          edited_after_delete: false,
+        });
+      }
+    }
   }
 
   async restorePage(docId: string) {
-    this.change(docId, { deleted_at: null, edited_after_delete: false });
+    const deletedAt = this.page(docId).entry.deleted_at;
+    if (deletedAt === null) return;
+    const restored = this.entries().filter(
+      (page) =>
+        page.deleted_at === deletedAt &&
+        (page.doc_id === docId || this.isDescendant(page, docId)),
+    );
+    for (const page of restored) {
+      this.change(page.doc_id, {
+        deleted_at: null,
+        edited_after_delete: false,
+      });
+    }
+    for (const page of restored) {
+      this.reparentToLiveAncestor(page);
+    }
   }
 
   async purgeExpiredTrash(retentionDays: number) {
@@ -549,12 +595,42 @@ export class InMemoryHostBridge implements LyoHostBridge {
     const removed = (await this.listTrash()).filter(
       (page) => (page.deleted_at ?? Infinity) <= cutoff,
     );
+    const removedIds = new Set(removed.map((page) => page.doc_id));
+    for (const page of this.entries()) {
+      if (
+        page.parent_id &&
+        removedIds.has(page.parent_id) &&
+        !removedIds.has(page.doc_id)
+      ) {
+        this.reparentToLiveAncestor(page);
+      }
+    }
     for (const { doc_id } of removed) {
       this.pages.delete(doc_id);
       this.order.splice(this.order.indexOf(doc_id), 1);
     }
     if (removed.length) this.pending += 2;
     return removed.map((page) => page.doc_id);
+  }
+
+  private isDescendant(page: PageEntry, ancestorId: string) {
+    for (let id = page.parent_id; id; id = this.page(id).entry.parent_id) {
+      if (id === ancestorId) return true;
+    }
+    return false;
+  }
+
+  private reparentToLiveAncestor(page: PageEntry) {
+    let parent = page.parent_id;
+    while (parent && this.page(parent).entry.deleted_at !== null) {
+      parent = this.page(parent).entry.parent_id;
+    }
+    if (parent !== page.parent_id) {
+      const count = this.entries().filter(
+        (entry) => entry.parent_id === parent,
+      ).length;
+      this.moveEntry(page.doc_id, parent, count);
+    }
   }
 
   async getDocumentMeta(docId: string) {
