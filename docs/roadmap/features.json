@@ -1049,7 +1049,7 @@
       "title": "保存路径与页树加载性能",
       "phase": "P3",
       "spec": "docs/specs/042-save-and-tree-perf.md",
-      "status": "todo",
+      "status": "in_progress",
       "depends_on": ["F-040", "F-007", "F-003"],
       "acceptance": [
         "AC-042-01",
