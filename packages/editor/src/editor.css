@@ -140,6 +140,24 @@
   margin-inline-start: auto;
 }
 
+.lyo-editor .ProseMirror ::selection {
+  background: var(--lyo-accent-selection);
+}
+
+.lyo-editor .ProseMirror[data-text-selection="true"] ::selection,
+.lyo-editor .ProseMirror[data-text-selection="true"]::selection {
+  background: transparent;
+}
+
+.lyo-editor .ProseMirror ::highlight(lyo-text-selection) {
+  background: var(--lyo-accent-selection);
+}
+
+.lyo-editor .ProseMirror [contenteditable="false"] {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
 .lyo-image__placeholder {
   display: flex;
   flex-wrap: wrap;

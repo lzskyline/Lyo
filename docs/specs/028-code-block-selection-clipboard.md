@@ -2,7 +2,7 @@
 
 - **Feature**: `F-028`
 - **阶段**: P3（Opus 5.5 主控设计 / GPT-6.2 Sol 实施）
-- **状态**: 进行中
+- **状态**: 已完成
 - **依赖**: F-027
 
 ## 1. 背景与目标
@@ -126,4 +126,14 @@
 
 ## 6. 实施记录（实施者填写）
 
-（待填写）
+**AC-028-01**　`schema.ts` 的 `pre.getContent` 直接解析纯文本，保留 `<br>`、空格、换行与代码块属性。剪贴板清洗在展开普通 HTML 样式前先提取 `pre` 的文本。旧快照仍由 loro-prosemirror 0.4.4 读取，编辑器在水合和远端导入事务内去除代码块正文的 mark，同时保留 Loro 容器与重建节点的映射。库通过校验内容的 `schema.node()` 还原节点，设置 `marks: ""` 会导致含 mark 的旧代码块在读取时被跳过，因此保留 schema 的兼容入口。规范化复用已有事务来源，打开旧快照时无本地保存，也没有新增撤销项。Vitest 用带 `code` 与 `bold` mark 的二进制快照验证了正文、DOM 和撤销。WebKit 对斜杠菜单新建、外部 HTML 粘贴、切换页面后重开，以及注入的旧 Loro 快照分别实测鼠标拖选、Home/End 定位逻辑行首尾、Enter 换行和撤销，全部通过。
+
+**AC-028-02**　Backspace 与 Delete 使用同一条 ProseMirror 删除事务处理非空文本选区与全选，沿用原子块和表格的键位规则。普通输入在跨块 `beforeinput` 中用同一事务删除选区并插入字符。WebKit 中从代码块正文拖过图片到后续段落，两个删除键和输入 `Z` 均成功替换选区，且各按一次 ⌘Z 可完整恢复。再以组合事件和 WebKit `keyboard.insertText("中文")` 验证中文提交路径，选区被准确替换。Vitest 覆盖删除与撤销、`beforeinput` 及段落内 Backspace/Delete，37 条键位矩阵通过。
+
+**AC-028-03**　剪切完整的同级块时按块边界移除并序列化闭合切片。粘贴恢复 PM 切片结构，闭合代码块切片边缘，并把光标定位到最后一个粘贴文本块的结尾。代码块内粘贴仍插入纯文本。WebKit 用 ⌘X 剪切“段落 / 代码块 / 段落”，原处只保留目标段。目标段中间按 ⌘V 后，三块按原顺序插入，代码缩进、末尾换行、`language`、`wrap` 与剪切前一致，光标落在粘贴末段末尾。另用 ⌘C/⌘V 将代码块内的一段文字复制到新页面，仍为无 mark 的代码块。Vitest 覆盖这两类切片、外部 HTML 和代码块内的纯文本粘贴。
+
+**AC-028-04**　只在同一个可格式化文本块内显示格式气泡。不可编辑块控件设为 `user-select: none`。支持 CSS Custom Highlight API 的浏览器用逐文本节点的范围绘制跨块选区，颜色复用 `--lyo-accent-selection`。WebKit 从普通段落拖过图片占位、代码块到末段，原生 `Selection.toString()` 和剪贴板 `text/plain` 均无图片占位、上传按钮或代码头部文字。截图中仅文字着色，代码块下沿留白与未选中时一致，选前选后各块的 `offsetTop` 和 `offsetHeight` 一致。跨块时气泡隐藏，单段内选中文字时显示，Vitest 与 WebKit 均已验证。截图位于本机 `/tmp/lyo-f028/webkit-selection.png`。
+
+**AC-028-05**　`just check`、`just verify`、`node scripts/harness/check-specs.mjs --verify-ac F-028` 均通过。全量门禁包含 230 条 Vitest、74 条 Rust、5 条 fuzz、10 条 harness 规则及 Vite 生产构建。首次全量运行的 Excel 剪贴板计时为 52.27 ms，超过既有的 50 ms 阈值，随后使用同一默认门禁复跑通过。
+
+**WebKit 复测环境**　macOS 上的 Playwright 1.65.2 / WebKit 2388。用 `pnpm --filter @lyo/app build` 和 `pnpm --filter @lyo/app exec vite preview --host 127.0.0.1 --port 14628` 运行应用。用真实鼠标拖选和键盘事件测选区、键位和系统剪贴板，用 `ClipboardEvent` 注入外部 HTML。另用临时 Vite 入口挂载同一个编辑器，传入含 mark 的二进制 Loro 快照。复测脚本和浏览器输出位于本机 `/tmp/lyo-f028/webkit.cjs` 与 `/tmp/lyo-f028/webkit.log`。系统中文输入法候选窗口尚未在正式 Tauri 包中验证。缺少 CSS Custom Highlight API 的 WebKit 会使用原生选区绘制。

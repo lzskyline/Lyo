@@ -2,6 +2,10 @@
 
 > 仅滚动保留最近 20 条，更早记录留在 git 历史。
 
+- **2026-12-04** | 主控：Claude Opus 5.5 | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-028
+  - 代码块禁正文 mark（粘贴纯文本、旧快照加载时清洗），修复部分代码块无法换行/选中。
+  - 跨块选区可删除/替换，整块剪切粘贴保序且不残留空段；块控件文案不可选，跨块高亮只覆盖文字。
+  - just verify 通过（性能用例负载抖动单独复跑通过）；系统输入法候选窗待 Tauri 实机确认。
 - **2026-12-04** | 主控：Claude Opus 5.5 | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-027
   - 去掉提示框灯泡图标（`F-027`）：callout NodeView 删除图标元素与对应 ignoreMutation，CSS 改为对称内边距；schema `icon` 属性保留仅不渲染，旧文档往返不丢。
   - 主控审查 diff 无问题，复跑 `just verify`（222 Vitest + 74 Rust + 5 fuzz + 10/10 harness + Vite build）、`check-specs --verify-ac F-026/F-027` 全绿。
@@ -98,8 +102,3 @@
   - 结合实机截图审查并委派修复 7 项编辑器实时交互隐患：实时 Markdown 跨段/偏移/macOS 智能破折号/中文 IME 提交、段首 Backspace 合并与全选删除、多标题 Enter 拆分、`page_mention`/`math_inline` `toDOM` 内容洞、Slash/Mention 选区跟随与关闭、以及 `LoroSyncPlugin` 水合/远端导入零脏写。
   - 主控复跑门禁：`just verify`（82 Vitest + 26 Rust + 10/10 harness + Vite 237.54 kB / gzip 74.26 kB）、`cargo build -p lyo-app`、`check-specs --verify-ac F-007` 全绿。
   - 下一步：进入 P2，编写 Spec 008 并委派 `F-008`（100% 离线 Mermaid 与 PlantUML 渲染管线、DOMPurify 清洗与 SQLite SVG 缓存）。
-
-- **2026-12-02** | 主控：Gemini 4 Neon | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-006
-  - 完成轻量富表格与剪贴板保真清洗器：全套合并/拆分/表头/语义底色表格命令与 `<LyoEditor>` 工具条集成；纯函数 `ClipboardNormalizer` 支持 `<style>` 类展开、CIELAB ΔE 语义色映射、`rowspan`/`colspan` 修复与 TSV 回退，落地 8 类脱敏黄金语料（100 行 Excel 清洗 16ms）；`just check` 补全全部 8 个 TS 工作区 `tsc --noEmit`。
-  - 主控复跑门禁：`just verify`（41 Vitest + 21 Rust + 10/10 harness + Vite build）、`check-specs --verify-ac F-006` 全绿。
-  - 下一步：编写 Spec 007 并推进 P1 收官特性 `F-007`（macOS Tauri v2 桌面端完整集成）。

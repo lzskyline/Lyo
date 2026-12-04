@@ -1,4 +1,5 @@
 import {
+  Fragment,
   type MarkSpec,
   type NodeSpec,
   type Node as ProseMirrorNode,
@@ -10,6 +11,13 @@ import {
   type SemanticColor,
   semanticColors,
 } from "../../doc-schema/src/generated/schema";
+
+export function codeBlockText(pre: HTMLElement): string {
+  if (!pre.querySelector("br")) return pre.textContent ?? "";
+  const copy = pre.cloneNode(true) as HTMLElement;
+  for (const br of copy.querySelectorAll("br")) br.replaceWith("\n");
+  return copy.textContent ?? "";
+}
 
 const colorSet = new Set<string>(semanticColors);
 
@@ -180,6 +188,10 @@ const nodeSpecs: Record<string, NodeSpec> = {
       {
         tag: "pre",
         preserveWhitespace: "full",
+        getContent: (dom, schema) => {
+          const text = codeBlockText(dom as HTMLElement);
+          return text ? Fragment.from(schema.text(text)) : Fragment.empty;
+        },
         getAttrs: (dom) => ({
           language: (dom as HTMLElement).dataset.language ?? null,
           wrap: (dom as HTMLElement).dataset.wrap === "true",

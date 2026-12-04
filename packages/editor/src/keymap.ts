@@ -6,6 +6,7 @@ import {
   Slice,
 } from "prosemirror-model";
 import {
+  AllSelection,
   type EditorState,
   NodeSelection,
   Plugin,
@@ -24,6 +25,9 @@ export type EditorKey =
   | "Enter"
   | "Shift-Enter"
   | "Backspace"
+  | "Delete"
+  | "Home"
+  | "End"
   | "Tab"
   | "Shift-Tab"
   | "Mod-Enter"
@@ -45,7 +49,7 @@ export type KeyMatrixCase = {
   id: string;
   key: EditorKey;
   block: string;
-  position: "start" | "middle" | "end" | "empty";
+  position: "start" | "middle" | "end" | "empty" | "selected";
   previous?: string;
   expected: KeyMatrixExpected;
   doc: ProseMirrorNode;
@@ -602,11 +606,8 @@ function deleteSelectedBlock(state: EditorState, tr: Transaction): boolean {
 }
 
 function applyBackspace(state: EditorState, tr: Transaction): boolean {
-  if (state.selection instanceof NodeSelection)
-    return deleteSelectedBlock(state, tr);
-  const { $from, empty } = state.selection;
-  if (!empty || !$from.parent.isTextblock || $from.parentOffset !== 0)
-    return false;
+  const { $from } = state.selection;
+  if (!$from.parent.isTextblock || $from.parentOffset !== 0) return false;
   const { heading, paragraph } = state.schema.nodes;
   if ($from.parent.type === heading) {
     tr.setNodeMarkup($from.before(), paragraph);
@@ -768,15 +769,45 @@ export function runKeyAction(
     try {
       if (key === "Enter") handled = applyEnter(state, tr);
       else if (key === "Shift-Enter") handled = applySoftBreak(state, tr);
-      else if (key === "Backspace") handled = applyBackspace(state, tr);
-      else handled = deleteSelectedBlock(state, tr);
+      else if (state.selection instanceof NodeSelection)
+        handled = deleteSelectedBlock(state, tr);
+      else if (!state.selection.empty) {
+        if (
+          state.selection instanceof TextSelection ||
+          state.selection instanceof AllSelection
+        ) {
+          tr.deleteSelection();
+          handled = true;
+        }
+      } else if (key === "Backspace") handled = applyBackspace(state, tr);
     } catch {
       // Discard any partial transaction from an inapplicable transform.
       return true;
     }
   } else if (key === "Tab") handled = applyTab(state, tr, false);
   else if (key === "Shift-Tab") handled = applyTab(state, tr, true);
-  else if (key === "Mod-Enter" && state.selection.$from.parent.type.spec.code)
+  else if (["Home", "End", "Shift-Home", "Shift-End"].includes(key)) {
+    const { $head, $anchor } = state.selection;
+    if (!$head.parent.type.spec.code || !$head.sameParent($anchor))
+      return false;
+    const offset = $head.parentOffset;
+    const text = $head.parent.textContent;
+    const end = text.indexOf("\n", offset);
+    const lineEdge = key.endsWith("Home")
+      ? text.slice(0, offset).lastIndexOf("\n") + 1
+      : end < 0
+        ? text.length
+        : end;
+    const pos = $head.start() + lineEdge;
+    tr.setSelection(
+      TextSelection.create(
+        tr.doc,
+        key.startsWith("Shift-") ? $anchor.pos : pos,
+        pos,
+      ),
+    );
+    handled = true;
+  } else if (key === "Mod-Enter" && state.selection.$from.parent.type.spec.code)
     handled = insertParagraphAfter(tr);
   else if (key === "ArrowDown" || key === "ArrowUp" || key === "ArrowRight")
     handled = moveAfterBlock(state, tr, key);
@@ -823,6 +854,7 @@ export function createEditorKeymap(): Plugin {
         const key = `${mod ? "Mod-" : ""}${event.shiftKey ? "Shift-" : ""}${event.key}`;
         if (
           key === "Backspace" &&
+          view.state.selection.empty &&
           (undoMarkdownInput(view) || returnToToggleSummary(view))
         )
           return true;

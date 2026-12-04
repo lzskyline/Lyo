@@ -10,7 +10,7 @@ import { fixTables, TableMap } from "prosemirror-tables";
 import { tokens } from "../../design-tokens/src/generated/tokens";
 import type { SemanticColor } from "../../doc-schema/src/generated/schema";
 import { parseMarkdown } from "./inputRules";
-import { editorSchema, normalizeSemanticColor } from "./schema";
+import { codeBlockText, editorSchema, normalizeSemanticColor } from "./schema";
 
 export type ClipboardPayload = { html?: string; text?: string };
 
@@ -338,7 +338,10 @@ function cleanHtml(html: string, diagnostics: ClipboardDiagnostics): Document {
   );
   for (const style of Array.from(parsed.querySelectorAll("style")))
     style.remove();
+  for (const pre of parsed.querySelectorAll("pre"))
+    pre.textContent = codeBlockText(pre);
   for (const element of Array.from(parsed.querySelectorAll("*"))) {
+    if (element.matches("pre")) continue;
     const styles = stylesFor(element, rules);
     const wrapChildren = (tagName: string) => {
       const wrapper = parsed.createElement(tagName);

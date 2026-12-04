@@ -179,3 +179,13 @@
   previous: 前段
   position: start
   expected: {block: callout, childCount: 1, text: 前段内容}
+- id: paragraph-backspace-selection
+  key: Backspace
+  block: paragraph
+  position: selected
+  expected: {block: paragraph, text: 容}
+- id: paragraph-delete-selection
+  key: Delete
+  block: paragraph
+  position: selected
+  expected: {block: paragraph, text: 容}

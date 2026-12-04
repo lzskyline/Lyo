@@ -685,7 +685,7 @@
       "title": "代码块与跨块选区 / 剪贴板修复（Phase E）",
       "phase": "P3",
       "spec": "docs/specs/028-code-block-selection-clipboard.md",
-      "status": "in_progress",
+      "status": "done",
       "depends_on": [
         "F-027"
       ],
@@ -696,6 +696,12 @@
         "AC-028-04",
         "AC-028-05"
       ],
+      "evidence": {
+        "executor": "codex/icodeproxy/gpt-6.2-sol",
+        "commands": ["just verify", "node scripts/harness/check-specs.mjs --verify-ac F-028"],
+        "summary": "代码块粘贴只留纯文本并清洗旧快照 mark；跨块选区 Backspace/Delete/输入替换走 deleteSelection；整块剪切/粘贴保序无残留空段；块控件不可选、跨块高亮仅覆盖文字。230 Vitest（2 条性能/超时用例负载下抖动，单独复跑通过，B-8）、74 Rust、fuzz、harness 通过；WebKit 实测。",
+        "date": "2026-12-04"
+      },
       "notes": "用户反馈部分代码块 Enter/选中失效、跨块选区显示差且无法删除、剪切粘贴丢代码块内容；根因为 code_block 允许 mark 与缺少 deleteSelection（2026-12-04）"
     },
     {

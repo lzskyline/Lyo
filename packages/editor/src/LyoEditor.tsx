@@ -26,10 +26,11 @@ import {
   EditorState,
   NodeSelection,
   Plugin,
+  Selection,
   TextSelection,
 } from "prosemirror-state";
 import { CellSelection, isInTable, selectionCell } from "prosemirror-tables";
-import { dropPoint } from "prosemirror-transform";
+import { dropPoint, Transform } from "prosemirror-transform";
 import {
   Decoration,
   DecorationSet,
@@ -59,6 +60,11 @@ import {
 import { blockHandlePosition, posAtCoords } from "./blockHandle";
 import { createCalloutView, protectCompositionContainers } from "./calloutView";
 import { normalizeClipboardPayload } from "./clipboardNormalizer";
+import {
+  closeCodeEdges,
+  projectCodeBlockMarks,
+  stripCodeBlockMarks,
+} from "./codeBlockContent";
 import {
   anchoredMenu,
   codeBlockView,
@@ -119,6 +125,7 @@ import {
   toggleHeaderColumn,
   toggleHeaderRow,
 } from "./tables";
+import { createTextSelectionHighlight } from "./textSelectionHighlight";
 import { focusToggleSummary, toggleView } from "./toggleView";
 import "./editor.css";
 
@@ -167,7 +174,9 @@ function initialDocument(
     !(snapshot instanceof Uint8Array)
   ) {
     try {
-      return parseDocumentJson(snapshot, schema);
+      return stripCodeBlockMarks(
+        new Transform(parseDocumentJson(snapshot, schema)),
+      ).doc;
     } catch {
       return createEmptyDocument(schema);
     }
@@ -1083,6 +1092,7 @@ export function LyoEditor({
         createEditorKeymap(),
         gapCursor(),
         createHighlightPlugin(),
+        createTextSelectionHighlight(),
         new Plugin({
           props: {
             decorations(state) {
@@ -1215,6 +1225,42 @@ export function LyoEditor({
         return false;
       },
       handleDOMEvents: {
+        cut(view, event) {
+          const { selection, tr } = view.state;
+          if (
+            !event.clipboardData ||
+            !view.editable ||
+            view.composing ||
+            !(selection instanceof TextSelection) ||
+            selection.$from.sameParent(selection.$to) ||
+            selection.$from.parentOffset !== 0 ||
+            selection.$to.parentOffset !== selection.$to.parent.content.size
+          )
+            return false;
+          const { $from, $to } = selection;
+          const from = $from.before();
+          const to = $to.after();
+          // Complete sibling blocks can be removed at their exact boundaries.
+          // Keep the regular cut if the containing structure needs those blocks.
+          const start = tr.doc.resolve(from);
+          const end = tr.doc.resolve(to);
+          if (
+            !start.sameParent(end) ||
+            !start.parent.canReplace(start.index(), end.index())
+          )
+            return false;
+          const { dom, text } = view.serializeForClipboard(
+            tr.doc.slice(from, to),
+          );
+          event.clipboardData.clearData();
+          event.clipboardData.setData("text/html", dom.innerHTML);
+          event.clipboardData.setData("text/plain", text);
+          event.preventDefault();
+          tr.delete(from, to);
+          tr.setSelection(Selection.near(tr.doc.resolve(from)));
+          view.dispatch(tr.scrollIntoView().setMeta("uiEvent", "cut"));
+          return true;
+        },
         contextmenu(view, event) {
           const show = callbacks.current.showContextMenu;
           if (
@@ -1353,6 +1399,26 @@ export function LyoEditor({
           return true;
         },
         beforeinput(view, event) {
+          const { selection } = view.state;
+          if (
+            event.inputType === "insertText" &&
+            event.data &&
+            event.cancelable &&
+            !event.isComposing &&
+            !view.composing &&
+            view.editable &&
+            selection instanceof TextSelection &&
+            !selection.$from.sameParent(selection.$to)
+          ) {
+            event.preventDefault();
+            view.dispatch(
+              view.state.tr
+                .deleteSelection()
+                .insertText(event.data)
+                .scrollIntoView(),
+            );
+            return true;
+          }
           if (
             event.inputType !== "historyUndo" &&
             event.inputType !== "historyRedo"
@@ -1374,7 +1440,7 @@ export function LyoEditor({
         if (position !== null) void insertFiles(view, files, position);
         return true;
       },
-      handlePaste(view, event) {
+      handlePaste(view, event, slice) {
         if (!view.editable) return false;
         const clipboard = event.clipboardData;
         if (!clipboard) return false;
@@ -1384,24 +1450,54 @@ export function LyoEditor({
           return true;
         }
         const plainText = clipboard.getData("text/plain");
-        if (view.state.selection.$from.parent.type.spec.code && plainText) {
+        const html = clipboard.getData("text/html");
+        const { $from, $to } = view.state.selection;
+        if ($from.parent.type.spec.code && $from.sameParent($to)) {
+          const parsed =
+            !plainText && html
+              ? normalizeClipboardPayload({ html }, schema).doc
+              : undefined;
+          const text = parsed
+            ? parsed.textBetween(0, parsed.content.size, "\n\n")
+            : plainText;
+          if (!text) return true;
           view.dispatch(
             view.state.tr
-              .insertText(plainText.replace(/\r\n?/g, "\n"))
+              .insertText(text.replace(/\r\n?/g, "\n"))
               .setMeta("uiEvent", "paste"),
           );
           return true;
         }
-        const result = normalizeClipboardPayload(
-          {
-            html: clipboard.getData("text/html"),
-            text: plainText,
-          },
-          schema,
-        );
+        const pasted =
+          slice.content.firstChild?.isBlock &&
+          /\sdata-pm-slice=["']\d+ \d+/.test(html)
+            ? closeCodeEdges(slice)
+            : normalizeClipboardPayload(
+                {
+                  html,
+                  text: plainText,
+                },
+                schema,
+              ).slice;
+        const tr = view.state.tr.replaceSelection(pasted);
+        if (pasted.openEnd === 0 && pasted.content.lastChild?.isTextblock) {
+          // The insertion boundary can precede an existing paragraph. In that
+          // case keep the caret at the end of the last pasted textblock.
+          let end: number | undefined;
+          tr.mapping.maps.at(-1)?.forEach((_from, _to, _start, insertedEnd) => {
+            end ??= insertedEnd;
+          });
+          if (end !== undefined) {
+            let edge = tr.doc.resolve(end);
+            while (edge.depth && edge.parentOffset === 0)
+              edge = tr.doc.resolve(edge.before());
+            tr.setSelection(Selection.near(edge, -1));
+          }
+        }
         view.dispatch(
-          view.state.tr
-            .replaceSelection(result.slice)
+          tr
+            .scrollIntoView()
+            .setMeta("paste", true)
             .setMeta("uiEvent", "paste"),
         );
         return true;
@@ -1470,6 +1566,18 @@ export function LyoEditor({
           meta?.type === "update-state" || meta?.type === "non-local-updates";
         if (callbacks.current.readOnly && transaction.docChanged && !sync)
           return;
+        if (transaction.docChanged) {
+          // Hydration and imports keep the original Loro data and undo history.
+          // Only project the plain code text into the editable document.
+          const mapping =
+            meta?.type === "update-state"
+              ? meta.state.mapping
+              : sync
+                ? loroSyncPluginKey.getState(view.state)?.mapping
+                : undefined;
+          if (mapping) projectCodeBlockMarks(transaction, mapping);
+          else stripCodeBlockMarks(transaction);
+        }
         const before =
           transaction.docChanged && !sync ? peerVersion() : undefined;
         const previous = view.state;
@@ -1662,6 +1770,9 @@ export function LyoEditor({
       !tableActive &&
       !currentView.state.selection.empty &&
       !(currentView.state.selection instanceof NodeSelection) &&
+      currentView.state.selection.$from.sameParent(
+        currentView.state.selection.$to,
+      ) &&
       !currentView.state.selection.$from.parent.type.spec.code &&
       currentView.state.selection.$from.parent.type.name !== "diagram" &&
       currentView.state.selection.$from.parent.type.name !== "math_block",

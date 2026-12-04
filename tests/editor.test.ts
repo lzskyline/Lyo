@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "../apps/lyo-app/node_modules/react";
 import { createRoot } from "../apps/lyo-app/node_modules/react-dom/client";
 import { iconPaths } from "../packages/design-tokens/src/icons";
+import { updateLoroToPmState } from "../packages/editor/node_modules/loro-prosemirror";
 import { GapCursor } from "../packages/editor/node_modules/prosemirror-gapcursor";
 import {
   DOMParser,
@@ -208,7 +209,7 @@ describe("F-005 AC-005-02 markdown", () => {
 describe("F-005 AC-005-03 key matrix", () => {
   it("contains and executes every fixture case", async () => {
     const cases = readKeyMatrix();
-    expect(cases).toHaveLength(35);
+    expect(cases).toHaveLength(37);
     for (const testCase of cases) {
       if (testCase.expected.focus) {
         const mounted = mountLyoEditor({
@@ -257,7 +258,13 @@ describe("F-005 AC-005-03 key matrix", () => {
             ? Math.floor(size / 2)
             : 0;
       state = state.apply(
-        state.tr.setSelection(TextSelection.create(state.doc, start + offset)),
+        state.tr.setSelection(
+          TextSelection.create(
+            state.doc,
+            start + offset,
+            start + (testCase.position === "selected" ? 1 : offset),
+          ),
+        ),
       );
       let changed = false;
       expect(
@@ -987,7 +994,7 @@ describe("F-007 live EditorView regressions", () => {
     expect(view.state.selection.$from.parentOffset).toBe(0);
   });
 
-  it("joins at a paragraph boundary, selects a preceding atom and lets selected text fall through", () => {
+  it("joins at a paragraph boundary, selects a preceding atom and deletes selected text", () => {
     const view = mountView(paragraphs("上一段", "", "下一段"));
     select(view, view.state.doc.child(0).nodeSize + 1);
     expect(press(view, "Backspace").defaultPrevented).toBe(true);
@@ -1006,9 +1013,9 @@ describe("F-007 live EditorView regressions", () => {
     expect(view.state.doc.firstChild?.type.name).toBe("paragraph");
     expect(press(view, "Backspace").defaultPrevented).toBe(false);
     select(view, 1, view.state.doc.content.size - 1);
-    expect(runKeyAction("Backspace", view.state)).toBe(false);
-    expect(press(view, "Backspace").defaultPrevented).toBe(false);
-    expect(view.state.doc.textContent).toBe("上一段下一段");
+    expect(runKeyAction("Backspace", view.state)).toBe(true);
+    expect(press(view, "Backspace").defaultPrevented).toBe(true);
+    expect(view.state.doc.textContent).toBe("");
   });
 
   it("splits only the selected heading and bypasses IME and modified key presses", () => {
@@ -3353,5 +3360,249 @@ describe("F-027 callout presentation", () => {
     expect(css).not.toMatch(
       /\.lyo-callout__icon|\[data-icon\b|callout[^{]*::?(?:before|after)/,
     );
+  });
+});
+
+describe("F-028 code blocks and cross-block selections", () => {
+  function clipboardEvent(
+    view: EditorView,
+    type: "cut" | "copy" | "paste",
+    data = new Map<string, string>(),
+  ) {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", {
+      value: {
+        getData: (format: string) => data.get(format) ?? "",
+        setData: (format: string, value: string) => data.set(format, value),
+        clearData: () => data.clear(),
+      },
+    });
+    act(() => view.dom.dispatchEvent(event));
+    expect(event.defaultPrevented).toBe(true);
+    return data;
+  }
+
+  it("AC-028-01 parses external code as literal text with attributes", async () => {
+    const mounted = mountLyoEditor({ docId: "paste-code" });
+    await hydrate();
+    const view = mounted.view();
+    clipboardEvent(
+      view,
+      "paste",
+      new Map([
+        [
+          "text/html",
+          '<pre data-language="text" data-wrap="true"><code><strong>  a</strong><br>b\n</code></pre>',
+        ],
+      ]),
+    );
+    const code = view.state.doc.firstChild;
+    expect(code?.textContent).toBe("  a\nb\n");
+    expect(code?.attrs).toMatchObject({ language: "text", wrap: true });
+    expect(code?.firstChild?.marks).toEqual([]);
+    expect(
+      mounted.host.querySelector("pre > code :is(strong, code)"),
+    ).toBeNull();
+    expect(view.state.selection.$from.parent).toBe(code);
+    expect(view.state.selection.$from.parentOffset).toBe(6);
+    act(() => press(view, "Enter"));
+    expect(view.state.doc.firstChild?.textContent).toBe("  a\nb\n\n");
+  });
+
+  it("AC-028-01 projects legacy Loro code marks as plain text without saving during hydration", async () => {
+    const legacy = createLoroSession();
+    const text = "  legacy\n代码\n";
+    const state = EditorState.create({
+      doc: editorSchema.nodeFromJSON(
+        editorSnapshot({
+          ...codeSnapshot(text, "text"),
+          content: [
+            { type: "text", text, marks: [{ type: "code" }, { type: "bold" }] },
+          ],
+        }),
+      ),
+    });
+    updateLoroToPmState(legacy.doc, new Map(), state);
+    const onLocalUpdate = vi.fn();
+    const mounted = mountLyoEditor({
+      docId: "legacy-code",
+      initialSnapshot: legacy.doc.export({ mode: "snapshot" }),
+      onLocalUpdate,
+    });
+    await hydrate();
+    const view = mounted.view();
+    expect(view.state.doc.firstChild?.textContent).toBe(text);
+    expect(view.state.doc.firstChild?.firstChild?.marks).toEqual([]);
+    expect(
+      mounted.host.querySelector("pre > code :is(strong, code)"),
+    ).toBeNull();
+    expect(onLocalUpdate).not.toHaveBeenCalled();
+    act(() => {
+      select(view, 2);
+      press(view, "Enter");
+      press(view, "z", { metaKey: true });
+    });
+    await hydrate();
+    expect(view.state.doc.firstChild?.textContent).toBe(text);
+    expect(view.state.doc.firstChild?.firstChild?.marks).toEqual([]);
+  });
+
+  it.each(["Backspace", "Delete"])(
+    "AC-028-02 removes a cross-block selection with %s and supports one undo",
+    async (key) => {
+      const mounted = mountLyoEditor({
+        docId: "delete-across-blocks",
+        initialSnapshot: editorSnapshot(
+          codeSnapshot("left\nright", "text"),
+          { type: "image", attrs: { src: "" } },
+          paragraphs("ending").firstChild?.toJSON(),
+        ),
+      });
+      await hydrate();
+      const view = mounted.view();
+      const original = view.state.doc;
+      act(() => {
+        select(view, 5, original.content.size - 1);
+        expect(press(view, key).defaultPrevented).toBe(true);
+      });
+      expect(view.state.doc.childCount).toBe(1);
+      expect(view.state.doc.firstChild?.textContent).toBe("left");
+      act(() => press(view, "z", { metaKey: true }));
+      await hydrate();
+      expect(view.state.doc.eq(original)).toBe(true);
+    },
+  );
+
+  it("AC-028-02 replaces a cross-block range through beforeinput", async () => {
+    const mounted = mountLyoEditor({
+      docId: "type-across-blocks",
+      initialSnapshot: editorSnapshot(
+        codeSnapshot("left\nright", "text"),
+        { type: "image", attrs: { src: "" } },
+        paragraphs("ending").firstChild?.toJSON(),
+      ),
+    });
+    await hydrate();
+    const view = mounted.view();
+    const original = view.state.doc;
+    act(() => {
+      select(view, 5, original.content.size - 1);
+      const event = new InputEvent("beforeinput", {
+        inputType: "insertText",
+        data: "中",
+        bubbles: true,
+        cancelable: true,
+      });
+      view.dom.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
+    });
+    expect(view.state.doc.childCount).toBe(1);
+    expect(view.state.doc.firstChild?.textContent).toBe("left中");
+  });
+
+  it("AC-028-03 cuts complete blocks without a blank and pastes in order at the cursor", async () => {
+    const mounted = mountLyoEditor({
+      docId: "cut-and-paste",
+      initialSnapshot: editorSnapshot(
+        paragraphs("first").firstChild?.toJSON(),
+        {
+          ...codeSnapshot("line\n  next\n", "text"),
+          attrs: { language: "text", wrap: true },
+        },
+        paragraphs("last").firstChild?.toJSON(),
+        paragraphs("destination").firstChild?.toJSON(),
+      ),
+    });
+    await hydrate();
+    const view = mounted.view();
+    const original = view.state.doc;
+    const cutEnd = original.content.size - original.child(3).nodeSize - 1;
+    act(() => select(view, 1, cutEnd));
+    const data = clipboardEvent(view, "cut");
+    expect(data.get("text/html")).toContain("data-pm-slice");
+    expect(data.get("text/plain")).toBe("first\n\nline\n  next\n\n\nlast");
+    expect(view.state.doc.childCount).toBe(1);
+    expect(view.state.doc.textContent).toBe("destination");
+    act(() => select(view, 5));
+    clipboardEvent(view, "paste", data);
+    const doc = view.state.doc;
+    expect(doc.children.map((node) => node.textContent)).toEqual([
+      "dest",
+      "first",
+      "line\n  next\n",
+      "last",
+      "ination",
+    ]);
+    expect(doc.child(2).attrs).toEqual(original.child(1).attrs);
+    expect(doc.child(2).firstChild?.marks).toEqual([]);
+    expect(view.state.selection.$from.parent).toBe(doc.child(3));
+    expect(view.state.selection.$from.parentOffset).toBe(4);
+  });
+
+  it("AC-028-03 keeps a copied code selection as a block outside code and as text inside code", async () => {
+    const mounted = mountLyoEditor({
+      docId: "copy-code-selection",
+      initialSnapshot: editorSnapshot(
+        {
+          ...codeSnapshot("source\n"),
+          attrs: { language: "text", wrap: true },
+        },
+        paragraphs("beforeafter").firstChild?.toJSON(),
+      ),
+    });
+    await hydrate();
+    const view = mounted.view();
+    const source = view.state.doc.child(0);
+    act(() => select(view, 1, source.nodeSize - 1));
+    const data = clipboardEvent(view, "copy");
+    expect(data.get("text/html")).toContain("data-pm-slice");
+    act(() => select(view, source.nodeSize + 7));
+    clipboardEvent(view, "paste", data);
+    const { doc, selection } = view.state;
+    expect(
+      doc.children.map((node) => [node.type.name, node.textContent]),
+    ).toEqual([
+      ["code_block", "source\n"],
+      ["paragraph", "before"],
+      ["code_block", "source\n"],
+      ["paragraph", "after"],
+    ]);
+    expect(doc.child(2).eq(source)).toBe(true);
+    expect(selection.$from.parent).toBe(doc.child(2));
+    expect(selection.$from.parentOffset).toBe(source.content.size);
+    clipboardEvent(
+      view,
+      "paste",
+      new Map([
+        ["text/html", "<p>one</p><p>two</p>"],
+        ["text/plain", "one\n\ntwo"],
+      ]),
+    );
+    expect(view.state.doc.childCount).toBe(4);
+    expect(view.state.doc.child(2).textContent).toBe("source\none\n\ntwo");
+  });
+
+  // AC-028-05 runs this suite and the full repository gate.
+  it("AC-028-04 limits the text formatting toolbar to a single textblock and copies only document content", async () => {
+    const mounted = mountLyoEditor({
+      docId: "cross-block-toolbar",
+      initialSnapshot: editorSnapshot(
+        paragraphs("first").firstChild?.toJSON(),
+        codeSnapshot("example", "text"),
+        { type: "image", attrs: { src: "" } },
+        paragraphs("last").firstChild?.toJSON(),
+      ),
+    });
+    await hydrate();
+    const view = mounted.view();
+    act(() => select(view, 1, 4));
+    expect(
+      mounted.host.querySelector('[aria-label="文本格式"]'),
+    ).not.toBeNull();
+    act(() => select(view, 1, view.state.doc.content.size - 1));
+    expect(mounted.host.querySelector('[aria-label="文本格式"]')).toBeNull();
+    const plain = clipboardEvent(view, "copy").get("text/plain");
+    expect(plain).toContain("example");
+    expect(plain).not.toMatch(/添加图片|上传本地图片|自动换行|复制/);
   });
 });
