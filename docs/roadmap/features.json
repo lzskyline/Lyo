@@ -806,7 +806,7 @@
       "title": "GitHub Actions 云端自动构建发布（Phase E）",
       "phase": "P3",
       "spec": "docs/specs/033-github-release-ci.md",
-      "status": "in_progress",
+      "status": "done",
       "depends_on": [],
       "acceptance": [
         "AC-033-01",
@@ -815,6 +815,17 @@
         "AC-033-04",
         "AC-033-05"
       ],
+      "evidence": {
+        "executor": "codex/icodeproxy/gpt-6.2-sol",
+        "commands": [
+          "actionlint -shellcheck shellcheck",
+          "CI=true VITEST_MAX_FORKS=2 NEXTEST_TEST_THREADS=2 LYO_VITEST_TEST_TIMEOUT_MS=30000 just verify",
+          "just release mac && codesign --verify --deep dist/mac/Lyo.app",
+          "node scripts/harness/check-specs.mjs --verify-ac F-033"
+        ],
+        "summary": "新增 .github/workflows/release.yml：verify → mac arm64 app 与 mac/linux 同步服务端构建 → publish；v* tag 校验版本后发正式 Release，main 推送重建滚动预发布 main-latest，附 SHA256SUMS。release-mac.mjs 版本号来自 tauri.conf.json；doctor 在 CI=true 时只跳过 hooks 检查。actionlint 零告警，mock gh 六场景通过；GPT 因额度中断后由主控复跑 CI 模式 just verify 通过。云端首跑待推送后核验。",
+        "date": "2026-12-04"
+      },
       "notes": "用户要求推送到 GitHub 后云端自动编译 Release：main 推送更新滚动预发布 main-latest，v* tag 发布正式版；mac arm64 app + mac/linux 同步服务端（2026-12-04）"
     }
   ],
