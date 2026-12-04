@@ -784,6 +784,22 @@
         "date": "2026-12-04"
       },
       "notes": "用户反馈代码块换行后光标偏高、与文字不居中；鼠标移到手柄与块之间时手柄跳到选区块。主控实测：WebKit 在 pre 换行空行绘制光标时上移半个行距；手柄列不在 shell 内，触发 pointerleave 后回退到选区块（2026-12-04）"
+    },
+    {
+      "id": "F-032",
+      "title": "代码块统一自绘光标（Phase E）",
+      "phase": "P3",
+      "spec": "docs/specs/032-code-block-unified-caret.md",
+      "status": "in_progress",
+      "depends_on": ["F-031"],
+      "acceptance": [
+        "AC-032-01",
+        "AC-032-02",
+        "AC-032-03",
+        "AC-032-04",
+        "AC-032-05"
+      ],
+      "notes": "用户反馈 F-031 后代码块光标仍难看。主控测量截图：系统 WKWebView（macOS 27）在代码有字行的原生光标同样整行高约 21px、上移约 4.75px，且取语法 token 颜色；F-031 只覆盖空行，且用 Playwright WebKit 测量未复现（2026-12-04）"
     }
   ],
   "backlog": [
@@ -801,6 +817,11 @@
       "id": "B-9",
       "title": "回收站跨设备风险：批次以 deleted_at 关联仅本机去重（同毫秒可能多恢复）；对端离线时在待清理父页下新建的子页，合并后可能随父节点 tombstone",
       "area": "crates/lyo-core/src/storage.rs (trash_page, purge_expired_trash)"
+    },
+    {
+      "id": "B-10",
+      "title": "代码字体栈回落：JetBrains Mono 未随应用打包，WebKit 不能按名称访问 SF Mono，未安装时回落到 monospace（Courier）；考虑加入 ui-monospace 或打包字体",
+      "area": "packages/design-tokens/tokens.json (font.code)"
     }
   ]
 }
