@@ -139,6 +139,8 @@ export const tokens = {
   "duration-fast": "120ms",
   "duration-base": "180ms",
   "duration-slow": "240ms",
+  "caret-width": "1px",
+  "caret-blink": "1s",
   "ease-standard": "cubic-bezier(0.2, 0, 0, 1)",
   "ease-out": "cubic-bezier(0.16, 1, 0.3, 1)",
   "ease-in": "cubic-bezier(0.4, 0, 1, 1)",

@@ -29,6 +29,8 @@ import {
   moveBlockTransaction,
   setBlockSemanticColorTransaction,
 } from "../packages/editor/src/blockActions";
+import { blockIndexAtY } from "../packages/editor/src/blockHandle";
+import { codeEmptyLineCaret } from "../packages/editor/src/codeCaret";
 import {
   clamp,
   computePosition,
@@ -1160,6 +1162,109 @@ function mountLyoEditor(props: LyoEditorProps) {
 async function hydrate() {
   await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
 }
+
+describe("F-031 code caret and block handle hover", () => {
+  it("AC-031-01 AC-031-04 finds only newline-delimited empty code lines", () => {
+    const { code_block: code, paragraph, doc } = editorSchema.nodes;
+    const block = doc.create(null, [
+      code.create(null, editorSchema.text("\nx\n\ny\n")),
+      code.create(),
+      paragraph.create(),
+    ]);
+    for (const offset of [0, 3, 6])
+      expect(
+        codeEmptyLineCaret(
+          TextSelection.create(block, 1 + offset),
+          true,
+          false,
+        ),
+      ).toBe(true);
+    for (const pos of [2, 3, 5, 6, 9, 11])
+      expect(
+        codeEmptyLineCaret(TextSelection.create(block, pos), true, false),
+      ).toBe(false);
+    expect(
+      codeEmptyLineCaret(TextSelection.create(block, 1, 2), true, false),
+    ).toBe(false);
+    expect(
+      codeEmptyLineCaret(TextSelection.create(block, 1), false, false),
+    ).toBe(false);
+    expect(codeEmptyLineCaret(TextSelection.create(block, 1), true, true)).toBe(
+      false,
+    );
+  });
+
+  it("AC-031-02 AC-031-04 decorates the code block without inserting caret DOM into its content", async () => {
+    const { code_block: code, doc } = editorSchema.nodes;
+    const initialSnapshot = doc
+      .create(null, [code.create(null, editorSchema.text("x\n"))])
+      .toJSON();
+    const props = { docId: "f031-caret", initialSnapshot };
+    const mounted = mountLyoEditor(props);
+    await hydrate();
+    const view = mounted.view();
+    const block = view.dom.querySelector(".lyo-code");
+    const content = block?.querySelector("code");
+    const overlay = () => mounted.host.querySelector(".lyo-editor__code-caret");
+    const decorated = () => block?.hasAttribute("data-caret-overlay");
+    const visible = () => {
+      expect(decorated()).toBe(true);
+      expect(overlay()?.parentElement).toBe(
+        mounted.host.querySelector(".lyo-editor__shell"),
+      );
+    };
+    const hidden = () => {
+      expect(decorated()).toBe(false);
+      expect(overlay()).toBeNull();
+    };
+    act(() => {
+      select(view, 3);
+      view.focus();
+    });
+    visible();
+    act(() => select(view, 1, 3));
+    hidden();
+    act(() => select(view, 3));
+    const contentBefore = Array.from(content?.childNodes ?? []);
+    act(() =>
+      view.dom.dispatchEvent(
+        new CompositionEvent("compositionstart", { bubbles: true }),
+      ),
+    );
+    hidden();
+    expect(block?.querySelector("code")).toBe(content);
+    expect(Array.from(content?.childNodes ?? [])).toEqual(contentBefore);
+    act(() =>
+      view.dom.dispatchEvent(
+        new CompositionEvent("compositionend", { bubbles: true }),
+      ),
+    );
+    await hydrate();
+    visible();
+    act(() => view.dom.blur());
+    hidden();
+    act(() => view.focus());
+    visible();
+    mounted.render({ ...props, readOnly: true });
+    hidden();
+  });
+
+  it("AC-031-03 AC-031-04 partitions gaps at midpoints and clamps to outer blocks", () => {
+    const rects = [
+      { top: 10, bottom: 30 },
+      { top: 50, bottom: 100 },
+      { top: 100, bottom: 140 },
+    ];
+    const blockAt = (y: number) =>
+      blockIndexAtY(rects.length, (index) => rects[index], y);
+    expect([0, 20, 39, 40, 75, 99, 100, 160].map(blockAt)).toEqual([
+      0, 0, 0, 1, 1, 1, 2, 2,
+    ]);
+    expect(blockIndexAtY(0, (index) => rects[index], 10)).toBeNull();
+  });
+});
+
+// AC-031-05 runs through just verify and check-specs. Browser evidence is recorded in spec 031 §6.
 
 describe("F-007 mounted LyoEditor", () => {
   it("keeps the same session across callback changes and reopens a structured Loro document without saving on open or import", async () => {
