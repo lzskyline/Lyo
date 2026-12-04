@@ -746,6 +746,24 @@
         "AC-030-05"
       ],
       "notes": "用户反馈代码块无法选中、无高亮。主控在系统 WKWebView 中复现：空代码块输入法上屏时 WebKit 删除行内 <code> contentDOM，文本落入 <pre>，ignoreMutation 忽略该变更，文档停在组合中间态（2026-12-04）"
+    },
+    {
+      "id": "F-031",
+      "title": "代码块空行光标偏高与块手柄悬停跳位（Phase E）",
+      "phase": "P3",
+      "spec": "docs/specs/031-code-caret-and-block-handle-hover.md",
+      "status": "in_progress",
+      "depends_on": [
+        "F-028"
+      ],
+      "acceptance": [
+        "AC-031-01",
+        "AC-031-02",
+        "AC-031-03",
+        "AC-031-04",
+        "AC-031-05"
+      ],
+      "notes": "用户反馈代码块换行后光标偏高、与文字不居中；鼠标移到手柄与块之间时手柄跳到选区块。主控实测：WebKit 在 pre 换行空行绘制光标时上移半个行距；手柄列不在 shell 内，触发 pointerleave 后回退到选区块（2026-12-04）"
     }
   ],
   "backlog": [
