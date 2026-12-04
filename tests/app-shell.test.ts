@@ -1307,6 +1307,31 @@ describe("F-022 release WebView", () => {
 });
 
 describe("F-021 attachment IPC", () => {
+  it("AC-025-04 decodes Tauri attachment bytes and reads the in-memory upload", async () => {
+    const memory = new InMemoryHostBridge(() => createLoroSession().doc);
+    const bytes = new Uint8Array([0, 255, 128]);
+    const { sha256 } = await memory.putAttachment(
+      "test.png",
+      "image/png",
+      bytes,
+    );
+    const copy = await memory.readAttachment(sha256.toUpperCase());
+    expect(copy).toEqual(bytes);
+    copy[0] = 10;
+    expect(await memory.readAttachment(sha256)).toEqual(bytes);
+    await expect(memory.readAttachment("invalid")).rejects.toThrow("标识无效");
+    await expect(memory.readAttachment("0".repeat(64))).rejects.toThrow(
+      "无法读取本机附件",
+    );
+    const attachmentRead = vi.fn(async () => "AP+A");
+    const adapter = new TauriHostBridge(
+      { attachmentRead } as unknown as typeof commands,
+      vi.fn(),
+    );
+    expect(await adapter.readAttachment(sha256)).toEqual(bytes);
+    expect(attachmentRead).toHaveBeenCalledWith(sha256);
+  });
+
   it("AC-021-02 encodes the complete upload and routes all attachment calls", async () => {
     const meta = {
       sha256: "a".repeat(64),

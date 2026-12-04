@@ -2,6 +2,10 @@
 
 > 仅滚动保留最近 20 条，更早记录留在 git 历史。
 
+- **2026-12-04** | 主控：Claude Opus 5.5 | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-025
+  - 代码块/折叠块/图片/标题图标（`F-025`）：代码块内连续回车不再误退出，↑/↓ 在首/末行退出（无相邻块时补段落）；折叠标题继承正文样式、实心三角，标题内方向键导航、行首 Backspace 转段落；新增 `attachment_read` IPC（SHA-256 校验）与图片 NodeView（`cas:` 离线渲染、blob 缓存引用计数、外链不加载），`/图片` 打开选图，粘贴/拖入图片按 MIME 插图片块；重绘 H1/H2/H3 图标；CSP `img-src` 仅加 `blob:` `data:`。
+  - 主控审查 diff 并补修自动换行代码块方向键按视觉行判断；复跑 `just verify`（210 Vitest + 74 Rust + 5 fuzz + 10/10 harness + Vite build）、`check-specs --verify-ac F-025/F-024` 全绿，CDP 截图核实。性能测试间歇超限记入 B-8。
+  - 下一步：F-026（输入法斜杠菜单/提示框、统一色块、表格工具栏）。
 - **2026-12-04** | 主控：Claude Opus 5.5 | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-024
   - 容器块 Enter/Backspace 修正（`F-024`）：引用/高亮块/折叠块内空段落回车退出一层（保留属性与折叠标题），嵌套空列表项回车提升一级；非首段行首 Backspace 合并到前一块且保留格式，首段只移出自身而非解除整个容器；前方原子块（图表/附件/分隔线）先选中再删除；顶层段落可合并进前方列表/容器末段；所有变换经 `canReplace` 校验并兜底，不再抛 TransformError。
   - 主控审查 diff 无阻塞问题，复跑 `just verify`（196 Vitest + 73 Rust + 5 fuzz + 10/10 harness + Vite build）、`check-specs --verify-ac F-024` 全绿。
@@ -102,10 +106,3 @@
   - 完成 `lyo-core` 生产检索与索引扩展：SQLite v3 trigram FTS5 迁移与 10,000 篇中文搜索（P95 21.218ms，标题 ×5 + 最近访问加权 + 窗口原文高亮）、双链/反链（`[[doc#heading|anchor]]` + `page_mention`）与 H1–H4 大纲提取、增量 AI 语义分块、SHA-256 CAS 附件库（原子写入 + 防穿越 + 篡改拦截）与 SVG 缓存 LRU（命中 0.012ms）；同步加固 `lefthook.yml` 与 `check-harness.mjs`。
   - 主控复跑门禁：`just verify`、`check-specs --verify-ac F-004`、`f004_ac` 全绿。
   - 下一步：编写 Spec 005 并推进 `F-005`（飞书级受约束 ProseMirror/Loro 块编辑器与按键/IME 矩阵）。
-
-- **2026-12-02** | 主控：Gemini 4 Neon | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-003
-  - 完成 `lyo-core` 本地存储底座：SQLite WAL + `synchronous=FULL` + `v1.sqlite` 冻结迁移与 `pre_migration` 快照、`LoroTree` 页面树与多端并发收敛、高 `schema_version` 只读闸门、回收站离线编辑保留、版本历史保留策略与前向同步恢复、投影确定性重建、以及 `VACUUM INTO` + `zstd` + SHA-256 原子滚动快照。
-  - 高风险审查拦截 4 项缺陷（投影更新抹除正文/哈希/访问时间、FTS5 重复行、全量日志膨胀、AC 边界测试缺口）并经返工彻底修复。
-  - 主控复跑门禁：`just verify`、`check-specs --verify-ac F-003`、`storage_ac` 全绿。
-  - 下一步：编写 Spec 004 并推进 `F-004`（中文 FTS5 搜索、双链反链、AI 分块与 CAS 附件库）。
-

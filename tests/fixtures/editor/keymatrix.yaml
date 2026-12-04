@@ -119,6 +119,11 @@
   block: code_block
   position: middle
   expected: {block: code_block, contains: [newline]}
+- id: code-shift-enter
+  key: Shift-Enter
+  block: code_block
+  position: middle
+  expected: {block: code_block, contains: [newline]}
 - id: code-tab
   key: Tab
   block: code_block
@@ -143,7 +148,12 @@
   key: ArrowDown
   block: code_block
   position: end
-  expected: {block: code_block, changed: false}
+  expected: {block: code_block, sibling: paragraph}
+- id: code-up-at-start
+  key: ArrowUp
+  block: code_block
+  position: start
+  expected: {block: paragraph, sibling: code_block}
 # AC-024-07 exercises the second child of the container.
 - id: blockquote-exit-trailing-empty
   key: Enter

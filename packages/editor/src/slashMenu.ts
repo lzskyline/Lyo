@@ -369,6 +369,7 @@ function slashTransaction(
   tr.replaceWith(position, end, blocks);
   if (item.type === "file_attachment")
     tr.setMeta("chooseAttachmentAt", position);
+  if (item.type === "image") tr.setMeta("chooseImageAt", position);
   if (item.type === "toggle") tr.setMeta("focusToggleAt", position);
   const cursor = position + (replacement.isAtom ? replacement.nodeSize : 0) + 1;
   return tr.setSelection(TextSelection.near(tr.doc.resolve(cursor)));

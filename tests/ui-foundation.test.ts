@@ -31,6 +31,92 @@ const homeSource = read("packages/ui/src/HomeView.tsx");
 const editorCss = read("packages/editor/src/editor.css");
 const iconsSource = read("packages/design-tokens/src/icons.ts");
 
+describe("F-025 editor visuals", () => {
+  it("AC-025-02 overrides the workspace input selector and draws a filled toggle disclosure", () => {
+    const summaryRule = editorCss.match(
+      /\.lyo-editor \.lyo-toggle__summary\s*\{[^}]+\}/,
+    )?.[0];
+    const keyboardRule = editorCss.match(
+      /\[data-focus-modality="keyboard"\]\s+\.lyo-editor\s+\.lyo-toggle__summary:focus-visible\s*\{[^}]+\}/,
+    )?.[0];
+    const formRule = css.match(
+      /\.lyo-workspace input:where\([^\n]+\n\.lyo-workspace select \{[^}]+\}/,
+    )?.[0];
+    expect(formRule).toBeDefined(); // (0,1,1), since :where contributes zero specificity
+    expect(summaryRule).toBeDefined(); // (0,2,0)
+    expect(keyboardRule).toContain("outline: none;");
+    expect(summaryRule).toContain("appearance: none;");
+    expect(summaryRule).toContain("font: inherit;");
+    expect(summaryRule).toContain("color: inherit;");
+    const { window } = new JSDOM(`
+      <style>${formRule}\n${summaryRule}</style>
+      <div class="lyo-workspace"><div class="lyo-editor">
+        <input class="lyo-toggle__summary">
+      </div></div>
+    `);
+    try {
+      const summary = window.document.querySelector(".lyo-toggle__summary");
+      if (!summary) throw new Error("Toggle title input missing");
+      const style = window.getComputedStyle(summary);
+      expect(style.border).toBe("0px");
+      expect(style.backgroundColor).toBe("rgba(0, 0, 0, 0)");
+      expect(style.boxShadow).toBe("none");
+      expect(style.outline).toBe("none");
+    } finally {
+      window.close();
+    }
+    expect(editorCss).toContain("color: var(--lyo-fg-disabled);");
+    expect(editorCss).toContain(
+      '.lyo-toggle__chevron[aria-expanded="true"] svg',
+    );
+    expect(read("packages/editor/src/toggleView.ts")).toContain(
+      'createIconElement("triangle-right")',
+    );
+    expect(iconMarkup("triangle-right")).toContain(
+      'fill="currentColor" stroke="none"',
+    );
+  });
+
+  it("AC-025-07 renders distinct H1, H2 and H3 numerals at 16 pixels", async () => {
+    const { Resvg } = await import("@resvg/resvg-js");
+    const names = ["heading-1", "heading-2", "heading-3"] as const;
+    const letter = "M2 3v10 M2 8h5 M7 3v10";
+    const digits = names.map((name) => {
+      expect(iconPaths[name]).toMatch(/^M2 3v10 M2 8h5 M7 3v10 M1[01]/);
+      return iconPaths[name].slice(letter.length).trim();
+    });
+    expect(digits[0]).toMatch(/l2-1\.5V13$/); // Diagonal cap and upright of 1
+    expect(digits[1]).toMatch(/H14$/); // Foot of 2
+    expect(digits[2]).toMatch(/h3\.5l-2 2\.5c/); // Top and open lower curve of 3
+    expect(new Set(digits).size).toBe(3);
+    const images = names.map((name) =>
+      new Resvg(
+        iconMarkup(name).replace(
+          "<svg ",
+          '<svg xmlns="http:' + '//www.w3.org/2000/svg" ',
+        ),
+      ).render(),
+    );
+    for (const image of images) {
+      expect(image.width).toBe(16);
+      expect(image.height).toBe(16);
+    }
+    for (const [index, image] of images.entries()) {
+      for (const other of images.slice(index + 1)) {
+        const pixels = image.pixels;
+        const comparison = other.pixels;
+        let different = 0;
+        for (let y = 0; y < 16; y++)
+          for (let x = 9; x < 16; x++) {
+            const alpha = (y * 16 + x) * 4 + 3;
+            if (Math.abs(pixels[alpha] - comparison[alpha]) > 64) different++;
+          }
+        expect(different).toBeGreaterThanOrEqual(5);
+      }
+    }
+  });
+});
+
 const requiredIcons = [
   "sidebar-left",
   "sidebar-right",

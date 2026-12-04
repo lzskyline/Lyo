@@ -68,9 +68,9 @@ import {
 import { semanticColorLabels, semanticColors } from "./colors";
 import {
   type AttachmentActions,
-  emptyAttachmentAttrs,
   type FileAttachmentView,
   fileAttachmentView,
+  readFile,
 } from "./fileAttachmentView";
 import {
   type Placement,
@@ -80,6 +80,7 @@ import {
 } from "./floating";
 import { createHighlightPlugin } from "./highlight/plugin";
 import { Icon, type IconName } from "./Icon";
+import { type ImageView, imageView } from "./imageView";
 import {
   createLoroPlugins,
   createLoroSession,
@@ -841,6 +842,7 @@ export function LyoEditor({
   const viewRef = useRef<EditorView | null>(null);
   const diagramViews = useRef(new Set<DiagramNodeView>());
   const attachmentViews = useRef(new Map<Node, FileAttachmentView>());
+  const imageViews = useRef(new Map<Node, ImageView>());
   const queueRef = useRef<ImeRemoteUpdateQueue | null>(null);
   const callbacks = useRef({
     onLocalUpdate,
@@ -1008,42 +1010,64 @@ export function LyoEditor({
 
     const views = diagramViews.current;
     const fileViews = attachmentViews.current;
-    function insertFiles(view: EditorView, files: FileList, dropAt?: number) {
+    const pictures = imageViews.current;
+    const pendingFileInsertions = new Set<{ pos: number }>();
+    async function insertFiles(
+      view: EditorView,
+      files: FileList,
+      dropAt?: number,
+    ) {
       const actions = callbacks.current.attachments;
-      if (!actions || !view.editable) return;
-      const uploads = new Map<ProseMirrorNode, File>();
-      for (const file of Array.from(files)) {
-        if (file.size > MAX_ATTACHMENT_BYTES) {
-          actions.onError?.(new Error(ATTACHMENT_TOO_LARGE));
-          continue;
+      if (!view.editable || !actions) return;
+      const anchor = { pos: dropAt ?? view.state.selection.to };
+      pendingFileInsertions.add(anchor);
+      const blocks: ProseMirrorNode[] = [];
+      try {
+        for (const file of Array.from(files)) {
+          if (view.isDestroyed || !view.editable) return;
+          try {
+            if (file.size > MAX_ATTACHMENT_BYTES)
+              throw new Error(ATTACHMENT_TOO_LARGE);
+            const bytes = new Uint8Array(await readFile(file));
+            if (view.isDestroyed || !view.editable) return;
+            const meta = await actions.putAttachment(
+              file.name,
+              file.type,
+              bytes,
+            );
+            const block = file.type.startsWith("image/")
+              ? schema.nodes.image.create({
+                  src: `cas:${meta.sha256}`,
+                  alt: file.name,
+                })
+              : schema.nodes.file_attachment.create({
+                  id: meta.sha256,
+                  name: meta.name,
+                  mime: meta.mime,
+                  size: meta.size,
+                });
+            blocks.push(block);
+          } catch (error) {
+            if (!view.isDestroyed) actions.onError?.(error);
+          }
         }
-        uploads.set(
-          schema.nodes.file_attachment.create(emptyAttachmentAttrs),
-          file,
+        if (!blocks.length || view.isDestroyed || !view.editable) return;
+        const slice = new Slice(Fragment.fromArray(blocks), 0, 0);
+        const tr = view.state.tr;
+        if (dropAt === undefined)
+          tr.replaceRange(anchor.pos, anchor.pos, slice);
+        else {
+          const position = dropPoint(tr.doc, anchor.pos, slice);
+          if (position !== null) tr.replace(position, position, slice);
+        }
+        if (!tr.docChanged) throw new Error("无法在此处插入附件");
+        view.dispatch(
+          tr.setMeta("uiEvent", dropAt === undefined ? "paste" : "drop"),
         );
-      }
-      if (!uploads.size) return;
-      const slice = new Slice(Fragment.fromArray([...uploads.keys()]), 0, 0);
-      const tr = view.state.tr;
-      if (dropAt === undefined) {
-        const at = view.state.selection.to;
-        tr.replaceRange(at, at, slice);
-      } else {
-        const position = dropPoint(tr.doc, dropAt, slice);
-        if (position === null) return;
-        tr.replace(position, position, slice);
-      }
-      if (!tr.docChanged) return;
-      const positions: Array<{ position: number; file: File }> = [];
-      tr.doc.descendants((node, position) => {
-        const file = uploads.get(node);
-        if (file) positions.push({ position, file });
-      });
-      if (!positions.length) return;
-      view.dispatch(tr);
-      for (const { position, file } of positions) {
-        const dom = view.nodeDOM(position);
-        if (dom) void fileViews.get(dom)?.upload(file);
+      } catch (error) {
+        if (!view.isDestroyed) actions.onError?.(error);
+      } finally {
+        pendingFileInsertions.delete(anchor);
       }
     }
     const view = new EditorView(host, {
@@ -1191,11 +1215,13 @@ export function LyoEditor({
         },
         drop(view, event) {
           if (!event.dataTransfer?.files.length) return false;
-          if (
-            view.editable &&
-            posAtCoords(view, event.clientX, event.clientY) !== null
-          )
-            return false;
+          if (view.editable) {
+            if (posAtCoords(view, event.clientX, event.clientY) !== null)
+              return false;
+            callbacks.current.attachments?.onError?.(
+              new Error("无法在此处插入附件"),
+            );
+          }
           event.preventDefault();
           return true;
         },
@@ -1218,7 +1244,7 @@ export function LyoEditor({
         if (!files?.length) return false;
         event.preventDefault();
         const position = posAtCoords(view, event.clientX, event.clientY);
-        if (position !== null) insertFiles(view, files, position);
+        if (position !== null) void insertFiles(view, files, position);
         return true;
       },
       handlePaste(view, event) {
@@ -1227,7 +1253,7 @@ export function LyoEditor({
         if (!clipboard) return false;
         if (clipboard.files?.length) {
           event.preventDefault();
-          insertFiles(view, clipboard.files);
+          void insertFiles(view, clipboard.files);
           return true;
         }
         const plainText = clipboard.getData("text/plain");
@@ -1254,6 +1280,17 @@ export function LyoEditor({
         return true;
       },
       nodeViews: {
+        image(node, view, getPos) {
+          const picture = imageView(
+            node,
+            view,
+            getPos,
+            () => callbacks.current.attachments,
+            () => pictures.delete(picture.dom),
+          );
+          pictures.set(picture.dom, picture);
+          return picture;
+        },
         file_attachment(node, view, getPos) {
           const attachment = fileAttachmentView(
             node,
@@ -1301,7 +1338,11 @@ export function LyoEditor({
         const before =
           transaction.docChanged && !sync ? peerVersion() : undefined;
         const previous = view.state;
-        const next = previous.apply(transaction);
+        const { state: next, transactions } =
+          previous.applyTransaction(transaction);
+        for (const applied of transactions)
+          for (const anchor of pendingFileInsertions)
+            anchor.pos = applied.mapping.map(anchor.pos);
         view.updateState(next);
         setSelectionActive(!next.selection.empty);
         setTableActive(isInTable(next));
@@ -1331,6 +1372,11 @@ export function LyoEditor({
         if (typeof chooseAt === "number") {
           const dom = view.nodeDOM(chooseAt);
           if (dom) fileViews.get(dom)?.chooseFile();
+        }
+        const chooseImageAt: unknown = transaction.getMeta("chooseImageAt");
+        if (typeof chooseImageAt === "number") {
+          const dom = view.nodeDOM(chooseImageAt);
+          if (dom) pictures.get(dom)?.chooseFile();
         }
       },
     });
@@ -1411,6 +1457,7 @@ export function LyoEditor({
   useEffect(() => {
     for (const attachment of attachmentViews.current.values())
       attachment.refresh();
+    for (const picture of imageViews.current.values()) picture.refresh();
   }, [readOnly, attachments]);
 
   useEffect(() => {

@@ -20,7 +20,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' ipc: https://sync.lyo.local https://koofr.eu; script-src 'self'; object-src 'none';"
+      "csp": "default-src 'self'; connect-src 'self' ipc: https://sync.lyo.local https://koofr.eu; script-src 'self'; object-src 'none'; img-src 'self' blob: data:;"
     }
   },
   "bundle": {

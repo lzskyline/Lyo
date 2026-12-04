@@ -948,6 +948,28 @@ async fn attachment_put(
 
 #[tauri::command]
 #[specta]
+async fn attachment_read<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    sha256: String,
+) -> CommandResult<String> {
+    tauri::async_runtime::spawn_blocking(move || read_attachment(&app.state::<AppState>(), &sha256))
+        .await
+        .map_err(|_| "附件读取任务中断")?
+}
+
+fn read_attachment(state: &AppState, sha256: &str) -> CommandResult<String> {
+    if sha256.len() != 64 || !sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("附件 SHA-256 标识无效".to_owned());
+    }
+    let sha256 = sha256.to_ascii_lowercase();
+    state
+        .with_vault(|vault| vault.get_blob(&state.paths.blobs, &sha256))
+        .map(|bytes| STANDARD.encode(bytes))
+        .map_err(|_| "无法读取本机附件".to_owned())
+}
+
+#[tauri::command]
+#[specta]
 fn attachment_meta(
     state: State<'_, AppState>,
     sha256: String,
@@ -1308,6 +1330,7 @@ pub fn typed_commands() -> Commands<tauri::Wry> {
             put_diagram_svg,
             prune_diagram_cache,
             attachment_put,
+            attachment_read,
             attachment_meta,
             attachment_open,
             attachment_download,
@@ -1359,6 +1382,7 @@ pub fn typed_commands() -> Commands<tauri::Wry> {
                 put_diagram_svg,
                 prune_diagram_cache,
                 attachment_put,
+                attachment_read::<tauri::Wry>,
                 attachment_meta,
                 attachment_open,
                 attachment_download,
@@ -1520,6 +1544,66 @@ mod tests {
         assert_eq!(meta.mime, saved.mime);
         assert_eq!(meta.size, u64::from(saved.size));
         drop(state);
+        fs::remove_dir_all(sandbox).expect("remove test vault");
+    }
+
+    #[test]
+    // AC-025-04
+    fn attachment_read_ipc_validates_hash_and_returns_only_verified_bytes() {
+        let sandbox = env::temp_dir().join(format!("lyo-f025-read-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&sandbox);
+        let state = AppState::open(sandbox.clone()).expect("test vault");
+        let saved =
+            save_attachment(&state, "image.png", "image/png", "AP+A").expect("local attachment");
+        let path = lyo_core::blobs::BlobStore::new(state.paths.blobs.clone())
+            .path_for(&saved.sha256)
+            .expect("blob path");
+        let app = mock_builder()
+            .manage(state)
+            .invoke_handler(tauri::generate_handler![attachment_read])
+            .build(mock_context(noop_assets()))
+            .expect("mock app");
+        let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .expect("mock window");
+        let read = |sha256: &str| {
+            get_ipc_response(
+                &window,
+                InvokeRequest {
+                    cmd: "attachment_read".into(),
+                    body: InvokeBody::Json(serde_json::json!({ "sha256": sha256 })),
+                    headers: Default::default(),
+                    callback: CallbackFn(0),
+                    error: CallbackFn(1),
+                    url: "tauri://localhost".parse().expect("IPC origin"),
+                    invoke_key: INVOKE_KEY.into(),
+                },
+            )
+            .map(|body| body.deserialize::<String>().expect("base64 bytes"))
+        };
+        assert_eq!(read(&saved.sha256).expect("valid attachment"), "AP+A");
+        assert_eq!(
+            read(&saved.sha256.to_uppercase()).expect("uppercase hash"),
+            "AP+A"
+        );
+        for invalid in ["../image", &"g".repeat(64), &"a".repeat(63)] {
+            assert_eq!(
+                read(invalid),
+                Err(serde_json::json!("附件 SHA-256 标识无效"))
+            );
+        }
+        fs::write(&path, b"bad").expect("simulate checksum mismatch");
+        assert_eq!(
+            read(&saved.sha256),
+            Err(serde_json::json!("无法读取本机附件"))
+        );
+        fs::remove_file(path).expect("simulate missing blob");
+        assert_eq!(
+            read(&saved.sha256),
+            Err(serde_json::json!("无法读取本机附件"))
+        );
+        drop(window);
+        drop(app);
         fs::remove_dir_all(sandbox).expect("remove test vault");
     }
 

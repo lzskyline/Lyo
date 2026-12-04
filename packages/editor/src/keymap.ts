@@ -18,7 +18,7 @@ import fixtureTextSource from "../../../tests/fixtures/editor/keymatrix.yaml?raw
 import { moveBlockTransaction } from "./blockActions";
 import { applyMarkdownBlockOnEnter, undoMarkdownInput } from "./inputRules";
 import { editorSchema } from "./schema";
-import { returnToToggleSummary } from "./toggleView";
+import { adjacentBlockSelection, returnToToggleSummary } from "./toggleView";
 
 export type EditorKey =
   | "Enter"
@@ -27,7 +27,8 @@ export type EditorKey =
   | "Tab"
   | "Shift-Tab"
   | "Mod-Enter"
-  | "ArrowDown";
+  | "ArrowDown"
+  | "ArrowUp";
 export type KeyMatrixExpected = {
   block?: string;
   nextBlock?: string;
@@ -353,16 +354,38 @@ function exitEmptyContainer(tr: Transaction, $from: ResolvedPos): boolean {
 
 const exitAtoms = new Set(["diagram", "file_attachment", "horizontal_rule"]);
 
-function insertParagraphAfter(state: EditorState, tr: Transaction): boolean {
-  const { selection } = tr;
-  const pos =
-    selection instanceof NodeSelection ? selection.to : selection.$from.after();
+function insertParagraph(tr: Transaction, pos: number): boolean {
   const $pos = tr.doc.resolve(pos);
-  const paragraph = state.schema.nodes.paragraph;
+  const paragraph = tr.doc.type.schema.nodes.paragraph;
   if (!$pos.parent.canReplaceWith($pos.index(), $pos.index(), paragraph))
     return false;
   tr.insert(pos, paragraph.create());
   tr.setSelection(TextSelection.create(tr.doc, pos + 1)).scrollIntoView();
+  return true;
+}
+
+function insertParagraphAfter(tr: Transaction): boolean {
+  const { selection } = tr;
+  return insertParagraph(
+    tr,
+    selection instanceof NodeSelection ? selection.to : selection.$from.after(),
+  );
+}
+
+function moveVerticallyFromCode(tr: Transaction, key: string): boolean {
+  const { empty, $from } = tr.selection;
+  if (!empty || !$from.parent.type.spec.code) return false;
+  const text = $from.parent.textContent;
+  if (key === "ArrowUp") {
+    if (text.slice(0, $from.parentOffset).includes("\n")) return false;
+    const before = tr.doc.resolve($from.before());
+    return before.index() === 0 && insertParagraph(tr, before.pos);
+  }
+  if (text.includes("\n", $from.parentOffset)) return false;
+  const after = tr.doc.resolve($from.after());
+  const selection = adjacentBlockSelection(after, 1);
+  if (!selection) return insertParagraphAfter(tr);
+  tr.setSelection(selection).scrollIntoView();
   return true;
 }
 
@@ -373,6 +396,9 @@ function moveAfterBlock(
 ): boolean {
   const { selection } = state;
   const { $from } = selection;
+  if ((key === "ArrowDown" || key === "ArrowUp") && $from.parent.type.spec.code)
+    return moveVerticallyFromCode(tr, key);
+  if (key === "ArrowUp") return false;
   if (selection instanceof NodeSelection) {
     if (key !== "ArrowDown" || !exitAtoms.has(selection.node.type.name))
       return false;
@@ -398,16 +424,8 @@ function moveAfterBlock(
 }
 
 function applyCodeEnter(state: EditorState, tr: Transaction): boolean {
-  const { $from, empty } = state.selection;
+  const { $from } = state.selection;
   const { textContent } = $from.parent;
-  const trailing =
-    empty && $from.parentOffset === textContent.length
-      ? /\n[ \t]*\n[ \t]*$/.exec(textContent)
-      : null;
-  if (trailing) {
-    tr.delete($from.start() + trailing.index, $from.pos);
-    return insertParagraphAfter(state, tr);
-  }
   const before = textContent.slice(0, $from.parentOffset);
   const line = textContent.slice(before.lastIndexOf("\n") + 1);
   const indent = /^[ \t]*/.exec(line)?.[0] ?? "";
@@ -422,7 +440,7 @@ function applyEnter(state: EditorState, tr: Transaction): boolean {
     state.selection instanceof NodeSelection &&
     exitAtoms.has(state.selection.node.type.name)
   )
-    return insertParagraphAfter(state, tr);
+    return insertParagraphAfter(tr);
   if (state.selection instanceof GapCursor) {
     if (!replaceBlocks(tr, $from, 0, Fragment.from(paragraph.create())))
       return false;
@@ -759,8 +777,8 @@ export function runKeyAction(
   } else if (key === "Tab") handled = applyTab(state, tr, false);
   else if (key === "Shift-Tab") handled = applyTab(state, tr, true);
   else if (key === "Mod-Enter" && state.selection.$from.parent.type.spec.code)
-    handled = insertParagraphAfter(state, tr);
-  else if (key === "ArrowDown" || key === "ArrowRight")
+    handled = insertParagraphAfter(tr);
+  else if (key === "ArrowDown" || key === "ArrowUp" || key === "ArrowRight")
     handled = moveAfterBlock(state, tr, key);
   else if (key === "Mod-a" && state.selection.$from.parent.type.spec.code) {
     const { $from } = state.selection;
@@ -808,6 +826,20 @@ export function createEditorKeymap(): Plugin {
           (undoMarkdownInput(view) || returnToToggleSummary(view))
         )
           return true;
+        if (
+          (key === "ArrowDown" || key === "ArrowUp") &&
+          $from.parent.type.spec.code &&
+          $from.parent.attrs.wrap
+        ) {
+          // Wrapped code lines: only leave the block from its visual edge.
+          let atEdge = true;
+          try {
+            atEdge = view.endOfTextblock(key === "ArrowDown" ? "down" : "up");
+          } catch {
+            atEdge = true;
+          }
+          if (!atEdge) return false;
+        }
         const firstParagraph =
           key === "Backspace" &&
           $from.depth === 1 &&

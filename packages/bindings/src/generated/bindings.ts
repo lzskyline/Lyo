@@ -48,6 +48,7 @@ export const commands = {
 	putDiagramSvg: (cacheKey: string, engine: string, svg: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("put_diagram_svg", { cacheKey, engine, svg }, options),
 	pruneDiagramCache: (maxEntries: number, options?: InvokeOptions) => __TAURI_INVOKE<number>("prune_diagram_cache", { maxEntries }, options),
 	attachmentPut: (name: string, mime: string, dataBase64: string, options?: InvokeOptions) => __TAURI_INVOKE<AttachmentMeta>("attachment_put", { name, mime, dataBase64 }, options),
+	attachmentRead: (sha256: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("attachment_read", { sha256 }, options),
 	attachmentMeta: (sha256: string, options?: InvokeOptions) => __TAURI_INVOKE<AttachmentBlobMeta | null>("attachment_meta", { sha256 }, options),
 	attachmentOpen: (sha256: string, name: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("attachment_open", { sha256, name }, options),
 	attachmentDownload: (sha256: string, name: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("attachment_download", { sha256, name }, options),

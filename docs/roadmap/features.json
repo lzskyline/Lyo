@@ -620,7 +620,7 @@
       "title": "代码块回车、折叠块交互与样式、图片块可用、标题图标（Phase E）",
       "phase": "P3",
       "spec": "docs/specs/025-code-toggle-image-icons.md",
-      "status": "planned",
+      "status": "done",
       "depends_on": ["F-024"],
       "acceptance": [
         "AC-025-01",
@@ -631,6 +631,12 @@
         "AC-025-06",
         "AC-025-07"
       ],
+      "evidence": {
+        "executor": "codex/icodeproxy/gpt-6.2-sol",
+        "commands": ["just verify", "node scripts/harness/check-specs.mjs --verify-ac F-025", "node scripts/harness/check-specs.mjs --verify-ac F-024"],
+        "summary": "210 Vitest + 74 Rust + 5 fuzz + 10/10 harness + Vite build 全绿；主控补修自动换行代码块方向键按视觉行判断边界；vite preview + CDP 截图核实折叠块样式/实心三角、H1-H3 图标、代码块连续三次回车不退出、↓ 退出、/图片占位",
+        "date": "2026-12-04"
+      },
       "notes": "用户反馈代码块两空行误退出、折叠块样式突兀、/图片不可用、H2/H3 图标异常；主控截图核实另发现 cas: 图片无法渲染、粘贴图片变附件（2026-12-04）"
     },
     {
@@ -658,6 +664,11 @@
       "id": "B-7",
       "title": "附件分块流式上传（突破 v1 单文件 50MB 上限）",
       "area": "apps/lyo-app/src-tauri/src/lib.rs"
+    },
+    {
+      "id": "B-8",
+      "title": "性能测试默认并发下间歇超限（100 行 Excel 粘贴、万页搜索 p95），AC-022-05 测试输出 Cannot find the loroNode 警告",
+      "area": "tests/tables-clipboard.test.ts, crates/lyo-core/tests/f004_ac.rs, tests/editor.test.ts"
     }
   ]
 }

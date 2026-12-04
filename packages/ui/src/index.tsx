@@ -70,6 +70,7 @@ type EditorProps = {
   attachments: Pick<
     LyoHostBridge,
     | "putAttachment"
+    | "readAttachment"
     | "getAttachmentMeta"
     | "openAttachment"
     | "downloadAttachment"
@@ -309,6 +310,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
     () => ({
       putAttachment: (name, mime, bytes) =>
         bridge.putAttachment(name, mime, bytes),
+      readAttachment: (sha256) => bridge.readAttachment(sha256),
       getAttachmentMeta: (sha256) => bridge.getAttachmentMeta(sha256),
       openAttachment: (sha256, name) => bridge.openAttachment(sha256, name),
       downloadAttachment: (sha256, name) =>

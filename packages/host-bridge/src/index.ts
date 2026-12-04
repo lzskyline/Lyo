@@ -175,6 +175,7 @@ export interface LyoHostBridge {
     mime: string,
     bytes: Uint8Array,
   ): Promise<AttachmentMeta>;
+  readAttachment(sha256: string): Promise<Uint8Array>;
   getAttachmentMeta(sha256: string): Promise<AttachmentBlobMeta | null>;
   openAttachment(sha256: string, name: string): Promise<void>;
   downloadAttachment(sha256: string, name: string): Promise<string>;
@@ -203,6 +204,7 @@ type AttachmentCommands = {
     mime: string,
     dataBase64: string,
   ): Promise<AttachmentMeta>;
+  attachmentRead(sha256: string): Promise<string>;
   attachmentMeta(sha256: string): Promise<AttachmentBlobMeta | null>;
   attachmentOpen(sha256: string, name: string): Promise<null>;
   attachmentDownload(sha256: string, name: string): Promise<string>;
@@ -215,6 +217,7 @@ type StructuredCommand = Exclude<
   | "loadDocumentSnapshotBytes"
   | "applyDocumentUpdateBytes"
   | "putAttachment"
+  | "readAttachment"
   | "getAttachmentMeta"
   | "openAttachment"
   | "downloadAttachment"
@@ -362,6 +365,13 @@ export class TauriHostBridge implements LyoHostBridge {
       );
     }
     return this.bindings.attachmentPut(name, mime, parts.join(""));
+  }
+  async readAttachment(sha256: string) {
+    const binary = atob(await this.bindings.attachmentRead(sha256));
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index++)
+      bytes[index] = binary.charCodeAt(index);
+    return bytes;
   }
   getAttachmentMeta(sha256: string) {
     return this.bindings.attachmentMeta(sha256);

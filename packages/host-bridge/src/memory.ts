@@ -403,6 +403,14 @@ export class InMemoryHostBridge implements LyoHostBridge {
     return { sha256, name: filename, mime: type, size: copy.byteLength };
   }
 
+  async readAttachment(sha256: string) {
+    if (!/^[0-9a-f]{64}$/i.test(sha256))
+      throw new Error("附件 SHA-256 标识无效");
+    const attachment = this.attachments.get(sha256.toLowerCase());
+    if (!attachment) throw new Error("无法读取本机附件");
+    return new Uint8Array(attachment.bytes);
+  }
+
   async getAttachmentMeta(sha256: string) {
     const attachment = this.attachments.get(sha256);
     return attachment

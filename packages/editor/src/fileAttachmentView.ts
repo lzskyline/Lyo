@@ -12,6 +12,7 @@ import { createIconElement } from "./Icon";
 export type AttachmentActions = Pick<
   LyoHostBridge,
   | "putAttachment"
+  | "readAttachment"
   | "getAttachmentMeta"
   | "openAttachment"
   | "downloadAttachment"
@@ -48,7 +49,7 @@ function fileSize(size: number) {
   return `${(size / 1024 ** 3).toFixed(1)} GB`;
 }
 
-function readFile(file: File): Promise<ArrayBuffer> {
+export function readFile(file: File): Promise<ArrayBuffer> {
   if (typeof file.arrayBuffer === "function") return file.arrayBuffer();
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -64,7 +65,6 @@ function readFile(file: File): Promise<ArrayBuffer> {
 export type FileAttachmentView = NodeView & {
   dom: HTMLElement;
   chooseFile(): void;
-  upload(file: File): Promise<void>;
   refresh(): void;
 };
 
@@ -395,7 +395,6 @@ export function fileAttachmentView(
   return {
     dom,
     chooseFile,
-    upload: save,
     refresh: () => void refresh(),
     update(next) {
       if (next.type !== node.type) return false;

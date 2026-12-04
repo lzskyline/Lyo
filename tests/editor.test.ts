@@ -205,7 +205,7 @@ describe("F-005 AC-005-02 markdown", () => {
 describe("F-005 AC-005-03 key matrix", () => {
   it("contains and executes every fixture case", async () => {
     const cases = readKeyMatrix();
-    expect(cases).toHaveLength(33);
+    expect(cases).toHaveLength(35);
     for (const testCase of cases) {
       if (testCase.expected.focus) {
         const mounted = mountLyoEditor({
@@ -1824,36 +1824,21 @@ describe("F-020 editor menus and blocks", () => {
     },
   );
 
-  it("AC-020-02 exits code and atoms using gapcursor and one-step paragraph insertion", async () => {
+  it("AC-020-02 uses ArrowRight to move out of code and gapcursor to exit atoms", async () => {
     vi.spyOn(EditorView.prototype, "coordsAtPos").mockReturnValue(
       fixtureRect(30, 20, 10, 20) as DOMRect,
     );
     const mounted = mountLyoEditor({
       docId: "keys",
-      initialSnapshot: editorSnapshot(codeSnapshot("  hi")),
+      initialSnapshot: editorSnapshot(
+        codeSnapshot("  hi"),
+        paragraphs("").child(0).toJSON(),
+      ),
     });
     await hydrate();
     const view = mounted.view();
     act(() => select(view, 5));
-    const original = view.state.doc;
-    act(() => press(view, "ArrowDown"));
-    expect(view.state.selection).toBeInstanceOf(GapCursor);
-    expect(view.state.doc).toBe(original);
-    expect(view.dom.querySelector(".ProseMirror-gapcursor")).not.toBeNull();
-
-    act(() => {
-      select(view, 5);
-      press(view, "Enter");
-      expect(view.state.doc.textContent).toBe("  hi\n  ");
-      press(view, "Enter");
-      press(view, "Enter");
-    });
-    expect(view.state.doc.firstChild?.textContent).toBe("  hi");
-    expect(view.state.doc.lastChild?.type.name).toBe("paragraph");
-    act(() => {
-      select(view, 5);
-      press(view, "ArrowRight");
-    });
+    act(() => press(view, "ArrowRight"));
     expect(view.state.selection.$from.parent.type.name).toBe("paragraph");
     act(() => {
       const atom = view.state.schema.nodes.horizontal_rule.create();
@@ -1873,6 +1858,82 @@ describe("F-020 editor menus and blocks", () => {
       press(view, "Enter");
     });
     expect(view.state.doc.lastChild?.type.name).toBe("paragraph");
+  });
+
+  it("AC-025-01 keeps repeated Enter and Shift-Enter in code, then exits with Mod-Enter or ArrowDown", async () => {
+    vi.spyOn(EditorView.prototype, "endOfTextblock").mockReturnValue(false);
+    vi.spyOn(EditorView.prototype, "coordsAtPos").mockReturnValue(
+      fixtureRect(30, 20, 10, 20) as DOMRect,
+    );
+    const mounted = mountLyoEditor({
+      docId: "code-newlines",
+      initialSnapshot: editorSnapshot(codeSnapshot("  first")),
+    });
+    await hydrate();
+    const view = mounted.view();
+    act(() => {
+      select(view, 8);
+      for (const key of ["Enter", "Enter", "Enter", "Enter"])
+        expect(press(view, key).defaultPrevented).toBe(true);
+      press(view, "Enter", { shiftKey: true });
+      typeText(view, "last");
+    });
+    expect(view.state.doc.childCount).toBe(1);
+    expect(view.state.doc.firstChild?.textContent).toBe(
+      `  first${"\n  ".repeat(5)}last`,
+    );
+    expect(view.state.selection.$from.parent.type.name).toBe("code_block");
+    const original = view.state.doc.toJSON();
+    act(() => press(view, "Enter", { metaKey: true }));
+    expect(view.state.selection.$from.parent.type.name).toBe("paragraph");
+    act(() => press(view, "z", { metaKey: true }));
+    await hydrate();
+    expect(view.state.doc.toJSON()).toEqual(original);
+
+    act(() => select(view, 4));
+    act(() => expect(press(view, "ArrowDown").defaultPrevented).toBe(false));
+    expect(view.state.doc.toJSON()).toEqual(original);
+    act(() => {
+      select(view, (view.state.doc.firstChild?.nodeSize ?? 0) - 3);
+      press(view, "ArrowDown");
+    });
+    expect(view.state.doc.childCount).toBe(2);
+    expect(view.state.selection.$from.parent).toBe(view.state.doc.lastChild);
+    act(() => press(view, "z", { metaKey: true }));
+    await hydrate();
+    expect(view.state.doc.toJSON()).toEqual(original);
+  });
+
+  it("AC-025-01 crosses to the next block and inserts before the first code block in a container", () => {
+    const code = editorSchema.node("code_block", null, [
+      editorSchema.text("one\ntwo"),
+    ]);
+    const paragraph = editorSchema.node("paragraph", null, [
+      editorSchema.text("next"),
+    ]);
+    const quote = editorSchema.node("blockquote", null, [code, paragraph]);
+    const doc = editorSchema.node("doc", null, [quote]);
+    let state = EditorState.create({
+      doc,
+      selection: TextSelection.create(doc, 7),
+    });
+    expect(
+      runKeyAction("ArrowDown", state, (tr) => {
+        state = state.apply(tr);
+      }),
+    ).toBe(true);
+    expect(state.doc).toBe(doc);
+    expect(state.selection.$from.parent).toBe(paragraph);
+    expect(state.selection.$from.parentOffset).toBe(0);
+    state = state.apply(state.tr.setSelection(TextSelection.create(doc, 3)));
+    expect(
+      runKeyAction("ArrowUp", state, (tr) => {
+        state = state.apply(tr);
+      }),
+    ).toBe(true);
+    expect(state.doc.firstChild?.firstChild?.type.name).toBe("paragraph");
+    expect(state.doc.firstChild?.child(1)).toBe(code);
+    expect(state.selection.$from.parent).toBe(state.doc.firstChild?.firstChild);
   });
 
   it("AC-020-03 edits language and wrap through Loro, copies source and blocks corrections", async () => {
@@ -2010,7 +2071,7 @@ describe("F-020 editor menus and blocks", () => {
   });
 });
 
-describe("F-021 attachment cards", () => {
+describe("F-021 attachment cards and F-025 images", () => {
   function attachBridge() {
     vi.stubGlobal("crypto", webcrypto);
     const bridge = new InMemoryHostBridge(() => createLoroSession().doc);
@@ -2018,6 +2079,7 @@ describe("F-021 attachment cards", () => {
       bridge,
       attachments: {
         putAttachment: vi.fn(bridge.putAttachment.bind(bridge)),
+        readAttachment: vi.fn(bridge.readAttachment.bind(bridge)),
         getAttachmentMeta: bridge.getAttachmentMeta.bind(bridge),
         openAttachment: bridge.openAttachment.bind(bridge),
         downloadAttachment: bridge.downloadAttachment.bind(bridge),
@@ -2058,6 +2120,223 @@ describe("F-021 attachment cards", () => {
     act(() => target.dispatchEvent(event));
     expect(event.defaultPrevented).toBe(true);
   }
+
+  it("AC-025-05 renders local images with shared blob URLs and keeps external sources inert", async () => {
+    const { attachments, bridge } = attachBridge();
+    const png =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aCY0AAAAASUVORK5CYII=";
+    const file = new File(
+      [Uint8Array.from(atob(png), (char) => char.charCodeAt(0))],
+      "本地.png",
+      { type: "image/png" },
+    );
+    const createObjectURL = vi.fn(() => "blob:lyo-test");
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal(
+      "URL",
+      class extends URL {
+        static createObjectURL = createObjectURL;
+        static revokeObjectURL = revokeObjectURL;
+      },
+    );
+    const load = vi.spyOn(HTMLImageElement.prototype, "src", "set");
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    const address = "https:" + "//example.test/photo.png";
+    const initialSnapshot = editorSnapshot(
+      { type: "image", attrs: { src: "", width: 120, align: "right" } },
+      { type: "image", attrs: { src: address } },
+      { type: "image", attrs: { src: `data:image/png;base64,${png}` } },
+    );
+    const props = { docId: "local-images", initialSnapshot, attachments };
+    const mounted = mountLyoEditor(props);
+    await hydrate();
+    const view = mounted.view();
+    const card = requiredElement(
+      mounted.host,
+      '.lyo-image[data-state="empty"]',
+    );
+    const button = requiredElement<HTMLButtonElement>(
+      card,
+      ".lyo-image__upload",
+    );
+    const input = requiredElement<HTMLInputElement>(card, "input");
+    const picker = vi.spyOn(input, "click").mockImplementation(() => {});
+    expect(card.textContent).toContain("添加图片");
+    expect(input.accept).toBe("image/*");
+    mounted.render({ ...props, readOnly: true });
+    expect(button.hidden).toBe(true);
+    act(() => button.click());
+    expect(picker).not.toHaveBeenCalled();
+    mounted.render(props);
+    expect(button.hidden).toBe(false);
+    act(() => button.click());
+    expect(picker).toHaveBeenCalledOnce();
+    choose(input, new File(["pdf"], "test.pdf", { type: "application/pdf" }));
+    expect(attachments.onError).toHaveBeenCalledWith(
+      new Error("请选择图片文件"),
+    );
+    const tooLarge = new File([], "large.png", { type: "image/png" });
+    Object.defineProperty(tooLarge, "size", { value: 50 * 1024 * 1024 + 1 });
+    choose(input, tooLarge);
+    expect(attachments.onError).toHaveBeenCalledWith(
+      new Error("附件超过 50 MB 上限"),
+    );
+    attachments.putAttachment.mockRejectedValueOnce(new Error("保存失败"));
+    choose(input, file);
+    await act(async () => {
+      await vi.waitFor(() =>
+        expect(attachments.onError).toHaveBeenCalledWith(new Error("保存失败")),
+      );
+    });
+    expect(view.state.doc.firstChild?.attrs.src).toBe("");
+    choose(input, file);
+    await act(async () => {
+      await vi.waitFor(() =>
+        expect(card.querySelector("img")?.src).toBe("blob:lyo-test"),
+      );
+    });
+    const image = requiredElement<HTMLImageElement>(card, "img");
+    const src = view.state.doc.firstChild?.attrs.src;
+    expect(src).toMatch(/^cas:[a-f0-9]{64}$/);
+    expect(image.alt).toBe(file.name);
+    expect(image.width).toBe(120);
+    expect(card.dataset.align).toBe("right");
+    expect(attachments.readAttachment).toHaveBeenCalledExactlyOnceWith(
+      src.slice(4),
+    );
+    expect((await bridge.getAttachmentMeta(src.slice(4)))?.mime).toBe(
+      "image/png",
+    );
+    expect(
+      requiredElement(mounted.host, '.lyo-image[data-state="external"]')
+        .textContent,
+    ).toContain(`外部图片未加载${address}`);
+    expect(load).not.toHaveBeenCalledWith(address);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(view.dom.querySelector('img[src^="data:image/"]')).not.toBeNull();
+
+    await act(async () => {
+      const tr = view.state.tr.insert(
+        view.state.doc.content.size,
+        view.state.schema.nodes.image.create({
+          src: src.replace("cas:", "cas://"),
+        }),
+      );
+      view.dispatch(tr.setSelection(NodeSelection.create(tr.doc, 0)));
+    });
+    expect(card.classList.contains("ProseMirror-selectednode")).toBe(true);
+    expect(view.dom.querySelectorAll('img[src="blob:lyo-test"]')).toHaveLength(
+      2,
+    );
+    expect(createObjectURL).toHaveBeenCalledOnce();
+    act(() => view.dispatch(view.state.tr.delete(0, 1)));
+    expect(revokeObjectURL).not.toHaveBeenCalled();
+    act(() =>
+      view.dispatch(
+        view.state.tr.delete(
+          view.state.doc.content.size - 1,
+          view.state.doc.content.size,
+        ),
+      ),
+    );
+    expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith("blob:lyo-test");
+  });
+
+  it("AC-025-05 shows a loading skeleton and handles a missing local blob", async () => {
+    const { attachments } = attachBridge();
+    let failRead: (error: Error) => void = () => {};
+    attachments.readAttachment.mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        failRead = reject;
+      }),
+    );
+    const initialSnapshot = editorSnapshot({
+      type: "image",
+      attrs: { src: `cas:${"0".repeat(64)}` },
+    });
+    const mounted = mountLyoEditor({
+      docId: "missing-image",
+      initialSnapshot,
+      attachments,
+    });
+    const card = requiredElement(
+      mounted.host,
+      '.lyo-image[data-state="loading"]',
+    );
+    expect(card.querySelector("img")).toBeNull();
+    await act(async () => failRead(new Error("无法读取本机附件")));
+    expect(card.dataset.state).toBe("error");
+    expect(card.textContent).toContain("图片无法加载");
+  });
+
+  it("AC-025-06 opens the image picker immediately after the slash command and keeps the empty card on cancel", async () => {
+    const { attachments } = attachBridge();
+    const mounted = mountLyoEditor({ docId: "slash-image", attachments });
+    await hydrate();
+    const view = mounted.view();
+    const picker = vi
+      .spyOn(HTMLInputElement.prototype, "click")
+      .mockImplementation(() => {});
+    act(() => {
+      typeText(view, "/图片");
+      press(view, "Enter");
+    });
+    expect(view.state.doc.firstChild?.type.name).toBe("image");
+    expect(view.state.doc.firstChild?.attrs.src).toBe("");
+    expect(picker).toHaveBeenCalledOnce();
+    expect(picker.mock.contexts[0]).toBe(
+      mounted.host.querySelector('.lyo-image input[type="file"]'),
+    );
+    expect(
+      requiredElement(mounted.host, '.lyo-image[data-state="empty"]')
+        .textContent,
+    ).toContain("添加图片");
+  });
+
+  it.each(["paste", "drop"] as const)(
+    "AC-025-06 inserts images and attachments from %s in one undo step",
+    async (eventType) => {
+      const { attachments } = attachBridge();
+      vi.stubGlobal(
+        "URL",
+        class extends URL {
+          static createObjectURL = vi.fn(() => "blob:lyo-test");
+          static revokeObjectURL = vi.fn();
+        },
+      );
+      const initialSnapshot = paragraphs("文字").toJSON();
+      const mounted = mountLyoEditor({
+        docId: "file-transfer",
+        initialSnapshot,
+        attachments,
+      });
+      await hydrate();
+      const view = mounted.view();
+      act(() => select(view, 3));
+      vi.spyOn(EditorView.prototype, "posAtCoords").mockReturnValue({
+        pos: 4,
+        inside: -1,
+      });
+      const picture = new File(["img"], "test.png", { type: "image/png" });
+      const pdf = new File(["pdf"], "test.pdf", { type: "application/pdf" });
+      transferEvent(view.dom, eventType, fileList(picture, pdf));
+      await act(async () => {
+        await vi.waitFor(() =>
+          expect(view.state.doc.lastChild?.type.name).toBe("file_attachment"),
+        );
+      });
+      expect(view.state.doc.child(1).type.name).toBe("image");
+      expect(view.state.doc.child(1).attrs).toMatchObject({
+        src: expect.stringMatching(/^cas:[0-9a-f]{64}$/),
+        alt: picture.name,
+      });
+      expect(view.state.doc.child(2).attrs.name).toBe(pdf.name);
+      expect(attachments.putAttachment).toHaveBeenCalledTimes(2);
+      act(() => press(view, "z", { metaKey: true }));
+      expect(view.state.doc.toJSON()).toEqual(initialSnapshot);
+    },
+  );
 
   it("AC-021-03 opens the picker on new slash insertion and saves, opens, downloads, replaces and deletes", async () => {
     const { bridge, attachments } = attachBridge();
@@ -2299,6 +2578,158 @@ describe("F-021 attachment cards", () => {
 });
 
 describe("F-022 Markdown and toggle", () => {
+  function pressSummary(
+    summary: HTMLInputElement,
+    key: string,
+    start: number,
+    end = start,
+  ) {
+    const event = new KeyboardEvent("keydown", {
+      key,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      summary.focus();
+      summary.setSelectionRange(start, end);
+      summary.dispatchEvent(event);
+    });
+    return event;
+  }
+
+  it("AC-025-03 navigates between the toggle title, body, and surrounding blocks", async () => {
+    const snapshot = editorSnapshot(
+      paragraphs("前段").child(0).toJSON(),
+      {
+        type: "toggle",
+        attrs: { summary: "标题", open: true },
+        content: paragraphs("", "正文").toJSON().content,
+      },
+      paragraphs("后段").child(0).toJSON(),
+    );
+    const mounted = mountLyoEditor({
+      docId: "toggle-keys",
+      initialSnapshot: snapshot,
+    });
+    await hydrate();
+    const view = mounted.view();
+    const summary = requiredElement<HTMLInputElement>(
+      mounted.host,
+      ".lyo-toggle__summary",
+    );
+    const button = requiredElement<HTMLButtonElement>(
+      mounted.host,
+      ".lyo-toggle__chevron",
+    );
+    for (const key of ["ArrowDown", "ArrowRight"]) {
+      expect(
+        pressSummary(summary, key, summary.value.length).defaultPrevented,
+      ).toBe(true);
+      expect(view.state.selection.$from.parent).toBe(
+        view.state.doc.child(1).firstChild,
+      );
+      expect(view.state.selection.$from.parentOffset).toBe(0);
+    }
+    act(() => press(view, "Backspace"));
+    expect(document.activeElement).toBe(summary);
+    expect(summary.selectionStart).toBe(summary.value.length);
+
+    for (const key of ["ArrowUp", "ArrowLeft"]) {
+      expect(pressSummary(summary, key, 0).defaultPrevented).toBe(true);
+      expect(view.state.selection.$from.parent).toBe(view.state.doc.firstChild);
+      expect(view.state.selection.$from.parentOffset).toBe(2);
+    }
+    expect(pressSummary(summary, "ArrowLeft", 1).defaultPrevented).toBe(false);
+    expect(pressSummary(summary, "ArrowRight", 1).defaultPrevented).toBe(false);
+    act(() => button.click());
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    expect(pressSummary(summary, "ArrowDown", 0).defaultPrevented).toBe(true);
+    expect(view.state.selection.$from.parent).toBe(view.state.doc.lastChild);
+    expect(view.state.selection.$from.parentOffset).toBe(0);
+  });
+
+  it("AC-025-03 handles both document edges around a collapsed toggle", async () => {
+    const initialSnapshot = editorSnapshot({
+      type: "toggle",
+      attrs: { open: false, summary: "首块" },
+      content: paragraphs("正文").toJSON().content,
+    });
+    const mounted = mountLyoEditor({ docId: "toggle-edges", initialSnapshot });
+    await hydrate();
+    const view = mounted.view();
+    const summary = requiredElement<HTMLInputElement>(
+      mounted.host,
+      ".lyo-toggle__summary",
+    );
+    const original = view.state.doc;
+    expect(pressSummary(summary, "ArrowUp", 0).defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(summary);
+    expect(view.state.doc).toBe(original);
+    expect(
+      pressSummary(summary, "ArrowRight", summary.value.length)
+        .defaultPrevented,
+    ).toBe(true);
+    expect(view.state.doc.childCount).toBe(2);
+    expect(view.state.doc.lastChild?.type.name).toBe("paragraph");
+    expect(view.state.selection.$from.parent).toBe(view.state.doc.lastChild);
+    act(() => press(view, "z", { metaKey: true }));
+    expect(view.state.doc.eq(original)).toBe(true);
+  });
+
+  it.each(["标题", ""])(
+    "AC-025-03 unwraps a nested toggle and restores it with one undo for summary %j",
+    async (title) => {
+      const children = [
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text: "保留粗体", marks: [{ type: "bold" }] },
+          ],
+        },
+        { type: "horizontal_rule" },
+        ...paragraphs("第二段").toJSON().content,
+      ];
+      const initialSnapshot = editorSnapshot({
+        type: "blockquote",
+        content: [
+          {
+            type: "toggle",
+            attrs: { open: false, summary: title || null },
+            content: children,
+          },
+        ],
+      });
+      const mounted = mountLyoEditor({
+        docId: "toggle-unwrap",
+        initialSnapshot,
+      });
+      await hydrate();
+      const view = mounted.view();
+      const original = view.state.doc;
+      const summary = requiredElement<HTMLInputElement>(
+        mounted.host,
+        ".lyo-toggle__summary",
+      );
+      if (title)
+        expect(
+          pressSummary(summary, "Backspace", 0, title.length).defaultPrevented,
+        ).toBe(false);
+      expect(pressSummary(summary, "Backspace", 0).defaultPrevented).toBe(true);
+      const quote = view.state.doc.child(0);
+      expect(quote.type.name).toBe("blockquote");
+      expect(quote.firstChild?.textContent).toBe(title);
+      expect(
+        quote.content
+          .cut(quote.child(0).nodeSize)
+          .eq(original.child(0).child(0).content),
+      ).toBe(true);
+      expect(view.state.selection.$from.parent).toBe(quote.firstChild);
+      expect(view.state.selection.$from.parentOffset).toBe(0);
+      act(() => press(view, "z", { metaKey: true }));
+      expect(view.state.doc.eq(original)).toBe(true);
+    },
+  );
+
   function domText(view: EditorView, text: string, meta?: string) {
     view.dom.dispatchEvent(
       new InputEvent("beforeinput", {

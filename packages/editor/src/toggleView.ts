@@ -1,7 +1,60 @@
-import type { Node as ProseMirrorNode } from "prosemirror-model";
-import { NodeSelection, TextSelection } from "prosemirror-state";
+import {
+  Fragment,
+  type Node as ProseMirrorNode,
+  type ResolvedPos,
+} from "prosemirror-model";
+import {
+  NodeSelection,
+  type Selection,
+  TextSelection,
+} from "prosemirror-state";
 import type { EditorView, NodeView } from "prosemirror-view";
 import { createIconElement } from "./Icon";
+
+function selectionInBlock(
+  doc: ProseMirrorNode,
+  block: ProseMirrorNode,
+  pos: number,
+  direction: -1 | 1,
+): Selection | undefined {
+  if (block.isTextblock)
+    return TextSelection.create(
+      doc,
+      pos + 1 + (direction === -1 ? block.content.size : 0),
+    );
+  if (block.isAtom || (block.type.name === "toggle" && !block.attrs.open))
+    return NodeSelection.isSelectable(block)
+      ? NodeSelection.create(doc, pos)
+      : undefined;
+  const edge = direction === 1 ? block.firstChild : block.lastChild;
+  if (edge)
+    return selectionInBlock(
+      doc,
+      edge,
+      pos + 1 + (direction === -1 ? block.content.size - edge.nodeSize : 0),
+      direction,
+    );
+}
+
+export function adjacentBlockSelection(
+  boundary: ResolvedPos,
+  direction: -1 | 1,
+): Selection | undefined {
+  const { doc } = boundary;
+  let edge = boundary;
+  for (let depth = boundary.depth; depth >= 0; depth -= 1) {
+    const sibling = direction === 1 ? edge.nodeAfter : edge.nodeBefore;
+    if (sibling) {
+      const start = direction === 1 ? edge.pos : edge.pos - sibling.nodeSize;
+      const selection = selectionInBlock(doc, sibling, start, direction);
+      if (selection) return selection;
+    }
+    if (depth > 0)
+      edge = doc.resolve(
+        direction === 1 ? boundary.after(depth) : boundary.before(depth),
+      );
+  }
+}
 
 export function toggleView(
   initial: ProseMirrorNode,
@@ -19,7 +72,7 @@ export function toggleView(
   chevron.type = "button";
   chevron.contentEditable = "false";
   chevron.className = "lyo-toggle__chevron";
-  chevron.append(createIconElement("chevron-right"));
+  chevron.append(createIconElement("triangle-right"));
   const summary = document.createElement("input");
   summary.className = "lyo-toggle__summary";
   summary.placeholder = "折叠标题";
@@ -83,17 +136,72 @@ export function toggleView(
     view.dispatch(tr);
   });
   summary.addEventListener("keydown", (event) => {
-    if (event.key !== "Enter" || event.isComposing || event.keyCode === 229)
+    if (
+      composing ||
+      event.isComposing ||
+      event.keyCode === 229 ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey
+    )
       return;
-    event.preventDefault();
     const pos = getPos();
     if (!view.editable || pos === undefined) return;
+    const start = summary.selectionStart === 0 && summary.selectionEnd === 0;
+    const end =
+      summary.selectionStart === summary.value.length &&
+      summary.selectionEnd === summary.value.length;
     const tr = view.state.tr;
-    if (!node.attrs.open) tr.setNodeAttribute(pos, "open", true);
-    if (!node.firstChild?.isTextblock)
-      tr.insert(pos + 1, view.state.schema.nodes.paragraph.create());
-    tr.setSelection(TextSelection.create(tr.doc, pos + 2));
-    view.dispatch(tr);
+    const { paragraph } = view.state.schema.nodes;
+    if (event.key === "Enter") {
+      if (!node.attrs.open) tr.setNodeAttribute(pos, "open", true);
+      if (!node.firstChild?.isTextblock) tr.insert(pos + 1, paragraph.create());
+      tr.setSelection(TextSelection.create(tr.doc, pos + 2));
+    } else if (event.key === "Backspace" && start) {
+      const $pos = tr.doc.resolve(pos);
+      const title = summary.value;
+      const content = Fragment.from(
+        paragraph.create(
+          null,
+          title ? view.state.schema.text(title) : undefined,
+        ),
+      ).append(node.content);
+      if (!$pos.parent.canReplace($pos.index(), $pos.index() + 1, content))
+        return;
+      tr.replaceWith(pos, pos + node.nodeSize, content);
+      tr.setSelection(TextSelection.create(tr.doc, pos + 1));
+    } else {
+      const down =
+        event.key === "ArrowDown" || (event.key === "ArrowRight" && end);
+      const up =
+        event.key === "ArrowUp" || (event.key === "ArrowLeft" && start);
+      if (!down && !up) return;
+      const boundary = down ? pos + node.nodeSize : pos;
+      const $boundary = tr.doc.resolve(boundary);
+      const selection =
+        down && node.attrs.open && node.firstChild
+          ? selectionInBlock(tr.doc, node.firstChild, pos + 1, 1)
+          : adjacentBlockSelection($boundary, down ? 1 : -1);
+      if (selection) tr.setSelection(selection);
+      else if (
+        down &&
+        !node.attrs.open &&
+        $boundary.parent.canReplaceWith(
+          $boundary.index(),
+          $boundary.index(),
+          paragraph,
+        )
+      ) {
+        tr.insert(boundary, paragraph.create());
+        tr.setSelection(TextSelection.create(tr.doc, boundary + 1));
+      } else {
+        event.preventDefault();
+        return;
+      }
+    }
+    event.preventDefault();
+    view.dispatch(tr.scrollIntoView());
     view.focus();
   });
 
@@ -122,12 +230,15 @@ export function toggleView(
 export function focusToggleSummary(
   view: EditorView,
   position: number,
+  atEnd = false,
 ): boolean {
   const dom = view.nodeDOM(position);
   if (!(dom instanceof HTMLElement)) return false;
   const summary = dom.querySelector<HTMLInputElement>(".lyo-toggle__summary");
   if (!summary) return false;
   summary.focus();
+  if (atEnd)
+    summary.setSelectionRange(summary.value.length, summary.value.length);
   return true;
 }
 
@@ -142,5 +253,5 @@ export function returnToToggleSummary(view: EditorView): boolean {
     $from.node($from.depth - 1).type.name !== "toggle"
   )
     return false;
-  return focusToggleSummary(view, $from.before($from.depth - 1));
+  return focusToggleSummary(view, $from.before($from.depth - 1), true);
 }

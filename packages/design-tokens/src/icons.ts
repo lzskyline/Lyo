@@ -22,6 +22,7 @@ const stroke = {
   more: "M4 8h.01 M8 8h.01 M12 8h.01",
   grip: "M5 4h.01 M5 8h.01 M5 12h.01 M9 4h.01 M9 8h.01 M9 12h.01",
   "chevron-right": "M6 3l5 5-5 5",
+  "triangle-right": { d: "M3 2L14 8L3 14Z", fill: true },
   "chevron-down": "M3 6l5 5 5-5",
   "chevron-left": "M10 3L5 8l5 5",
   close: "M4 4l8 8 M12 4l-8 8",
@@ -66,11 +67,11 @@ const stroke = {
   "text-color": "M3 13l4-10h2l4 10 M4.5 10h5 M2 14h12",
   highlight: "M4 11l5-8 3 2-5 8z M3 13h10",
   text: "M4 3h8 M8 3v10 M5 13h6",
-  "heading-1": "M3 3v10 M3 8h6 M9 3v10",
+  "heading-1": "M2 3v10 M2 8h5 M7 3v10 M11 8l2-1.5V13",
   "heading-2":
-    "M3 3v10 M3 8h5 M8 3v10 M10 3v10 M10 3h2a2 2 0 0 1 0 4h-2 M10 7h2a2 2 0 0 1 0 4h-2",
+    "M2 3v10 M2 8h5 M7 3v10 M10.5 8a1.8 1.8 0 0 1 3.5.5c0 1.5-2.5 2.5-3.5 4.5H14",
   "heading-3":
-    "M3 3v10 M3 8h5 M8 3v10 M10 3h2a2 2 0 0 1 0 4h-2 M10 8h2a2 2 0 0 1 0 4h-2",
+    "M2 3v10 M2 8h5 M7 3v10 M10.5 7h3.5l-2 2.5c2.8-.5 2.7 3.5.2 3.5-.8 0-1.4-.3-1.8-.8",
   "list-bullet": "M3 4h.01 M6 4h7 M3 8h.01 M6 8h7 M3 12h.01 M6 12h7",
   "list-ordered": "M3 4h1v3 M3 7h2 M3 9h2l-2 3h2 M6 4h7 M6 8h7 M6 12h7",
   task: "M3 4h10v9H3z M5 8l2 2 4-4",
