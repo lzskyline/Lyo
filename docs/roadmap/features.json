@@ -740,6 +740,11 @@
       "id": "B-8",
       "title": "性能测试默认并发下间歇超限（100 行 Excel 粘贴、万页搜索 p95），AC-022-05 测试输出 Cannot find the loroNode 警告",
       "area": "tests/tables-clipboard.test.ts, crates/lyo-core/tests/f004_ac.rs, tests/editor.test.ts"
+    },
+    {
+      "id": "B-9",
+      "title": "回收站跨设备风险：批次以 deleted_at 关联仅本机去重（同毫秒可能多恢复）；对端离线时在待清理父页下新建的子页，合并后可能随父节点 tombstone",
+      "area": "crates/lyo-core/src/storage.rs (trash_page, purge_expired_trash)"
     }
   ]
 }
