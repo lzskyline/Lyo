@@ -1024,7 +1024,7 @@
       "title": "自动同步（保存后推送 / 定时双向 / 启动拉取）",
       "phase": "P3",
       "spec": "docs/specs/041-auto-sync.md",
-      "status": "todo",
+      "status": "in_progress",
       "depends_on": ["F-040", "F-007", "F-013"],
       "acceptance": [
         "AC-041-01",
