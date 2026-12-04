@@ -215,6 +215,110 @@ function parsePipeTable(lines: string[], start: number, schema: Schema) {
   return { table: { type: "table", content: rows }, end };
 }
 
+type ListLine = {
+  indent: number;
+  kind: "task" | "bullet" | "ordered";
+  order: number;
+  checked: boolean;
+  text: string;
+};
+
+const taskMarker = /^\[([ xX]?)\][ \t]+/;
+
+function indentWidth(line: string): number {
+  return (/^[ \t]*/.exec(line)?.[0] ?? "").replace(/\t/g, "    ").length;
+}
+
+function readListLine(line: string): ListLine | null {
+  const raw = /^[ \t]*/.exec(line)?.[0] ?? "";
+  const indent = indentWidth(line);
+  const rest = line.slice(raw.length);
+  const bare = taskMarker.exec(rest);
+  if (bare)
+    return {
+      indent,
+      kind: "task",
+      order: 1,
+      checked: /[xX]/.test(bare[1] ?? ""),
+      text: rest.slice(bare[0].length),
+    };
+  const bullet = /^[-*][ \t]+/.exec(rest);
+  if (bullet) {
+    const body = rest.slice(bullet[0].length);
+    const task = taskMarker.exec(body);
+    if (task)
+      return {
+        indent,
+        kind: "task",
+        order: 1,
+        checked: /[xX]/.test(task[1] ?? ""),
+        text: body.slice(task[0].length),
+      };
+    return { indent, kind: "bullet", order: 1, checked: false, text: body };
+  }
+  const ordered = /^(\d+)\.[ \t]+/.exec(rest);
+  if (ordered)
+    return {
+      indent,
+      kind: "ordered",
+      order: Number(ordered[1]) || 1,
+      checked: false,
+      text: rest.slice(ordered[0].length),
+    };
+  return null;
+}
+
+/**
+ * Reads one list level: sibling items share an indent and a kind, deeper lines
+ * become nested lists or continuation paragraphs of the item above them.
+ */
+function parseList(
+  lines: string[],
+  start: number,
+  schema: Schema,
+): { node: Record<string, unknown>; end: number } | null {
+  const first = readListLine(lines[start] ?? "");
+  if (!first) return null;
+  const { indent: baseIndent, kind } = first;
+  const items: Record<string, unknown>[] = [];
+  let index = start;
+  while (index < lines.length) {
+    const line = readListLine(lines[index] ?? "");
+    if (!line || line.indent !== baseIndent || line.kind !== kind) break;
+    const content: Record<string, unknown>[] = [paragraph(line.text, schema)];
+    index += 1;
+    while (index < lines.length) {
+      const next = lines[index] ?? "";
+      if (!next.trim() || indentWidth(next) <= baseIndent) break;
+      const nested = parseList(lines, index, schema);
+      if (nested) {
+        content.push(nested.node);
+        index = nested.end;
+        continue;
+      }
+      content.push(paragraph(next.trim(), schema));
+      index += 1;
+    }
+    items.push(
+      kind === "task"
+        ? { type: "task_item", attrs: { checked: line.checked }, content }
+        : { type: "list_item", content },
+    );
+  }
+  if (!items.length) return null;
+  const node =
+    kind === "task"
+      ? { type: "task_list", content: items }
+      : kind === "ordered"
+        ? {
+            type: "ordered_list",
+            attrs: { order: first.order },
+            content: items,
+          }
+        : { type: "bullet_list", content: items };
+  return { node, end: index };
+}
+
 export function parseMarkdown(
   markdown: string,
   schema: Schema = editorSchema,
@@ -285,52 +389,10 @@ export function parseMarkdown(
       index += 1;
       continue;
     }
-    const task = /^(?:[-*]\s+)?\[[ xX]?\]\s+/;
-    const bullet = /^[-*]\s+/;
-    if (task.test(line)) {
-      const items: Record<string, unknown>[] = [];
-      while (index < lines.length && task.test(lines[index] ?? "")) {
-        const current = lines[index] ?? "";
-        items.push({
-          type: "task_item",
-          attrs: { checked: /^(?:[-*]\s+)?\[[xX]\]/.test(current) },
-          content: [paragraph(current.replace(task, ""), schema)],
-        });
-        index += 1;
-      }
-      blocks.push({ type: "task_list", content: items });
-      continue;
-    }
-    if (bullet.test(line)) {
-      const items: Record<string, unknown>[] = [];
-      while (
-        index < lines.length &&
-        bullet.test(lines[index] ?? "") &&
-        !task.test(lines[index] ?? "")
-      ) {
-        items.push({
-          type: "list_item",
-          content: [
-            paragraph((lines[index] ?? "").replace(bullet, ""), schema),
-          ],
-        });
-        index += 1;
-      }
-      blocks.push({ type: "bullet_list", content: items });
-      continue;
-    }
-    if (/^\d+\.\s+/.test(line)) {
-      const items: Record<string, unknown>[] = [];
-      const order = Number(/^\d+/.exec(line)?.[0] ?? 1);
-      while (index < lines.length && /^\d+\.\s+/.test(lines[index] ?? "")) {
-        const current = lines[index] ?? "";
-        items.push({
-          type: "list_item",
-          content: [paragraph(current.replace(/^\d+\.\s+/, ""), schema)],
-        });
-        index += 1;
-      }
-      blocks.push({ type: "ordered_list", attrs: { order }, content: items });
+    const list = parseList(lines, index, schema);
+    if (list) {
+      blocks.push(list.node);
+      index = list.end;
       continue;
     }
     if (/^\$\$$/.test(line)) {

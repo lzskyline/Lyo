@@ -1190,7 +1190,6 @@ body {
 }
 .lyo-workspace .lyo-tabs [role="tab"][aria-selected="true"] {
   color: var(--lyo-fg-primary);
-  font-weight: var(--lyo-weight-medium);
   box-shadow: inset 0 -2px 0 var(--lyo-accent);
 }
 .lyo-dialog [role="tabpanel"] {

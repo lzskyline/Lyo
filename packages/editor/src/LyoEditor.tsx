@@ -20,6 +20,7 @@ import { gapCursor } from "prosemirror-gapcursor";
 import {
   Fragment,
   type Node as ProseMirrorNode,
+  type Schema,
   Slice,
 } from "prosemirror-model";
 import {
@@ -174,7 +175,13 @@ export type LyoEditorProps = {
   remoteUpdate?: Uint8Array;
   readOnly?: boolean;
   widthMode?: EditorWidthMode;
-  onLocalUpdate?: (update: Uint8Array) => void;
+  /**
+   * Reports that the document has local changes. The update is produced lazily:
+   * exporting the causal history costs more than the edit itself on a large
+   * document, and every export is cumulative, so the consumer can read it when
+   * it is ready to persist.
+   */
+  onLocalUpdate?: (readUpdate: () => Uint8Array) => void;
   onQueryPages?: PageQuery;
   onOutlineChange?: (outline: EditorHeading[]) => void;
   attachments?: AttachmentActions;
@@ -205,19 +212,66 @@ function initialDocument(
   return createEmptyDocument(schema);
 }
 
+const headingContainers = new WeakMap<Schema, Set<string>>();
+
+/** Node types whose subtree may hold a heading; everything else is skipped. */
+function containersOf(schema: Schema): Set<string> {
+  const cached = headingContainers.get(schema);
+  if (cached) return cached;
+  const types = Object.values(schema.nodes);
+  const direct = new Map<string, Set<string>>(
+    types.map((type) => [
+      type.name,
+      new Set(
+        types
+          .filter(
+            (candidate) =>
+              candidate !== type && type.contentMatch.matchType(candidate),
+          )
+          .map((candidate) => candidate.name),
+      ),
+    ]),
+  );
+  const containers = new Set<string>();
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const type of types) {
+      if (containers.has(type.name)) continue;
+      const allowed = direct.get(type.name);
+      if (
+        allowed?.has("heading") ||
+        [...(allowed ?? [])].some((name) => containers.has(name))
+      ) {
+        containers.add(type.name);
+        grew = true;
+      }
+    }
+  }
+  headingContainers.set(schema, containers);
+  return containers;
+}
+
 function outlineOf(doc: ProseMirrorNode): EditorHeading[] {
+  const containers = containersOf(doc.type.schema);
   const outline: EditorHeading[] = [];
   doc.descendants((node, position) => {
+    if (node.type.name !== "heading") return containers.has(node.type.name);
     const level = Number(node.attrs.level);
-    if (
-      node.type.name === "heading" &&
-      level >= 1 &&
-      level <= 4 &&
-      node.textContent
-    )
+    if (level >= 1 && level <= 4 && node.textContent)
       outline.push({ level, text: node.textContent, position });
+    return false;
   });
   return outline;
+}
+
+function sameOutline(a: EditorHeading[], b: EditorHeading[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every(
+      (item, index) =>
+        item.level === b[index]?.level && item.text === b[index]?.text,
+    )
+  );
 }
 
 function taskItemView(
@@ -1031,6 +1085,7 @@ export function LyoEditor({
   const attachmentViews = useRef(new Map<Node, FileAttachmentView>());
   const imageViews = useRef(new Map<Node, ImageView>());
   const queueRef = useRef<ImeRemoteUpdateQueue | null>(null);
+  const outlined = useRef<EditorHeading[] | null>(null);
   const callbacks = useRef({
     onLocalUpdate,
     onOutlineChange,
@@ -1200,7 +1255,7 @@ export function LyoEditor({
       const before = peerVersion();
       if (!action(view.state, (tr) => view.dispatch(tr))) return false;
       if (before !== peerVersion()) {
-        callbacks.current.onLocalUpdate?.(
+        callbacks.current.onLocalUpdate?.(() =>
           session.doc.export({ mode: "update" }),
         );
       }
@@ -1681,9 +1736,15 @@ export function LyoEditor({
           redraw((version) => version + 1);
         }
         if (transaction.docChanged) {
-          callbacks.current.onOutlineChange?.(outlineOf(next.doc));
+          const outline = outlineOf(next.doc);
+          // Positions shift on every keystroke; only a changed heading list
+          // is worth re-rendering the workspace outline panel for.
+          if (!outlined.current || !sameOutline(outlined.current, outline)) {
+            outlined.current = outline;
+            callbacks.current.onOutlineChange?.(outline);
+          }
           if (!sync && before !== peerVersion())
-            callbacks.current.onLocalUpdate?.(
+            callbacks.current.onLocalUpdate?.(() =>
               session.doc.export({ mode: "update" }),
             );
         }
@@ -1703,8 +1764,10 @@ export function LyoEditor({
     });
     caretView = view;
     viewRef.current = view;
-    if (!(initialSnapshot instanceof Uint8Array))
-      callbacks.current.onOutlineChange?.(outlineOf(view.state.doc));
+    if (!(initialSnapshot instanceof Uint8Array)) {
+      outlined.current = outlineOf(view.state.doc);
+      callbacks.current.onOutlineChange?.(outlined.current);
+    }
     setTableActive(isInTable(view.state));
     const refreshCodeCaret = () => {
       const active = hasCodeCaret(view, caretComposing);

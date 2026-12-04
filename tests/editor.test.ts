@@ -44,6 +44,7 @@ import {
   hoveredBlockHandlePosition,
   listItemHandlePosition,
 } from "../packages/editor/src/blockHandle";
+import { stripCodeBlockMarks } from "../packages/editor/src/codeBlockContent";
 import {
   codeCaretEligible,
   codeCaretSide,
@@ -141,6 +142,63 @@ describe("F-005 AC-005-02 markdown", () => {
     expect(doc.child(1).type.name).toBe("bullet_list");
     expect(doc.textContent).toContain("粗体");
     expect(doc.toJSON()).toMatchObject({ type: "doc" });
+  });
+
+  it("AC-039-01 nests indented list items, tasks and ordered lists inside their parent item", () => {
+    const doc = parseMarkdown(
+      [
+        "- 一级 A",
+        "  - 二级 A1",
+        "    - 三级 A1a",
+        "  - 二级 A2",
+        "- 一级 B",
+        "",
+        "1. 有序一",
+        "   1. 嵌套有序",
+        "",
+        "- [ ] 待办",
+        "  - [x] 嵌套待办",
+        "",
+        "- 尾项",
+        "  续行段落",
+      ].join("\n"),
+    );
+    doc.check();
+    expect(doc.content.content.map((node) => node.type.name)).toEqual([
+      "bullet_list",
+      "ordered_list",
+      "task_list",
+      "bullet_list",
+    ]);
+    const [bullets, ordered, tasks, tail] = doc.content.content;
+    expect(bullets?.childCount).toBe(2);
+    expect(bullets?.child(0).child(0).textContent).toBe("一级 A");
+    expect(bullets?.child(0).child(1).type.name).toBe("bullet_list");
+    expect(bullets?.child(0).child(1).childCount).toBe(2);
+    expect(bullets?.child(0).child(1).child(0).child(1).type.name).toBe(
+      "bullet_list",
+    );
+    expect(
+      bullets?.child(0).child(1).child(0).child(1).child(0).textContent,
+    ).toBe("三级 A1a");
+    expect(bullets?.child(1).childCount).toBe(1);
+    expect(ordered?.attrs.order).toBe(1);
+    expect(ordered?.child(0).child(1).type.name).toBe("ordered_list");
+    expect(ordered?.child(0).child(1).attrs.order).toBe(1);
+    expect(tasks?.child(0).attrs.checked).toBe(false);
+    expect(tasks?.child(0).child(1).type.name).toBe("task_list");
+    expect(tasks?.child(0).child(1).child(0).attrs.checked).toBe(true);
+    expect(tail?.child(0).childCount).toBe(2);
+    expect(tail?.child(0).child(1).type.name).toBe("paragraph");
+  });
+
+  it("AC-039-01 keeps sibling lists of different kinds apart", () => {
+    const doc = parseMarkdown("- 项目\n- [x] 完成\n1. 有序");
+    expect(doc.content.content.map((node) => node.type.name)).toEqual([
+      "bullet_list",
+      "task_list",
+      "ordered_list",
+    ]);
   });
 
   it("AC-023-01 parses GFM tables with aligned separators, inline marks, escapes and uneven data rows", () => {
@@ -1913,7 +1971,7 @@ describe("F-031 code caret and block handle hover", () => {
 describe("F-007 mounted LyoEditor", () => {
   it("keeps the same session across callback changes and reopens a structured Loro document without saving on open or import", async () => {
     const empty = createLoroSession().doc.export({ mode: "snapshot" });
-    const onLocalUpdate = vi.fn<(bytes: Uint8Array) => void>();
+    const onLocalUpdate = vi.fn<(read: () => Uint8Array) => void>();
     const onOutlineChange = vi.fn();
     const original = mountLyoEditor({
       docId: "page",
@@ -1936,7 +1994,7 @@ describe("F-007 mounted LyoEditor", () => {
       expect.objectContaining({ level: 2, text: "啊大赛啊" }),
     ]);
     const replica = createLoroSession().doc;
-    const bytes = onLocalUpdate.mock.lastCall?.[0];
+    const bytes = onLocalUpdate.mock.lastCall?.[0]?.();
     if (!bytes) throw new Error("Missing local Loro update");
     replica.import(bytes);
     const snapshot = replica.export({ mode: "snapshot" });
@@ -1954,7 +2012,7 @@ describe("F-007 mounted LyoEditor", () => {
     expect(onSaveAfterOpen).not.toHaveBeenCalled();
 
     act(() => typeText(view, "远端"));
-    const remoteUpdate = onLocalUpdate.mock.lastCall?.[0];
+    const remoteUpdate = onLocalUpdate.mock.lastCall?.[0]?.();
     const newSave = vi.fn();
     await act(async () => {
       reopened.render({
@@ -2706,7 +2764,7 @@ describe("F-020 editor menus and blocks", () => {
       value: clipboard,
     });
     disposals.push(() => Reflect.deleteProperty(window.navigator, "clipboard"));
-    const onLocalUpdate = vi.fn<(bytes: Uint8Array) => void>();
+    const onLocalUpdate = vi.fn<(read: () => Uint8Array) => void>();
     const mounted = mountLyoEditor({
       docId: "code-actions",
       initialSnapshot: editorSnapshot(codeSnapshot("print(1)", "py")),
@@ -2745,7 +2803,7 @@ describe("F-020 editor menus and blocks", () => {
     expect(view.state.doc.firstChild?.attrs.language).toBe("rust");
     expect(onLocalUpdate).toHaveBeenCalledOnce();
     const replica = createLoroSession().doc;
-    const updated = onLocalUpdate.mock.lastCall?.[0];
+    const updated = onLocalUpdate.mock.lastCall?.[0]?.();
     if (!updated) throw new Error("Language change did not reach Loro");
     replica.import(updated);
     expect(JSON.stringify(replica.toJSON())).toContain('"language":"rust"');
@@ -4939,5 +4997,74 @@ describe("F-036 list interaction correctness", () => {
     selectText(view, "first\nlast", 7);
     expect(press(view, "ArrowDown").defaultPrevented).toBe(true);
     expect(view.state.selection.$from.parent.textContent).toBe("after");
+  });
+});
+
+describe("F-039 editor polish and typing cost", () => {
+  const { doc, paragraph, heading, code_block: code } = editorSchema.nodes;
+  const css = () =>
+    readFileSync(resolve("packages/editor/src/editor.css"), "utf8");
+
+  it("AC-039-02 keeps table cells on the body type scale", () => {
+    const cell = css().match(
+      /\.lyo-editor \.ProseMirror :is\(td, th\) \{[^}]*\}/,
+    )?.[0];
+    expect(cell).toBeDefined();
+    expect(cell).not.toContain("font-size");
+    expect(cell).not.toContain("line-height");
+  });
+
+  it("AC-039-04 emits the outline only when the heading set changes", async () => {
+    const initialSnapshot = doc
+      .create(null, [
+        heading.create({ level: 2 }, editorSchema.text("标题")),
+        paragraph.create(null, editorSchema.text("正文")),
+      ])
+      .toJSON();
+    const onOutlineChange = vi.fn();
+    const mounted = mountLyoEditor({
+      docId: "f039-outline",
+      initialSnapshot,
+      onOutlineChange,
+    });
+    await hydrate();
+    const view = mounted.view();
+    expect(onOutlineChange).toHaveBeenCalledTimes(1);
+    act(() => {
+      select(view, view.state.doc.content.size - 1);
+      typeText(view, "补充");
+    });
+    expect(onOutlineChange).toHaveBeenCalledTimes(1);
+    act(() => {
+      press(view, "Enter");
+      typeText(view, "## 新标题");
+    });
+    expect(onOutlineChange.mock.calls.length).toBeGreaterThan(1);
+    expect(onOutlineChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({ level: 2, text: "标题" }),
+      expect.objectContaining({ level: 2, text: "新标题" }),
+    ]);
+  });
+
+  it("AC-039-04 cleans code block marks only inside the ranges a transform touched", () => {
+    const strong = editorSchema.marks.bold.create();
+    const tree = doc.create(null, [
+      paragraph.create(null, editorSchema.text("正文")),
+      code.create(null, [
+        editorSchema.text("已标记", [strong]),
+        editorSchema.text("未标记"),
+      ]),
+    ]);
+    const marked = (node: ProseMirrorNode | null | undefined) =>
+      node?.content.content.some((child) => child.marks.length) ?? false;
+
+    const state = EditorState.create({ doc: tree, schema: editorSchema });
+    const untouched = state.tr.insertText("补充", 1);
+    stripCodeBlockMarks(untouched);
+    expect(marked(untouched.doc.child(1))).toBe(true);
+
+    const added = state.tr.addMark(4, 7, strong);
+    stripCodeBlockMarks(added);
+    expect(marked(added.doc.child(1))).toBe(false);
   });
 });

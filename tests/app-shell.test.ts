@@ -190,6 +190,25 @@ describe("F-007 app shell", () => {
     expect((await bridge.listRevisions(page))[0]?.reason).toBe("pre_restore");
   });
 
+  it("AC-007-05 AC-039-03 reads a lazy update when the write runs, not when it is queued", async () => {
+    vi.useFakeTimers();
+    const write = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+    const report = vi.fn();
+    const save = new DocumentSave(write, report);
+    let current = new Uint8Array([1]);
+    const read = vi.fn(() => current);
+    save.enqueue(read);
+    save.enqueue(read);
+    expect(read).not.toHaveBeenCalled();
+    current = new Uint8Array([1, 2]);
+    await save.flush();
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(write).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ bytes: new Uint8Array([1, 2]) }),
+    );
+    expect(save.pending).toBe(false);
+  });
+
   it("AC-007-05 debounces writes, flushes immediately, retries by batch ID, and records backup status", async () => {
     vi.useFakeTimers();
     const write = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);

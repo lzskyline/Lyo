@@ -416,8 +416,6 @@
   border-block-end: 1px solid var(--lyo-border-default);
   vertical-align: top;
   text-align: start;
-  font-size: var(--lyo-type-14);
-  line-height: var(--lyo-leading-14);
 }
 
 .lyo-editor .ProseMirror tr > :last-child {

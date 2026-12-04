@@ -968,7 +968,33 @@
         "date": "2026-12-04"
       },
       "notes": "用户 2026-12-04 反馈列表反缩进后与上方项不像同一组、间距不一致。主控实测嵌套列表相邻行间距存在 4/6/8/10/14px 五档：根因一是 F-036 的 margin-block:0 用 ul:not([data-type=task-list]) 把嵌套待办列表排除，使其保留 10px 下边距（同样结构位置比嵌套普通列表多 6px）；根因二是 6 条 margin 规则叠加且待办列表缺少 flow-root 导致折叠行为不一致。要求列表作为视觉组：组内任意相邻行间距等于同一个 G，三种列表类型表现一致，组边界统一为段落间距。"
+    },
+    {
+      "id": "F-039",
+      "title": "编辑器视觉打磨与输入路径性能（巡检批次）",
+      "phase": "P3",
+      "spec": "docs/specs/039-editor-polish-typing-cost.md",
+      "status": "done",
+      "depends_on": ["F-038", "F-019", "F-007"],
+      "acceptance": [
+        "AC-039-01",
+        "AC-039-02",
+        "AC-039-03",
+        "AC-039-04"
+      ],
+      "evidence": {
+        "executor": "magpie/minimax-cn/MiniMax-M4",
+        "commands": [
+          "just check",
+          "just verify",
+          "node scripts/harness/check-specs.mjs --verify-ac F-039"
+        ],
+        "summary": "Markdown 粘贴改为 parseList 递归解析（readListLine/indentWidth/parseList），缩进子项成为父项内嵌套列表（无序/有序/待办），续行段落留在父项内，同级异类列表保持独立；表格 :is(td,th) 删除 font-size/line-height 覆盖，单元格继承正文 15px/25.5px；Tab 选中态删除 font-weight 消除整行横向抖动。性能：onLocalUpdate 改为惰性 reader（document-save 的 Update.bytes 接受 () => Uint8Array，drain 时读取，重试读最新状态），输入路径不再每次按键导出 Loro update；outlineOf 用 headingContainers 传递闭包跳过不含标题的子树并新增 sameOutline 去重，正文输入不再重复通知大纲；stripCodeBlockMarks 新增 touchedRanges（changedRange + AddMarkStep + mapping.slice），有 step 时只扫描触及范围，无 step（快照加载）保留全量清洗。实测 300 节文档输入 40 字符 ScriptDuration 0.562s → 0.384-0.398s（14.05 → 9.60-9.95 ms/字符，≈-32%），dispatchTransaction inclusive 354ms → 187ms，滚动 max 114.8ms → 18.3-25.7ms，启动 shell 99.7ms → ≈87ms。",
+        "date": "2026-12-04"
+      },
+      "notes": "用户 2026-12-04 要求巡检不美观/不高级与性能问题并直接修改（显式覆盖主控不写功能代码的红线）。本批次曾删除侧栏叶子页 4px 对齐圆点，just verify 失败后恢复：spec 019 明确要求该圆点且 tests/ui-foundation.test.ts 断言其 CSS。未做：嵌套列表项块手柄 x 与顶层差 13px（视觉跟随层级，判定可接受）；redraw((v)=>v+1) 每次 doc/selection 变更仍重渲染整个编辑器组件（React 渲染约 2.1ms/字符）；preview 的 InMemoryHostBridge 保存后 4 次全量 replica import（仅 preview，真实应用为 IPC）。"
     }
+
   ],
   "backlog": [
     {

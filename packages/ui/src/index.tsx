@@ -74,7 +74,7 @@ type EditorProps = {
   docId: string;
   initialSnapshot: Uint8Array;
   widthMode: Width;
-  onLocalUpdate: (bytes: Uint8Array) => void;
+  onLocalUpdate: (readUpdate: () => Uint8Array) => void;
   onQueryPages: (query: string, heading?: string) => Promise<MentionPage[]>;
   onOutlineChange: (outline: EditorHeading[]) => void;
   renderDiagram?: (request: DiagramRequest) => Promise<DiagramOutput>;
@@ -130,6 +130,11 @@ const savedWidth = (): Width =>
 const exportDirKey = "lyo-export-dir";
 const readonlySyncTitle =
   "其他设备使用了更新版本的文档格式，本机暂停上传，请更新 Lyo";
+
+/** Structural equality for the small records the host refreshes on a save. */
+function sameJson(a: unknown, b: unknown) {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
 
 function clock(time: number | null | undefined) {
   return time === null || time === undefined
@@ -423,10 +428,15 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
         bridge.extractOutline(id),
         bridge.listBacklinks(id),
       ]);
-      if (active.current === id) {
-        setOutline(headings);
-        setLinks(backlinks);
-      }
+      if (active.current !== id) return;
+      // Saving runs this on every debounce tick; keep the panel state when the
+      // stored context has not moved so the workspace does not re-render.
+      setOutline((current) =>
+        sameJson(current, headings) ? current : headings,
+      );
+      setLinks((current) =>
+        sameJson(current, backlinks) ? current : backlinks,
+      );
     },
     [bridge],
   );
@@ -471,7 +481,13 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
             Promise.all([
               remember(id),
               refreshContext(id),
-              bridge.getVaultStatus().then(setStatus),
+              bridge
+                .getVaultStatus()
+                .then((vault) =>
+                  setStatus((current) =>
+                    sameJson(current, vault) ? current : vault,
+                  ),
+                ),
             ]),
           );
         }, report);
@@ -702,8 +718,9 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
   }, [registerCloseGuard, safely]);
 
   const saveBody = useCallback(
-    (bytes: Uint8Array) => {
-      if (saves.current?.docId === docId) saves.current?.queue.enqueue(bytes);
+    (readUpdate: () => Uint8Array) => {
+      if (saves.current?.docId === docId)
+        saves.current?.queue.enqueue(readUpdate);
     },
     [docId],
   );

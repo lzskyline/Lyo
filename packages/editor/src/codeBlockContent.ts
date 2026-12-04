@@ -3,15 +3,42 @@ import {
   type Node as ProseMirrorNode,
   Slice,
 } from "prosemirror-model";
-import type { Transform } from "prosemirror-transform";
+import { AddMarkStep, type Transform } from "prosemirror-transform";
+
+/**
+ * Ranges a transform can have introduced marks into, in final positions. A
+ * full-document walk would cost O(document) on every keystroke.
+ */
+function touchedRanges(tr: Transform): Array<[number, number]> {
+  const ranges: Array<[number, number]> = [];
+  const changed = tr.changedRange();
+  if (changed) ranges.push([changed.from, changed.to]);
+  // Mark steps keep the size map empty, so changedRange() skips them.
+  tr.steps.forEach((step, index) => {
+    if (!(step instanceof AddMarkStep)) return;
+    const rest = tr.mapping.slice(index + 1);
+    ranges.push([rest.map(step.from, -1), rest.map(step.to, 1)]);
+  });
+  return ranges;
+}
 
 export function stripCodeBlockMarks<T extends Transform>(tr: T): T {
-  tr.doc.descendants((node, pos) => {
-    if (!node.type.spec.code || !node.isTextblock) return;
+  const visit = (node: ProseMirrorNode, pos: number): boolean | undefined => {
+    if (!node.type.spec.code || !node.isTextblock) return undefined;
     if (node.content.content.some((child) => child.marks.length))
       tr.removeMark(pos + 1, pos + node.nodeSize - 1);
     return false;
-  });
+  };
+  if (!tr.steps.length) {
+    tr.doc.descendants(visit);
+    return tr;
+  }
+  for (const [from, to] of touchedRanges(tr)) {
+    const start = Math.max(0, from);
+    const end = Math.min(tr.doc.content.size, to);
+    if (end < start) continue;
+    tr.doc.nodesBetween(start, end, visit);
+  }
   return tr;
 }
 
