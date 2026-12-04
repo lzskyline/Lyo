@@ -679,6 +679,43 @@
         "date": "2026-12-04"
       },
       "notes": "用户反馈灯泡图标可直接去掉；schema icon 属性保留只不渲染（2026-12-04）"
+    },
+    {
+      "id": "F-028",
+      "title": "代码块与跨块选区 / 剪贴板修复（Phase E）",
+      "phase": "P3",
+      "spec": "docs/specs/028-code-block-selection-clipboard.md",
+      "status": "in_progress",
+      "depends_on": [
+        "F-027"
+      ],
+      "acceptance": [
+        "AC-028-01",
+        "AC-028-02",
+        "AC-028-03",
+        "AC-028-04",
+        "AC-028-05"
+      ],
+      "notes": "用户反馈部分代码块 Enter/选中失效、跨块选区显示差且无法删除、剪切粘贴丢代码块内容；根因为 code_block 允许 mark 与缺少 deleteSelection（2026-12-04）"
+    },
+    {
+      "id": "F-029",
+      "title": "无名页面标题与回收站子页面处理（Phase E）",
+      "phase": "P3",
+      "spec": "docs/specs/029-untitled-title-and-trash-subtree.md",
+      "status": "in_progress",
+      "depends_on": [
+        "F-027"
+      ],
+      "acceptance": [
+        "AC-029-01",
+        "AC-029-02",
+        "AC-029-03",
+        "AC-029-04",
+        "AC-029-05",
+        "AC-029-06"
+      ],
+      "notes": "用户反馈「未命名页面」按字符串置灰生硬、删除父页面不询问子页面去向；另发现过期清理 tree.delete 会连带删除存活子页面（2026-12-04）"
     }
   ],
   "backlog": [
