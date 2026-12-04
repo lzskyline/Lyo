@@ -38,8 +38,10 @@ import {
 } from "../packages/editor/src/blockActions";
 import {
   blockHandleLeaveDelay,
+  blockHandlePosition,
   blockHandleTargetAtY,
   blockIndexAtY,
+  hoveredBlockHandlePosition,
   listItemHandlePosition,
 } from "../packages/editor/src/blockHandle";
 import {
@@ -1177,6 +1179,126 @@ async function hydrate() {
   await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
 }
 
+// AC-037-03 has browser geometry evidence in spec 037 §5.
+// AC-037-04 runs through just verify and check-specs.
+describe("F-037 gutter vertical alignment", () => {
+  const controlHeight = 28;
+  const glyph = (top: number) => ({
+    top,
+    bottom: top + 15,
+    left: 100,
+    right: 100,
+  });
+
+  it("AC-037-01 centers selection and hover icons on the text in shell coordinates", () => {
+    const view = mountView(paragraphs("正文"));
+    const shell = view.dom.parentElement as HTMLElement;
+    shell.classList.add("lyo-editor__shell");
+    vi.spyOn(shell, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 20, 600, 400),
+    );
+    const line = glyph(75);
+    const coords = vi.spyOn(view, "coordsAtPos").mockReturnValue(line);
+    const block = view.dom.firstElementChild as Element;
+    for (const hit of [
+      blockHandlePosition(view, 1),
+      hoveredBlockHandlePosition(view, 0, block),
+    ]) {
+      expect(hit?.height).toBe(15);
+      expect((hit?.top ?? Number.NaN) + 20 + controlHeight / 2).toBeCloseTo(
+        (line.top + line.bottom) / 2,
+      );
+    }
+    expect(coords.mock.calls).toEqual([[1], [1]]);
+  });
+
+  it("AC-037-01 uses the hovered paragraph inside a container and keeps the action target", () => {
+    const view = mountView(
+      editorSchema.nodes.doc.create(
+        null,
+        editorSchema.nodes.blockquote.create(
+          null,
+          paragraphs("第一段", "第二段").content,
+        ),
+      ),
+    );
+    const block = view.dom.firstElementChild as Element;
+    const second = 2 + view.state.doc.child(0).child(0).nodeSize;
+    vi.spyOn(view, "posAtCoords").mockReturnValue({
+      pos: second + 1,
+      inside: second - 1,
+    });
+    const coords = vi.spyOn(view, "coordsAtPos").mockReturnValue(glyph(86));
+    const hit = hoveredBlockHandlePosition(view, 0, block, {
+      left: 102,
+      top: 94,
+    });
+    expect(coords).toHaveBeenCalledWith(second);
+    expect(hit.pos).toBe(0);
+    expect(hit.top + controlHeight / 2).toBeCloseTo(93.5);
+  });
+
+  it("AC-037-02 top-aligns a divider and a code NodeView", async () => {
+    const mounted = mountLyoEditor({
+      docId: "f037-blocks",
+      initialSnapshot: parseMarkdown("---\n\n```\n甲\n乙\n```").toJSON(),
+    });
+    await hydrate();
+    const view = mounted.view();
+    const coords = vi.spyOn(view, "coordsAtPos");
+    expect(
+      view.state.doc.content.content.map((node) => node.type.name),
+    ).toEqual(["horizontal_rule", "code_block"]);
+    view.state.doc.forEach((node, pos) => {
+      const block = view.nodeDOM(pos) as Element;
+      const height = node.type.name === "code_block" ? 90 : 1;
+      vi.spyOn(block, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(100, 40, 420, height),
+      );
+      expect(hoveredBlockHandlePosition(view, pos, block)).toMatchObject({
+        pos,
+        top: 40,
+        height,
+      });
+    });
+    expect(coords).not.toHaveBeenCalled();
+  });
+
+  it("AC-037-02 uses the first line of a multiline paragraph and each list item", () => {
+    const { doc: docType, bullet_list, list_item } = editorSchema.nodes;
+    const prose = paragraphs("第一行 第二行", "第一项 续行", "第二项");
+    const view = mountView(
+      docType.create(null, [
+        prose.child(0),
+        bullet_list.create(null, [
+          list_item.create(null, prose.child(1)),
+          list_item.create(null, prose.child(2)),
+        ]),
+      ]),
+    );
+    const { doc } = view.state;
+    const first = doc.child(0).nodeSize + 1;
+    const second = first + doc.child(1).child(0).nodeSize;
+    const coords = vi.spyOn(view, "coordsAtPos").mockImplementation((pos) => {
+      if (pos === 1) return glyph(35);
+      if (pos === first + 2) return glyph(92);
+      if (pos === second + 2) return glyph(160);
+      throw new Error(`Unexpected line position: ${pos}`);
+    });
+    for (const pos of [0, first + 1, second + 1]) {
+      const paragraph = view.nodeDOM(pos) as Element;
+      vi.spyOn(paragraph, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(100, 20, 400, 78),
+      );
+    }
+    const block = view.dom.firstElementChild as Element;
+    expect(hoveredBlockHandlePosition(view, 0, block).top).toBe(28.5);
+    expect(listItemHandlePosition(view, first)?.top).toBe(85.5);
+    expect(listItemHandlePosition(view, second)?.top).toBe(153.5);
+    expect(coords.mock.calls).toEqual([[1], [first + 2], [second + 2]]);
+  });
+});
+
 describe("F-034 gutter motion and nested lists", () => {
   const {
     doc,
@@ -1221,8 +1343,9 @@ describe("F-034 gutter motion and nested lists", () => {
     act(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
 
   it("AC-034-01 AC-034-05 keeps one gutter mounted, positions before enabling token transitions and skips long jumps", async () => {
+    // Equal heights isolate motion from the F-037 alignment offset.
     vi.spyOn(EditorView.prototype, "coordsAtPos").mockImplementation(
-      (pos) => new DOMRect(100, pos === 1 ? 10 : 280, 0, 20),
+      (pos) => new DOMRect(100, pos === 1 ? 10 : 280, 0, 28),
     );
     const mounted = mountLyoEditor({
       docId: "f034-motion",
@@ -1297,7 +1420,7 @@ describe("F-034 gutter motion and nested lists", () => {
       );
     });
     vi.spyOn(view, "coordsAtPos").mockImplementation(
-      (pos) => new DOMRect(100, Math.floor((pos - 1) / 3) * 45 - scroll, 0, 20),
+      (pos) => new DOMRect(100, Math.floor((pos - 1) / 3) * 45 - scroll, 0, 28),
     );
     act(() => select(view, 1));
     const gutter = gutterOf(mounted.host);
@@ -1363,6 +1486,7 @@ describe("F-034 gutter motion and nested lists", () => {
     }
     const hit = (y: number) =>
       blockHandleTargetAtY(view, [0, topList], new DOMRect(), y);
+    vi.spyOn(view, "coordsAtPos").mockReturnValue(new DOMRect(141, 76, 0, 28));
     expect(hit(14)).toEqual({ topIndex: 0, itemPos: undefined });
     expect(hit(50)).toEqual({ topIndex: 1, itemPos: parent });
     expect(hit(80)).toEqual({ topIndex: 1, itemPos: child });

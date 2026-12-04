@@ -5,6 +5,7 @@ import { isBlockList } from "./blockActions";
 
 const gutterWidth = Number.parseFloat(tokens["size-gutter"]);
 const gutterGap = Number.parseFloat(tokens["space-2"]);
+const gutterHeight = Number.parseFloat(tokens["size-control"]);
 export const blockHandleLeaveDelay = 200;
 
 export type BlockHandleTarget = { topIndex: number; itemPos?: number };
@@ -17,6 +18,7 @@ export type BlockHandleHit = {
 };
 
 type BlockRect = Pick<DOMRect, "top" | "bottom">;
+type AnchorRect = Pick<DOMRect, "top" | "bottom" | "left" | "right">;
 
 export function blockIndexAtY(
   count: number,
@@ -52,11 +54,12 @@ export function posAtCoords(
   }
 }
 
-export function firstLineRect(view: EditorView, pos: number): DOMRect | null {
+export function firstLineRect(
+  view: EditorView,
+  pos: number,
+): AnchorRect | null {
   try {
-    const coords = view.coordsAtPos(pos);
-    if (!coords) return null;
-    return coords as DOMRect;
+    return view.coordsAtPos(pos) ?? null;
   } catch {
     return null;
   }
@@ -67,33 +70,61 @@ export function blockHandlePosition(
   pos: number,
 ): BlockHandleHit | null {
   const rect = firstLineRect(view, pos);
-  return rect && gutterPosition(view, pos, rect);
+  if (!rect) return null;
+  const kind = view.state.doc.resolve(pos).parent.isTextblock
+    ? "line"
+    : "block";
+  return gutterPosition(view, pos, rect, kind);
 }
 
 export function hoveredBlockHandlePosition(
   view: EditorView,
   pos: number,
   block: Element,
+  pointer?: { left: number; top: number },
 ): BlockHandleHit {
   const node = view.state.doc.nodeAt(pos);
   let textStart: number | undefined;
-  if (node && !node.isAtom && !view.props.nodeViews?.[node.type.name]) {
+  // The pointer can pick a paragraph inside a container. Keep the container
+  // position as the action target.
+  if (node && !node.isAtom && !node.isTextblock && pointer) {
+    const hit = posAtCoords(view, pointer.left, pointer.top);
+    if (hit !== null && hit > pos && hit < pos + node.nodeSize) {
+      const at = view.state.doc.resolve(hit);
+      if (at.parent.isTextblock && !view.props.nodeViews?.[at.parent.type.name])
+        textStart = at.start();
+    }
+  }
+  if (
+    textStart === undefined &&
+    node &&
+    !node.isAtom &&
+    !view.props.nodeViews?.[node.type.name]
+  ) {
     if (node.isTextblock) textStart = pos + 1;
     else
       node.descendants((child, offset) => {
-        if (textStart !== undefined) return false;
+        if (
+          textStart !== undefined ||
+          child.isAtom ||
+          view.props.nodeViews?.[child.type.name]
+        )
+          return false;
         if (child.isTextblock) textStart = pos + offset + 2;
         return !child.isTextblock;
       });
   }
   const line = textStart === undefined ? null : firstLineRect(view, textStart);
-  return gutterPosition(view, pos, line ?? block.getBoundingClientRect());
+  return line
+    ? gutterPosition(view, pos, line, "line")
+    : gutterPosition(view, pos, block.getBoundingClientRect(), "block");
 }
 
 function gutterPosition(
   view: EditorView,
   pos: number,
-  rect: DOMRect,
+  rect: AnchorRect,
+  kind: "line" | "block",
   leadingEdge?: number,
 ): BlockHandleHit {
   const shell = view.dom.closest<HTMLElement>(".lyo-editor__shell");
@@ -103,8 +134,12 @@ function gutterPosition(
     (leadingEdge === undefined
       ? blockHandleLeft(editor?.getBoundingClientRect() ?? shellRect ?? rect)
       : leadingEdge - gutterWidth - gutterGap) - (shellRect?.left ?? 0);
-  const top = rect.top - (shellRect?.top ?? 0);
-  return { pos, top, left, height: Math.max(1, rect.bottom - rect.top) };
+  // ProseMirror can return four coordinates instead of a DOMRect with height.
+  const height = rect.bottom - rect.top;
+  const offset =
+    kind === "line" && height > 0 ? (height - gutterHeight) / 2 : 0;
+  const top = rect.top + offset - (shellRect?.top ?? 0);
+  return { pos, top, left, height: Math.max(1, height) };
 }
 
 function listItemAtY(
@@ -178,15 +213,24 @@ export function listItemHandlePosition(
   const rect = dom.getBoundingClientRect();
   const first = item.firstChild;
   const firstBlock = view.nodeDOM(pos + 1);
-  const line =
-    first?.isTextblock && firstBlock instanceof Element
-      ? firstBlock.getBoundingClientRect()
-      : rect;
+  const hasText =
+    first?.isTextblock &&
+    !view.props.nodeViews?.[first.type.name] &&
+    firstBlock instanceof Element;
+  const line = hasText ? firstLineRect(view, pos + 2) : null;
   const leadingEdge =
     item.type.name === "task_item"
       ? rect.left
       : (dom.parentElement?.getBoundingClientRect().left ?? rect.left);
-  return gutterPosition(view, pos, line, leadingEdge);
+  return line
+    ? gutterPosition(view, pos, line, "line", leadingEdge)
+    : gutterPosition(
+        view,
+        pos,
+        hasText ? firstBlock.getBoundingClientRect() : rect,
+        "block",
+        leadingEdge,
+      );
 }
 
 export function blockHandleTargetAtDOM(

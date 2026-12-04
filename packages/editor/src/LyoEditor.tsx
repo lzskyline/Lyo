@@ -2570,7 +2570,12 @@ export function LyoEditor({
           ? null
           : listItemHandlePosition(view, target.itemPos);
       if (!item) target.itemPos = undefined;
-      const hit = item ?? hoveredBlockHandlePosition(view, offset, block);
+      const hit =
+        item ??
+        hoveredBlockHandlePosition(view, offset, block, {
+          left: clientX,
+          top: clientY,
+        });
       hoveredBlock.current = target;
       setHoverHandle((previous) =>
         previous?.pos === hit.pos &&

@@ -917,6 +917,31 @@
         "date": "2026-12-04"
       },
       "notes": "用户 2026-12-04 反馈三处细节缺陷并要求全面排查同类问题：Shift-Tab 不反缩进而是触发浏览器焦点遍历（键盘陷阱）；列表内用斜杠插入列表产生 list_item 套列表的错误结构；F-034 引导线未对齐父项序号且离子项标记太近。主控已定位三处根因并要求排查焦点逃逸、容器内插入结构、空事务派发、列表组合下引导线四类同类风险。"
+    },
+    {
+      "id": "F-037",
+      "title": "块手柄与浮层垂直对齐（行盒居中）",
+      "phase": "P3",
+      "spec": "docs/specs/037-handle-vertical-alignment.md",
+      "status": "done",
+      "depends_on": ["F-034", "F-032"],
+      "acceptance": [
+        "AC-037-01",
+        "AC-037-02",
+        "AC-037-03",
+        "AC-037-04"
+      ],
+      "evidence": {
+        "executor": "codex/icodeproxy/gpt-6.2-sol",
+        "commands": [
+          "just check",
+          "just verify",
+          "node scripts/harness/check-specs.mjs --verify-ac F-037"
+        ],
+        "summary": "gutterPosition 增加 kind: line|block 区分并从 token 读取 gutterHeight（--lyo-size-control 28px）；行矩形改为在返回盒上垂直居中（offset = (height − gutterHeight)/2），块矩形（原子块与 NodeView）保持顶对齐；listItemHandlePosition 由取首个块整体矩形改为取首行 firstLineRect，多行段落与多列表项不再落到段中间。hoveredBlockHandlePosition 新增 pointer 参数，指针命中容器内段落时用该段落定位但动作目标仍为外层容器。Playwright WebKit 27.2 实测 13 个文本场景 + 与 5 类原子块，+ 与 ⋮⋮ 图标中心相对文字首行中心偏差均为 0px；中文正文 coordsAtPos 返回 21px 盒，修正量 3.5px（单测以 15px 盒验证 6.5px 修正量）。主控另行实测 9 个空段落场景（顶层×2、列表项内、嵌套列表项、引用、提示框、折叠块、表格单元格、对照有字行）偏差全部 0px，证实 height>0 分支在真实文本块上始终命中、零高度分支仅为防御性回退。Pill/表格栏/斜杠菜单/引用菜单锚点间距均为 6px，自绘光标无回归。",
+        "date": "2026-12-04"
+      },
+      "notes": "用户 2026-12-04 反馈块手柄与实际行未垂直对齐（偏下约 6.5px）。根因：gutterPosition 用 rect.top 顶对齐，而 coordsAtPos 返回 15px 字形盒（非 25.5px 行盒），手柄按钮 28px 且图标在按钮内居中，导致图标中心比文字中心低 6.5px。需改为在行盒上垂直居中，并区分行矩形与块矩形（原子块/NodeView 保持顶对齐），同时修正 listItemHandlePosition 取整块矩形导致多行段落会落到段中间的问题。"
     }
   ],
   "backlog": [
