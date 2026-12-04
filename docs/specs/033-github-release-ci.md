@@ -141,3 +141,14 @@ GPT-6.2 Sol 已实施全部改动。它在最后一次全量复跑时因 iCodePr
     - `macos-latest` 上 brew 安装的工具版本；
     - CI 环境下的 B-8 计时抖动；
     - GitHub 仓库需允许 Actions 拥有写权限。
+
+### 6.1 首跑跟进（B-8）
+
+云端首跑在 `macos-latest` arm64 runner 的 `verify` job 失败。100 行 Excel 粘贴清洗实测 130.59 ms，超过 50 ms 的本地预算。其余 245 项 Vitest 通过，`just verify` 在执行 Rust 测试前退出。首跑也提示 `pnpm/action-setup@v4` 使用的 Node 20 已弃用。 [GitHub Actions 首跑 #47318309485](https://github.com/lzskyline/Lyo/actions/runs/47318309485)
+
+TypeScript 和 Rust 的全部 9 条性能预算断言统一乘以 `LYO_PERF_BUDGET_SCALE`。默认系数为 1，设置值必须是大于或等于 1 的有限数，非法值直接报错。`verify` job 设为 4 倍，Excel 粘贴预算为 200 ms，覆盖首跑实测 130.59 ms。两个使用 pnpm 的 job 都升级至 `pnpm/action-setup@v6`，由 Node 24 运行，pnpm 版本仍从 `package.json` 读取。 [官方发布记录](https://github.com/pnpm/action-setup/releases/tag/v6.1.1) · [Action 定义](https://github.com/pnpm/action-setup/blob/v6/action.yml)
+
+- `actionlint -shellcheck shellcheck` 零告警，`just check` 和 `node scripts/harness/check-specs.mjs --verify-ac F-033` 通过。日志为 `/tmp/lyo-b8-actionlint.log`、`/tmp/lyo-b8-check.log` 和 `/tmp/lyo-b8-spec-check.log`。
+- 默认系数的 `just verify` 和 `LYO_PERF_BUDGET_SCALE=4 CI=true just verify` 均通过，各运行 259 项 Vitest、81 项 Rust 测试、5 项同步 Fuzz、10 项 harness 检查和 Vite 构建。日志为 `/tmp/lyo-b8-verify-default.log` 和 `/tmp/lyo-b8-verify-ci.log`。
+- 设置系数为 `0.01` 后，Excel 粘贴和万页搜索的定向测试均按预期报配置错误。TypeScript 单元测试还验证系数 4 将 50 ms 的预算扩大至 200 ms。日志为 `/tmp/lyo-b8-invalid-ts.log` 和 `/tmp/lyo-b8-invalid-rust.log`。
+- 修复后的 GitHub Actions 实际运行待推送后核验。

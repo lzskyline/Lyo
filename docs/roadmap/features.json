@@ -833,7 +833,7 @@
           "just release mac && codesign --verify --deep dist/mac/Lyo.app",
           "node scripts/harness/check-specs.mjs --verify-ac F-033"
         ],
-        "summary": "新增 .github/workflows/release.yml：verify → mac arm64 app 与 mac/linux 同步服务端构建 → publish；v* tag 校验版本后发正式 Release，main 推送重建滚动预发布 main-latest，附 SHA256SUMS。release-mac.mjs 版本号来自 tauri.conf.json；doctor 在 CI=true 时只跳过 hooks 检查。actionlint 零告警，mock gh 六场景通过；GPT 因额度中断后由主控复跑 CI 模式 just verify 通过。云端首跑待推送后核验。",
+        "summary": "新增 .github/workflows/release.yml：verify → mac arm64 app 与 mac/linux 同步服务端构建 → publish；v* tag 校验版本后发正式 Release，main 推送重建滚动预发布 main-latest，附 SHA256SUMS。release-mac.mjs 版本号来自 tauri.conf.json；doctor 在 CI=true 时只跳过 hooks 检查。actionlint 零告警，mock gh 六场景通过；GPT 因额度中断后由主控复跑 CI 模式 just verify 通过。云端首跑因 B-8 计时预算（130ms > 50ms）失败，跟进引入 LYO_PERF_BUDGET_SCALE（默认 1，CI 为 4）覆盖 9 条 TS/Rust 墙钟预算断言，并升级 pnpm/action-setup@v6。",
         "date": "2026-12-04"
       },
       "notes": "用户要求推送到 GitHub 后云端自动编译 Release：main 推送更新滚动预发布 main-latest，v* tag 发布正式版；mac arm64 app + mac/linux 同步服务端（2026-12-04）"
@@ -847,8 +847,8 @@
     },
     {
       "id": "B-8",
-      "title": "性能测试默认并发下间歇超限（100 行 Excel 粘贴、万页搜索 p95），AC-022-05 测试输出 Cannot find the loroNode 警告",
-      "area": "tests/tables-clipboard.test.ts, crates/lyo-core/tests/f004_ac.rs, tests/editor.test.ts"
+      "title": "AC-022-05 测试输出 Cannot find the loroNode 警告（性能计时超限部分已于 2026-12-04 由 LYO_PERF_BUDGET_SCALE 解决，CI 设 4）",
+      "area": "tests/editor.test.ts"
     },
     {
       "id": "B-9",

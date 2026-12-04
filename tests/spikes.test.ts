@@ -16,6 +16,7 @@ import {
   verifyLocalUndoIsolation,
   verifyUnknownNodeRoundTrip,
 } from "../packages/editor/src/index";
+import { perfBudget } from "./perf-budget";
 
 // AC-002-01: Loro/ProseMirror convergence, undo isolation, unknown nodes, IME, and p95.
 describe("F-002 spike ① (AC-002-01)", () => {
@@ -55,7 +56,7 @@ describe("F-002 spike ① (AC-002-01)", () => {
   it("keeps the 15 KB key transaction p95 within the spike budget", () => {
     const p95 = measureKeyTransactionP95(100);
     console.info(`metric editor_key_p95_ms=${p95.toFixed(3)}`);
-    expect(p95).toBeLessThan(8);
+    expect(p95).toBeLessThan(perfBudget(8));
   });
 });
 
@@ -179,8 +180,8 @@ describe("F-002 spike ② (AC-002-02)", () => {
     console.info(
       `metric plantuml_cold_ms=${cold.elapsedMs.toFixed(3)} plantuml_warm_ms=${warm.elapsedMs.toFixed(3)}`,
     );
-    expect(cold.elapsedMs).toBeLessThanOrEqual(3_000);
-    expect(warm.elapsedMs).toBeLessThanOrEqual(300);
+    expect(cold.elapsedMs).toBeLessThanOrEqual(perfBudget(3_000));
+    expect(warm.elapsedMs).toBeLessThanOrEqual(perfBudget(300));
   });
 
   it("keeps the PlantUML sandbox CSP free of unsafe-eval", () => {

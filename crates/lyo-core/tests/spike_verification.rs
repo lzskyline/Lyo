@@ -1,11 +1,15 @@
+mod support;
+
 use lyo_core::export::{
     export_pdf_with_tables, PdfDocumentData, PdfSection, PdfTable, PdfTableCell, PdfTableRow,
 };
 use lyo_core::search::{CjkSearchIndex, TokenizerMode};
+use support::perf_budget;
 
 #[test]
 // AC-002-03: JSON-backed Typst export, injection safety, valid PDF, and timing.
 fn ac_002_03_typst_json_pdf_export_is_safe_and_fast() {
+    let budget_ms = perf_budget(1_500.0);
     let data = PdfDocumentData {
         title: "中文导出验证".to_owned(),
         subtitle: "#panic(\"inject\") = fake #let x = 1 *bold*".to_owned(),
@@ -59,7 +63,11 @@ fn ac_002_03_typst_json_pdf_export_is_safe_and_fast() {
             .pdf
             .windows(15)
             .any(|window| window == b"/Type /Outlines"));
-        assert!(report.elapsed_ms <= 1_500.0);
+        assert!(
+            report.elapsed_ms <= budget_ms,
+            "Typst compile {:.3} ms exceeds {budget_ms:.3} ms",
+            report.elapsed_ms
+        );
         println!(
             "metric typst_compile_ms={:.3} pdf_bytes={}",
             report.elapsed_ms,
@@ -71,6 +79,7 @@ fn ac_002_03_typst_json_pdf_export_is_safe_and_fast() {
 #[test]
 // AC-002-04: bundled SQLite FTS5 fallback, CJK recall, original snippets, and p95.
 fn ac_002_04_cjk_search_fallback_has_full_short_query_recall() {
+    let budget_ms = perf_budget(30.0);
     let setup = CjkSearchIndex::in_memory();
     assert!(setup.is_ok());
     let Ok(mut index) = setup else {
@@ -145,5 +154,8 @@ fn ac_002_04_cjk_search_fallback_has_full_short_query_recall() {
         samples.len(),
         p95
     );
-    assert!(p95 <= 30.0, "FTS5 fallback p95 was {p95:.3} ms");
+    assert!(
+        p95 <= budget_ms,
+        "FTS5 fallback p95 {p95:.3} ms exceeds {budget_ms:.3} ms"
+    );
 }

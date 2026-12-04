@@ -28,6 +28,7 @@ import {
   toggleHeaderColumn,
   toggleHeaderRow,
 } from "../packages/editor/src/tables";
+import { perfBudget } from "./perf-budget";
 
 function stateWithTable(rows = 3, cols = 3): EditorState {
   const state = EditorState.create({ schema: editorSchema });
@@ -171,6 +172,7 @@ describe("F-006 AC-006-02 clipboard", () => {
   });
 
   it("cleans a 100-row Excel paste within the performance budget", () => {
+    const budgetMs = perfBudget(50);
     const rows = Array.from(
       { length: 100 },
       (_, index) => `<tr><td class="xl65">${index}</td><td>value</td></tr>`,
@@ -178,7 +180,7 @@ describe("F-006 AC-006-02 clipboard", () => {
     const html = `<style>.xl65{background: #FFF2CC; color: #C00000; mso-number-format: General}</style><table>${rows}</table>`;
     const started = performance.now();
     const result = normalizeClipboardHtml(html, editorSchema);
-    expect(performance.now() - started).toBeLessThan(50);
+    expect(performance.now() - started).toBeLessThan(budgetMs);
     expect(() => result.doc.check()).not.toThrow();
   });
 });

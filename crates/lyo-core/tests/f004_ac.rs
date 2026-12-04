@@ -1,5 +1,7 @@
 #![allow(clippy::expect_used, clippy::indexing_slicing, unused_mut)]
 
+mod support;
+
 use loro::{ExportMode, LoroDoc};
 use lyo_core::blobs::BlobMeta;
 use lyo_core::projection::{BacklinkEntry, DocChunk, LinkEntry, OutlineItem};
@@ -8,6 +10,19 @@ use lyo_core::{CoreError, VaultStorage};
 use rusqlite::Connection;
 use std::fs;
 use std::time::Instant;
+use support::perf_budget;
+
+#[test]
+fn validates_performance_budget_scale() {
+    use support::parse_perf_budget_scale;
+
+    assert_eq!(parse_perf_budget_scale("1"), Some(1.0));
+    assert_eq!(parse_perf_budget_scale("4"), Some(4.0));
+    assert_eq!(parse_perf_budget_scale(" 1.5e0 "), Some(1.5));
+    for value in ["", "0.01", "-1", "NaN", "Infinity", "1e999", "0x4", "4x"] {
+        assert_eq!(parse_perf_budget_scale(value), None, "{value:?}");
+    }
+}
 
 fn page_with_text(storage: &VaultStorage, title: &str, text: &str) -> String {
     let doc_id = storage.create_page(None, title).expect("page");
@@ -53,6 +68,7 @@ fn ac_004_01_search_short_long_rank_and_soft_delete() {
 #[test]
 // AC-004-01
 fn ac_004_01_search_10k_pages_p95_under_budget() {
+    let budget_ms = perf_budget(30.0);
     let path = std::env::temp_dir().join(format!("lyo-f004-search-{}.sqlite", std::process::id()));
     let _ = fs::remove_file(&path);
     let storage = VaultStorage::open(&path).expect("vault");
@@ -96,7 +112,10 @@ fn ac_004_01_search_10k_pages_p95_under_budget() {
     let p95_index = (samples.len() * 95).div_ceil(100).saturating_sub(1);
     let p95 = samples.get(p95_index).copied().unwrap_or(f64::INFINITY);
     eprintln!("metric search_10k_p95_ms={p95:.3}");
-    assert!(p95 <= 30.0, "10k search p95 {p95:.3} ms exceeds 30 ms");
+    assert!(
+        p95 <= budget_ms,
+        "10k search p95 {p95:.3} ms exceeds {budget_ms:.3} ms"
+    );
     let _ = fs::remove_file(path);
 }
 
@@ -143,6 +162,7 @@ fn ac_004_03_chunks_hash_and_incremental_identity() {
 #[test]
 // AC-004-04
 fn ac_004_04_cas_integrity_upload_and_svg_lru() {
+    let budget_ms = perf_budget(5.0);
     let storage = VaultStorage::open_in_memory().expect("vault");
     let root = std::env::temp_dir().join(format!("lyo-f004-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
@@ -185,7 +205,10 @@ fn ac_004_04_cas_integrity_upload_and_svg_lru() {
     );
     let hit_ms = started.elapsed().as_secs_f64() * 1000.0;
     eprintln!("metric svg_cache_hit_ms={hit_ms:.3}");
-    assert!(hit_ms <= 5.0, "SVG cache hit {hit_ms:.3} ms exceeds 5 ms");
+    assert!(
+        hit_ms <= budget_ms,
+        "SVG cache hit {hit_ms:.3} ms exceeds {budget_ms:.3} ms"
+    );
     assert_eq!(storage.prune_diagram_cache(0).expect("prune"), 1);
     assert!(storage.get_diagram_svg("k1").expect("miss").is_none());
     let _ = fs::remove_dir_all(root);

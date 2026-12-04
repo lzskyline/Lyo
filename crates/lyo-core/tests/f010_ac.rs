@@ -1,5 +1,7 @@
 #![allow(clippy::expect_used)]
 
+mod support;
+
 use loro::LoroDoc;
 use lyo_core::projection::{extract_document_ast, DocumentNode};
 use lyo_core::{CoreError, VaultStorage};
@@ -7,6 +9,7 @@ use serde_json::{json, Value};
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use support::perf_budget;
 use zip::write::SimpleFileOptions;
 
 struct Workspace(PathBuf);
@@ -589,6 +592,7 @@ fn html_and_path_identities_survive_repeat_imports_without_network_access() {
 #[test]
 // AC-010-03
 fn imports_one_hundred_synthetic_pages_within_the_spec_budget() {
+    let budget_secs = perf_budget(1.0);
     let workspace = Workspace::new();
     let source = workspace.path("source.json");
     let vault = VaultStorage::open(&workspace.path("vault.db")).expect("vault");
@@ -612,7 +616,7 @@ fn imports_one_hundred_synthetic_pages_within_the_spec_budget() {
     );
     assert_eq!(report.imported_pages, 100);
     assert!(
-        elapsed < std::time::Duration::from_secs(1),
-        "import took {elapsed:?}"
+        elapsed.as_secs_f64() < budget_secs,
+        "import took {elapsed:?}, expected under {budget_secs:.3} s"
     );
 }
