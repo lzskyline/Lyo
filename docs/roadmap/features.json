@@ -993,6 +993,129 @@
         "date": "2026-12-04"
       },
       "notes": "用户 2026-12-04 要求巡检不美观/不高级与性能问题并直接修改（显式覆盖主控不写功能代码的红线）。本批次曾删除侧栏叶子页 4px 对齐圆点，just verify 失败后恢复：spec 019 明确要求该圆点且 tests/ui-foundation.test.ts 断言其 CSS。未做：嵌套列表项块手柄 x 与顶层差 13px（视觉跟随层级，判定可接受）；redraw((v)=>v+1) 每次 doc/selection 变更仍重渲染整个编辑器组件（React 渲染约 2.1ms/字符）；preview 的 InMemoryHostBridge 保存后 4 次全量 replica import（仅 preview，真实应用为 IPC）。"
+    },
+    {
+      "id": "F-040",
+      "title": "生命周期接线闭环（首次编辑可撤销 / 自动版本保留 / 回收站到期清理）",
+      "phase": "P3",
+      "spec": "docs/specs/040-lifecycle-closure.md",
+      "status": "done",
+      "depends_on": ["F-039", "F-003", "F-024"],
+      "acceptance": [
+        "AC-040-01",
+        "AC-040-02",
+        "AC-040-03",
+        "AC-040-04"
+      ],
+      "evidence": {
+        "executor": "codex/icodeproxy/gpt-6.2-sol",
+        "commands": [
+          "just check",
+          "just verify",
+          "node scripts/harness/check-specs.mjs --verify-ac F-040"
+        ],
+        "summary": "撤销：dispatchTransaction 在首个本地 docChanged 事务应用前，若 session.doc 的 ROOT_DOC_KEY 映射为空则先用当前空 PM 状态调用 updateLoroToPmState 完成独立根初始化（sys:init 留在撤销栈外），首个用户编辑因此成为普通本地历史；新增 tests/editor.test.ts 三场景（无快照/空快照/已有快照）覆盖多段撤销、重做与远端导入不可撤销。自动版本：storage 新增 save_document_update（事务内按 AUTO_REVISION_MIN_INTERVAL_MS=60min 创建 reason=auto 版本）与 prune_revisions Tauri 命令 + 桥方法 + InMemory 实现，list_revisions 与 UI 限制 200 条，历史面板显示自动/手动/恢复前来源并更新空态文案。回收站：启动 effect 与打开回收站时各调用一次 purgeExpiredTrash(30)，失败只上报不阻断。主控审查补丁：save_document_update/maybe_create_auto_revision_tx 返回是否创建自动版本，Tauri 仅在创建后 prune，prune 查询收窄为 rev_id/reason/created_at（不再读 snapshot BLOB）；补强 AC-040-02 用例（原第三次保存复用同一 update 导致 changed=false，跨间隔产生实际未被验证）。实测：新建页 A/B/C 连按 4 次 ⌘Z 由 AB/A/A/A 变为 AB/A/空/空；空页空闲后首编辑可撤销；新建页 undo×2+redo×2 得 A/空/A/AB；启动 shell 73-81ms、FCP 92-104ms（未回归）。",
+        "date": "2026-12-05"
+      },
+      "notes": "2026-12-05 审计发现三处闭环缺口：空文档首次编辑永久不可撤销（UndoManager mergeInterval 0 + 空档 hydration，现有测试只覆盖非空快照）；prune_revisions 无命令/无调用方、auto 版本无生产者，但历史面板文案声称会自动生成；purge_expired_trash 已注册命令与桥方法却无 UI 调用，30 天保留期形同虚设。实现由 GPT-6.2 Sol 委派完成，主控审查 diff 后补了两处性能/测试补丁并复跑全量门禁（325 Vitest / 82 Rust / 5 fuzz）。preview 的 InMemoryHostBridge 不产生自动版本，历史面板在 preview 恒为空（自动版本与 prune 由 Rust 单测覆盖）。"
+    },
+    {
+      "id": "F-041",
+      "title": "自动同步（保存后推送 / 定时双向 / 启动拉取）",
+      "phase": "P3",
+      "spec": "docs/specs/041-auto-sync.md",
+      "status": "todo",
+      "depends_on": ["F-040", "F-007", "F-013"],
+      "acceptance": [
+        "AC-041-01",
+        "AC-041-02",
+        "AC-041-03",
+        "AC-041-04"
+      ],
+      "evidence": null,
+      "notes": "当前只有同步对话框的手动「立即双向同步」（packages/ui/src/index.tsx:960-973 runSync，唯一调用点 :2639），全仓无定时器或后台任务，不点按钮就永远不同步。"
+    },
+    {
+      "id": "F-042",
+      "title": "保存路径与页树加载性能",
+      "phase": "P3",
+      "spec": "docs/specs/042-save-and-tree-perf.md",
+      "status": "todo",
+      "depends_on": ["F-040", "F-007", "F-003"],
+      "acceptance": [
+        "AC-042-01",
+        "AC-042-02",
+        "AC-042-03",
+        "AC-042-04"
+      ],
+      "evidence": null,
+      "notes": "每次保存都全量 extract_outline（load_loro + get_deep_value）、无条件 remember/refreshContext/getVaultStatus、持锁重写 60–100KB first-paint 缓存；list_recent/list_trash 走全量 list_tree + 逐页 page_entry；links 缺 dst 索引、chunks 缺 doc_id 索引。"
+    },
+    {
+      "id": "F-043",
+      "title": "编辑器渲染与交互性能",
+      "phase": "P3",
+      "spec": "docs/specs/043-editor-render-perf.md",
+      "status": "todo",
+      "depends_on": ["F-039", "F-032", "F-034"],
+      "acceptance": [
+        "AC-043-01",
+        "AC-043-02",
+        "AC-043-03",
+        "AC-043-04"
+      ],
+      "evidence": null,
+      "notes": "浮层 useLayoutEffect 无依赖数组（每次渲染 5 次 querySelector + 强制布局 + 重建 ResizeObserver/监听）；块手柄 effect 依赖 composing/trigger/menu（每个中文词重建 2 次 + 下次 hover 全量 doc.forEach）；标题 onChange 每键重渲整个 workspace 且 Editor 未 memo；heading IntersectionObserver 依赖 editorOutline；floating 写后读、codeCaret 每帧 ~5 次布局读。基线：输入 9.6–10.0 ms/字符。"
+    },
+    {
+      "id": "F-044",
+      "title": "体验与构建打磨（块菜单 a11y / 同步播报 / 骨架屏 / 产物体积）",
+      "phase": "P3",
+      "spec": "docs/specs/044-polish-a11y-build.md",
+      "status": "todo",
+      "depends_on": ["F-041", "F-032", "F-019"],
+      "acceptance": [
+        "AC-044-01",
+        "AC-044-02",
+        "AC-044-03",
+        "AC-044-04",
+        "AC-044-05"
+      ],
+      "evidence": null,
+      "notes": "块菜单容器持焦点 + 全部 tabIndex=-1 + aria-current 高亮、无 aria-activedescendant（斜杠菜单做法正确）；同步胶囊无 live region；加载态只有一行文字无骨架屏；PlantUML sandbox minify:false 单文件 8.8MB（占 dist 26MB 的 60%）。"
+    },
+    {
+      "id": "F-045",
+      "title": "KaTeX 公式渲染（行内与块级，离线）",
+      "phase": "P3",
+      "spec": "docs/specs/045-katex-math.md",
+      "status": "todo",
+      "depends_on": ["F-005", "F-022", "F-019"],
+      "acceptance": [
+        "AC-045-01",
+        "AC-045-02",
+        "AC-045-03",
+        "AC-045-04"
+      ],
+      "evidence": null,
+      "notes": "PRD 要求 KaTeX 本地离线公式，但 schema.ts:376-380/491 的 toDOM 只输出 source，全仓无 katex 依赖（dist 里的 katex chunk 来自 mermaid 传递依赖），运行时显示原始 LaTeX。新增核心依赖需同时写 ADR。"
+    },
+    {
+      "id": "F-046",
+      "title": "块级排版能力（图片宽度/对齐/图注、表格列宽拖拽、图表缩放）",
+      "phase": "P3",
+      "spec": "docs/specs/046-block-layout-controls.md",
+      "status": "todo",
+      "depends_on": ["F-035", "F-023", "F-022", "F-005"],
+      "acceptance": [
+        "AC-046-01",
+        "AC-046-02",
+        "AC-046-03",
+        "AC-046-04",
+        "AC-046-05"
+      ],
+      "evidence": null,
+      "notes": "图片只有 src/alt（imageView.ts:118-125,205-209；doc-schema 缺 align/caption）；表格 colwidth 恒 null 且未启用 columnResizing；图表只有 source/split/preview 无缩放平移。"
     }
 
   ],
@@ -1019,6 +1142,46 @@
       "status": "resolved",
       "resolved_by": "F-035",
       "resolution": "fonts.code 改为 JetBrains Mono, SFMono-Regular, Menlo, Consolas, monospace；wolai REA 确认 SFMono-Regular（PostScript 名）可被 WebKit 命中，Menlo 为 macOS 预装字体族，无需打包字体。"
+    },
+    {
+      "id": "B-11",
+      "title": "凭据入钥匙串：设备 token 与 Koofr 密码明文存 sync-config.json（apps/lyo-app/src-tauri/src/lib.rs:48,436,465,155），全仓无 keychain/keyring/stronghold",
+      "area": "apps/lyo-app/src-tauri/src/lib.rs"
+    },
+    {
+      "id": "B-12",
+      "title": "页树拖拽排序：packages/ui/src 无 draggable/onDrop，只能走「移动到…」；后端 storage.rs:543 move_page(doc_id,parent_id,index) 已支持",
+      "area": "packages/ui/src/index.tsx"
+    },
+    {
+      "id": "B-13",
+      "title": "恢复演练结果未进客户端健康页：VaultStatus 无 drill 字段，演练只在 scripts/verify-recovery.mjs / just verify-recovery / deploy/README.md",
+      "area": "crates/lyo-core/src/storage.rs (VaultStatus) + packages/ui/src/index.tsx"
+    },
+    {
+      "id": "B-14",
+      "title": "图片 WebP 压缩（PRD 提及，仓库无实现）",
+      "area": "packages/editor/src/imageView.ts"
+    },
+    {
+      "id": "B-15",
+      "title": "提示框 icon 未渲染且不可设（calloutView.ts:8-30、schema.ts:113、doc-schema/schema.json:22-25）",
+      "area": "packages/editor/src/calloutView.ts"
+    },
+    {
+      "id": "B-16",
+      "title": "导入导出路径需手打，无原生文件/目录选择器（未引入 tauri-plugin-dialog）",
+      "area": "packages/ui/src/index.tsx"
+    },
+    {
+      "id": "B-17",
+      "title": "check-specs --verify-ac 加固：当前是对测试语料的子串匹配（scripts/harness/check-specs.mjs:41），分不清注释与真测试；11 个 AC 靠注释通过、7 个 AC 自指（\"just verify 通过\"）",
+      "area": "scripts/harness/check-specs.mjs"
+    },
+    {
+      "id": "B-18",
+      "title": "证据与门禁补齐：specs 引用的 68 个 /tmp/lyo-* 证据路径已有 23 个不存在（spec 030/031/032 全灭）；冷启动/15KB 文档切换/输入 Event Timing P95/同步 ≤1s/Koofr ≤2min 无门禁；安装包 ≤40MB 未打包未度量（tauri.conf.json bundle.active=false）",
+      "area": "docs/specs/** + tests/perf-budget.ts + apps/lyo-app/src-tauri/tauri.conf.json"
     }
   ]
 }

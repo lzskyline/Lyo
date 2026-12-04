@@ -37,6 +37,7 @@ export const commands = {
 	extractOutline: (docId: string, options?: InvokeOptions) => __TAURI_INVOKE<OutlineItem[]>("extract_outline", { docId }, options),
 	listRevisions: (docId: string, options?: InvokeOptions) => __TAURI_INVOKE<Revision[]>("list_revisions", { docId }, options),
 	createRevision: (docId: string, reason: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("create_revision", { docId, reason }, options),
+	pruneRevisions: (docId: string, options?: InvokeOptions) => __TAURI_INVOKE<number>("prune_revisions", { docId }, options),
 	restoreRevision: (docId: string, revId: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("restore_revision", { docId, revId }, options),
 	diffRevision: (docId: string, revId: string, options?: InvokeOptions) => __TAURI_INVOKE<DiffBlock[]>("diff_revision", { docId, revId }, options),
 	createLocalSnapshot: (options?: InvokeOptions) => __TAURI_INVOKE<null>("create_local_snapshot", undefined, options),

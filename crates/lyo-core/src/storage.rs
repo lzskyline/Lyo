@@ -15,6 +15,7 @@ use ulid::Ulid;
 
 pub(crate) const CURRENT_DB_SCHEMA_VERSION: i64 = 4;
 const WORKSPACE_DOC_ID: &str = "workspace";
+const AUTO_REVISION_MIN_INTERVAL_MS: i64 = 60 * 60 * 1_000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrashPageMode {
     WithChildren,
@@ -906,21 +907,67 @@ impl VaultStorage {
         origin: &str,
         incoming_schema_version: u32,
     ) -> Result<()> {
-        let tx = self.conn.unchecked_transaction().map_err(map_sqlite)?;
-        self.apply_entry_tx(
-            &tx,
+        self.persist_document_update(
             batch_id,
-            &SyncEntry {
+            SyncEntry {
                 doc_id: doc_id.into(),
                 schema_version: incoming_schema_version,
                 update_bytes: update_bytes.to_vec(),
             },
             origin,
             now_ms(),
+            false,
+        )
+        .map(|_| ())
+    }
+
+    /// 保存本地更新，并在满足最小间隔时创建 `reason="auto"` 版本。
+    /// 返回是否创建了自动版本（调用方据此决定是否立即 prune）。
+    pub fn save_document_update(
+        &self,
+        doc_id: &str,
+        batch_id: &str,
+        update_bytes: &[u8],
+        origin: &str,
+        timestamp: i64,
+    ) -> Result<bool> {
+        self.persist_document_update(
+            batch_id,
+            SyncEntry {
+                doc_id: doc_id.into(),
+                schema_version: 1,
+                update_bytes: update_bytes.to_vec(),
+            },
+            origin,
+            timestamp,
+            true,
+        )
+    }
+
+    fn persist_document_update(
+        &self,
+        batch_id: &str,
+        entry: SyncEntry,
+        origin: &str,
+        timestamp: i64,
+        auto_revision: bool,
+    ) -> Result<bool> {
+        let tx = self.conn.unchecked_transaction().map_err(map_sqlite)?;
+        let changed = self.apply_entry_tx(
+            &tx,
+            batch_id,
+            &entry,
+            origin,
+            timestamp,
             true,
             &BulkDeletePolicy::default(),
         )?;
-        tx.commit().map_err(map_sqlite)
+        let mut created = false;
+        if auto_revision && changed && origin == "local" && entry.doc_id != WORKSPACE_DOC_ID {
+            created = self.maybe_create_auto_revision_tx(&tx, &entry.doc_id, timestamp)?;
+        }
+        tx.commit().map_err(map_sqlite)?;
+        Ok(created)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -933,7 +980,7 @@ impl VaultStorage {
         timestamp: i64,
         protect_deletes: bool,
         policy: &BulkDeletePolicy,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let doc_id = entry.doc_id.as_str();
         validate_id(doc_id)?;
         validate_id(batch_id)?;
@@ -969,7 +1016,7 @@ impl VaultStorage {
             )
             .map_err(map_sqlite)?
         {
-            return Ok(());
+            return Ok(false);
         }
 
         let current = LoroDoc::from_snapshot(&old_snapshot).map_err(map_loro)?;
@@ -1010,10 +1057,11 @@ impl VaultStorage {
             )
             .map_err(map_sqlite)?;
         }
-        if protect_deletes && workspace && current.oplog_vv() != before {
+        let changed = current.oplog_vv() != before;
+        if protect_deletes && workspace && changed {
             self.guard_page_deletions_tx(tx, &current, timestamp, policy)?;
         }
-        if protect_deletes && !workspace && current.oplog_vv() != before {
+        if protect_deletes && !workspace && changed {
             self.guard_document_deletion_tx(
                 tx,
                 doc_id,
@@ -1044,7 +1092,7 @@ impl VaultStorage {
         if local {
             enqueue_tx(tx, batch_id)?;
         }
-        if current.oplog_vv() != before {
+        if changed {
             if workspace {
                 self.repair_workspace_projection(tx, &current, timestamp)?;
             } else {
@@ -1063,7 +1111,7 @@ impl VaultStorage {
                 }
             }
         }
-        Ok(())
+        Ok(changed)
     }
 
     fn max_write_schema(&self) -> Result<u32> {
@@ -1296,6 +1344,30 @@ impl VaultStorage {
         Ok(revision)
     }
 
+    fn maybe_create_auto_revision_tx(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        doc_id: &str,
+        timestamp: i64,
+    ) -> Result<bool> {
+        let latest_auto = tx
+            .query_row(
+                "SELECT created_at FROM revisions WHERE doc_id=?1 AND reason='auto'
+                 ORDER BY created_at DESC LIMIT 1",
+                params![doc_id],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()
+            .map_err(map_sqlite)?;
+        if latest_auto.is_none_or(|created_at| {
+            timestamp.saturating_sub(created_at) >= AUTO_REVISION_MIN_INTERVAL_MS
+        }) {
+            self.create_revision_tx(tx, doc_id, "auto", timestamp)?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     fn create_revision_tx(
         &self,
         tx: &rusqlite::Transaction<'_>,
@@ -1339,7 +1411,7 @@ impl VaultStorage {
             .conn
             .prepare(
                 "SELECT rev_id,doc_id,reason,frontiers,snapshot,title,created_at
-                 FROM revisions WHERE doc_id=?1 ORDER BY created_at DESC, rev_id DESC",
+                 FROM revisions WHERE doc_id=?1 ORDER BY created_at DESC, rev_id DESC LIMIT 200",
             )
             .map_err(map_sqlite)?;
         let rows = stmt
@@ -1558,27 +1630,47 @@ impl VaultStorage {
     }
 
     pub fn prune_revisions(&self, doc_id: &str, now_ms: i64) -> Result<usize> {
-        let revisions = self.list_revisions(doc_id)?;
+        // 只读取判定所需的列：快照 BLOB 与 title/frontiers 在保存热路径上无需载入。
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT rev_id,reason,created_at
+                 FROM revisions WHERE doc_id=?1 ORDER BY created_at DESC, rev_id DESC",
+            )
+            .map_err(map_sqlite)?;
+        let rows = stmt
+            .query_map(params![doc_id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            })
+            .map_err(map_sqlite)?;
+        let mut revisions = Vec::new();
+        for row in rows {
+            revisions.push(row.map_err(map_sqlite)?);
+        }
         let mut hourly = HashSet::new();
         let mut daily = HashSet::new();
         let mut remove = Vec::new();
-        for revision in revisions {
-            if revision.reason == "manual" || revision.reason.starts_with("pre_") {
+        for (rev_id, reason, created_at) in revisions {
+            if reason == "manual" || reason.starts_with("pre_") {
                 continue;
             }
-            let age = now_ms.saturating_sub(revision.created_at);
+            let age = now_ms.saturating_sub(created_at);
             if age <= 48 * 3_600_000 {
-                let bucket = revision.created_at / 3_600_000;
+                let bucket = created_at / 3_600_000;
                 if !hourly.insert(bucket) {
-                    remove.push(revision.rev_id);
+                    remove.push(rev_id);
                 }
             } else if age <= 90 * 86_400_000 {
-                let bucket = revision.created_at / 86_400_000;
+                let bucket = created_at / 86_400_000;
                 if !daily.insert(bucket) {
-                    remove.push(revision.rev_id);
+                    remove.push(rev_id);
                 }
             } else {
-                remove.push(revision.rev_id);
+                remove.push(rev_id);
             }
         }
         let tx = self.conn.unchecked_transaction().map_err(map_sqlite)?;

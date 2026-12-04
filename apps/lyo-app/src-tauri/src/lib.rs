@@ -763,6 +763,13 @@ fn create_revision(
 
 #[tauri::command]
 #[specta]
+fn prune_revisions(state: State<'_, AppState>, doc_id: String) -> CommandResult<u32> {
+    let removed = state.with_vault(|vault| vault.prune_revisions(&doc_id, now_ms()))?;
+    u32::try_from(removed).map_err(|_| String::from("历史版本清理计数超出范围"))
+}
+
+#[tauri::command]
+#[specta]
 fn restore_revision(
     state: State<'_, AppState>,
     doc_id: String,
@@ -1292,7 +1299,18 @@ fn apply_document_update_bytes(
     let doc_id = header("x-doc-id")?;
     let batch_id = header("x-batch-id")?;
     let origin = header("x-origin")?;
-    state.with_vault(|vault| vault.apply_document_update(doc_id, batch_id, bytes, origin))
+    state.with_vault(|vault| {
+        if origin == "local" {
+            let created = vault.save_document_update(doc_id, batch_id, bytes, origin, now_ms())?;
+            // 只在真的产生自动版本后 prune，避免每次防抖保存都扫描版本表。
+            if created {
+                vault.prune_revisions(doc_id, now_ms())?;
+            }
+        } else {
+            vault.apply_document_update(doc_id, batch_id, bytes, origin)?;
+        }
+        Ok(())
+    })
 }
 
 pub fn typed_commands() -> Commands<tauri::Wry> {
@@ -1329,6 +1347,7 @@ pub fn typed_commands() -> Commands<tauri::Wry> {
             extract_outline,
             list_revisions,
             create_revision,
+            prune_revisions,
             restore_revision,
             diff_revision,
             create_local_snapshot,
@@ -1381,6 +1400,7 @@ pub fn typed_commands() -> Commands<tauri::Wry> {
                 extract_outline,
                 list_revisions,
                 create_revision,
+                prune_revisions,
                 restore_revision,
                 diff_revision,
                 create_local_snapshot,

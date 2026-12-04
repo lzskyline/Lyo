@@ -12,6 +12,7 @@ import {
 import {
   type LoroDocType,
   loroSyncPluginKey,
+  ROOT_DOC_KEY,
   redo,
   undo,
   updateLoroToPmState,
@@ -1711,6 +1712,17 @@ export function LyoEditor({
         const before =
           transaction.docChanged && !sync ? peerVersion() : undefined;
         const previous = view.state;
+        if (
+          transaction.docChanged &&
+          !sync &&
+          session.doc.getMap(ROOT_DOC_KEY).size === 0
+        ) {
+          // The binding commits root creation as sys:init. Seed the blank
+          // state separately so this edit is recorded as ordinary history.
+          const mapping = loroSyncPluginKey.getState(previous)?.mapping;
+          if (mapping)
+            updateLoroToPmState(session.doc as LoroDocType, mapping, previous);
+        }
         const { state: next, transactions } =
           previous.applyTransaction(transaction);
         for (const applied of transactions)

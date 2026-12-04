@@ -517,6 +517,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
     safely(
       (async () => {
         try {
+          await bridge.purgeExpiredTrash(30).catch(report);
           const first = await bridge.loadFirstPaintCache().catch(() => null);
           if (!current) return;
           setCache(first);
@@ -537,7 +538,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
     return () => {
       current = false;
     };
-  }, [bridge, openPage, refresh, safely]);
+  }, [bridge, openPage, refresh, report, safely]);
 
   useEffect(() => {
     const media =
@@ -872,7 +873,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
     await saves.current?.queue.flush();
     setSelectedRevision(null);
     setDiff([]);
-    setRevisions(await bridge.listRevisions(docId));
+    setRevisions((await bridge.listRevisions(docId)).slice(0, 200));
     setPanel("history");
   }
 
@@ -1485,6 +1486,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
               className="lyo-tree-row lyo-trash-button"
               onClick={(event) => {
                 event.currentTarget.focus();
+                safely(bridge.purgeExpiredTrash(30).then(refresh));
                 setPanel("trash");
               }}
             >
@@ -1963,7 +1965,9 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
                 confirm(async () => {
                   await saves.current?.queue.flush();
                   await bridge.createRevision(docId, "manual");
-                  setRevisions(await bridge.listRevisions(docId));
+                  setRevisions(
+                    (await bridge.listRevisions(docId)).slice(0, 200),
+                  );
                 })
               }
             >
@@ -2017,7 +2021,9 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
                       ? "恢复前"
                       : rev.reason === "manual"
                         ? "手动版本"
-                        : rev.reason}
+                        : rev.reason === "auto"
+                          ? "自动版本"
+                          : rev.reason}
                   </span>
                 </button>
               </li>
@@ -2041,7 +2047,9 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
           {!revisions.length && (
             <div className="lyo-overlay-empty">
               <Icon name="history" size={32} />
-              <p>尚无历史版本。编辑会自动生成版本，也可手动创建。</p>
+              <p>
+                尚无历史版本。保存后每小时最多生成一个自动版本，也可手动创建。
+              </p>
             </div>
           )}
           {error && (

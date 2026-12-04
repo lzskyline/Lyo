@@ -2,6 +2,13 @@
 
 > 仅滚动保留最近 20 条，更早记录留在 git 历史。
 
+- **2026-12-05** | 主控：MiniMax M4 | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-040
+  - 生命周期接线闭环（`F-040`）：撤销——`dispatchTransaction` 在首个本地 `docChanged` 事务应用前，若 `session.doc` 的 `ROOT_DOC_KEY` 映射为空，先用当前空 PM 状态调用 `updateLoroToPmState` 完成独立根初始化（`sys:init` 留在撤销栈外），首个用户编辑因此成为普通本地历史；自动版本——`storage` 新增 `save_document_update`（事务内按 `AUTO_REVISION_MIN_INTERVAL_MS = 60min` 创建 `reason="auto"` 版本）、`prune_revisions` Tauri 命令 + 桥方法 + `InMemoryHostBridge` 实现，`list_revisions` 与 UI 限制 200 条，历史面板显示自动 / 手动 / 恢复前来源并更新空态文案；回收站——启动 effect 与打开回收站时各调用一次 `purgeExpiredTrash(30)`，失败只上报不阻断。
+  - 主控审查 diff 后补两处：① `save_document_update` / `maybe_create_auto_revision_tx` 返回是否创建了自动版本，Tauri 保存命令只在创建后调用 `prune_revisions`（原实现每次防抖保存都扫描版本表并把每条 `snapshot` BLOB 读进内存，与 spec「产生 auto 版本后立即 prune」不符），`prune_revisions` 查询同时收窄为 `rev_id,reason,created_at`；② 补强 `ac_040_02_auto_revision_interval_and_prune_preserve_anchors`——原第三次保存复用同一 update（`changed=false`），「跨间隔产生」实际未被验证，现插入新内容后再保存并断言返回 `true` 且 auto 版本数为 2。另补 `AC-040-04` 在测试语料中的引用以满足 `check-specs`。
+  - 主控运行时实测（无头 Chrome + CDP）：新建页 `A`→2.5s→`B`→2.5s→`C` 连按 4 次 ⌘Z 由 `AB/A/A/A` 变为 `AB/A/空/空`；空页空闲后首编辑可撤销；新建页 undo×2 + redo×2 得 `A/空/A/AB`（重做位置正确）；已有内容页重开后首编辑仍可撤销；启动 shell 73–81ms、FCP 92–104ms（启动 purge 未拖慢首屏）。
+  - 门禁：`just check` 退出码 0，`just verify` 退出码 0（325 Vitest + 82 Rust + 5 fuzz + 10/10 harness + Vite build），`check-specs --verify-ac F-040` 输出 `check-specs: ok`。
+  - 下一步：按 A/B/C 排期委派 `F-041` 自动同步（当前 `ready`：`F-041` / `F-042` / `F-043` / `F-045` / `F-046`，`F-044` 待 `F-041` 完成）；preview 的 `InMemoryHostBridge` 不产生自动版本，历史面板在 preview 恒为空（由 Rust 单测覆盖）。
+
 - **2026-12-04** | 主控：MiniMax M4（用户授权直接改代码） | 执行：magpie/minimax-cn/MiniMax-M4 | Feature：F-039
   - 编辑器视觉打磨与输入路径性能（`F-039`）：Markdown 粘贴改为 `parseList` 递归解析（`readListLine` / `indentWidth` / `parseList`），缩进子项成为父项内的嵌套列表（无序 / 有序 / 待办），续行段落留在父项内，同级异类列表保持独立；表格 `:is(td, th)` 删除 `font-size` / `line-height` 覆盖，单元格继承正文 15px/25.5px；Tab 选中态删除 `font-weight`，消除整行横向抖动。
   - 性能三项：`onLocalUpdate` 改为惰性 reader（`document-save` 的 `Update.bytes` 接受 `() => Uint8Array`，`drain()` 时读取，重试读最新状态），输入路径不再每次按键导出 Loro update；`outlineOf` 用 `headingContainers` 传递闭包跳过不含标题的子树并新增 `sameOutline` 去重，正文输入不再重复通知大纲；`stripCodeBlockMarks` 新增 `touchedRanges`（`changedRange()` + `AddMarkStep` + `mapping.slice`），有 step 时只扫描触及范围，无 step（快照加载）保留全量清洗。
@@ -100,8 +107,3 @@
   - 完成用户实机 7 项反馈（`F-022` 原生质感与输入精修）：新增 `size.traffic-light-center` Token 让侧栏品牌图标与 AppKit 红绿灯中心对齐；应用图标与 `BrandMark` 改为蓝色圆角方块 + 居中白色 L；Markdown 规则改为即时生效（`handleTextInput` 快速路径 + `beforeinput` 标记的 `appendTransaction` 兜底 + `compositionend` 微任务），支持 `》`/`＞` 与全角空格，转换后 Backspace 还原，代码块/粘贴/同步事务不触发；折叠块重做为 NodeView（chevron 可撤销展开、可编辑摘要、块选中、兼容旧 `details`）；菜单点不开的根因为延迟加载的 `editor.css` 把共用 `.lyo-menu` 设为 `visibility: hidden`，已限定作用域并经 Playwright WebKit 复现验证；全局拦截 WebView 右键，经 HostBridge `showContextMenu` 弹出原生 NSMenu（编辑器/页面行/输入框中文菜单，空白处不弹），release 关闭 devtools 并拦截刷新/检查器快捷键。
   - 主控审查 diff，修补原生菜单「点击事件晚于 popup 返回导致选择丢失」竞态（150ms 等待窗口）；复跑 `just verify`（172 Vitest + 70 Rust + 5 fuzz + 10/10 harness + Vite build）、`check-specs --verify-ac F-022` 全绿，`just release mac` 重新签名输出 `dist/mac/Lyo.app`。
   - 下一步：请用户实机验收原生右键与菜单（本机无辅助功能/录屏权限，主控无法自动点击 NSMenu）。
-
-- **2026-12-03** | 主控：Gemini 4 Neon | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-021
-  - 完成用户实机反馈 + Claude Opus 5.5 定稿方案最终阶段 Phase C（`F-021` 附件块全栈落地）：在 `crates/lyo-core/src/blobs.rs` 实现文件名净化（含 Windows 保留设备名防护与 UTF-8 255 字节边界截断）、缓存幂等物化、`hard_link` 并发防覆盖自动编号下载及 `VaultStorage::get_blob_meta`；在 `apps/lyo-app/src-tauri/src/lib.rs` 注册 5 条 `tauri-specta` 强类型 IPC（`attachment_put` 50 MiB 硬上限零残留拒收、`attachment_meta`、`attachment_open` 使用 `/usr/bin/open --` 防参数注入、`attachment_download`、`attachment_reveal` canonicalize 路径越界拦截）并生成零漂移绑定；`tauri.conf.json` 设 `dragDropEnabled: false` 统一 HTML5 拖放与文件选择路径；在 `packages/host-bridge` 与 `InMemoryHostBridge` 补齐 WebCrypto SHA-256 附件桥接；落地 4 态交互式 `fileAttachmentView.ts`（空态主动弹选文件/拖拽上传、上传中进度条、已上传类型色块 + 保留扩展名截断 + 打开/下载/替换/Finder 定位/复制/删除、本机缺失态）及正文拖放/粘贴文件直接插入，配合下载完成 Toast 一键在 Finder 中显示。
-  - 主控独立安全与代码审计并复跑 `just verify`（145 Vitest + 70 Rust + 5 fuzz + 10/10 harness + Biome 0 errors + Vite build）、`cargo deny check` 与 `check-specs --verify-ac F-021` 全绿。
-  - 下一步：提交 `F-021`，执行 `just release mac` 重新编译并签名输出最终版 `dist/mac/Lyo.app` 与 `dist/server/lyo-sync-server`，全量复核交付。

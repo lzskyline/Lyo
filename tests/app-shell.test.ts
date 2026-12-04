@@ -578,6 +578,17 @@ describe("F-018 dialogs & overlays", () => {
     );
   });
 
+  it("AC-040-03 purges expired trash on startup and when opening the drawer", async () => {
+    const bridge = memory();
+    const purge = vi.spyOn(bridge, "purgeExpiredTrash");
+    const ui = await mount(bridge);
+    expect(purge).toHaveBeenCalledWith(30);
+    const calls = purge.mock.calls.length;
+    await ui.click(ui.get(".lyo-trash-button"));
+    expect(purge.mock.calls.length).toBeGreaterThan(calls);
+    expect(ui.dialog().querySelector(".lyo-overlay-empty")).toBeTruthy();
+  });
+
   it("AC-029-01 marks untitled labels in home, search, mentions, backlinks, and trash", async () => {
     const bridge = memory();
     const blank = await bridge.createPage(null, "");

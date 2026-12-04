@@ -1969,6 +1969,74 @@ describe("F-031 code caret and block handle hover", () => {
 // AC-031-05 runs through just verify and check-specs. Browser evidence is recorded in spec 031 §6.
 
 describe("F-007 mounted LyoEditor", () => {
+  it.each(["no snapshot", "empty snapshot", "existing snapshot"] as const)(
+    "AC-040-01 keeps every local edit undoable with %s",
+    async (scenario) => {
+      let time = Date.now();
+      vi.spyOn(Date, "now").mockImplementation(() => time);
+      const source = createLoroSession().doc;
+      const existing = scenario === "existing snapshot";
+      const onLocalUpdate = vi.fn<(read: () => Uint8Array) => void>();
+      if (existing) {
+        const seed = mountLyoEditor({ docId: "seed", onLocalUpdate });
+        await hydrate();
+        act(() => typeText(seed.view(), "基"));
+        const update = onLocalUpdate.mock.lastCall?.[0]?.();
+        if (!update) throw new Error("Missing seed update");
+        source.import(update);
+        onLocalUpdate.mockClear();
+      }
+      const initialSnapshot =
+        scenario === "no snapshot"
+          ? undefined
+          : source.export({ mode: "snapshot" });
+      const props = { docId: "history", initialSnapshot, onLocalUpdate };
+      const editor = mountLyoEditor(props);
+      await hydrate();
+      const view = editor.view();
+      const baseline = view.state.doc;
+      expect(baseline.textContent).toBe(existing ? "基" : "");
+      expect(onLocalUpdate).not.toHaveBeenCalled();
+
+      for (const letter of ["A", "B", "C"]) {
+        time += 2500;
+        act(() => {
+          select(view, view.state.doc.content.size - 1);
+          typeText(view, letter);
+        });
+      }
+      const text = () => view.state.doc.textContent;
+      expect(text()).toBe(`${baseline.textContent}ABC`);
+      for (const remaining of ["AB", "A", "", ""]) {
+        act(() => press(view, "z", { metaKey: true }));
+        expect(text()).toBe(baseline.textContent + remaining);
+      }
+      expect(view.state.doc.eq(baseline)).toBe(true);
+      view.state.doc.check();
+      act(() => press(view, "z", { metaKey: true, shiftKey: true }));
+      expect(text()).toBe(`${baseline.textContent}A`);
+
+      if (existing) {
+        const remote = mountLyoEditor({ ...props, docId: "remote" });
+        await hydrate();
+        onLocalUpdate.mockClear();
+        act(() => typeText(remote.view(), "远"));
+        const remoteUpdate = onLocalUpdate.mock.lastCall?.[0]?.();
+        if (!remoteUpdate) throw new Error("Missing remote update");
+        onLocalUpdate.mockClear();
+        await act(async () => editor.render({ ...props, remoteUpdate }));
+        expect(onLocalUpdate).not.toHaveBeenCalled();
+        expect(text()).toContain("远");
+        act(() => press(view, "z", { metaKey: true }));
+        expect(text()).toBe("基远");
+        act(() => press(view, "z", { metaKey: true }));
+        expect(text()).toBe("基远");
+      }
+    },
+  );
+
+  // AC-040-04 runs through just verify and check-specs. Evidence is recorded in spec 040 §6.
+
   it("keeps the same session across callback changes and reopens a structured Loro document without saving on open or import", async () => {
     const empty = createLoroSession().doc.export({ mode: "snapshot" });
     const onLocalUpdate = vi.fn<(read: () => Uint8Array) => void>();

@@ -751,7 +751,35 @@ export class InMemoryHostBridge implements LyoHostBridge {
   }
 
   async listRevisions(docId: string) {
-    return this.page(docId).revisions.map(({ info }) => ({ ...info }));
+    return this.page(docId)
+      .revisions.slice(0, 200)
+      .map(({ info }) => ({ ...info }));
+  }
+
+  private pruneStoredRevisions(page: StoredPage) {
+    const hourly = new Set<number>();
+    const daily = new Set<number>();
+    page.revisions = page.revisions.filter(({ info }) => {
+      if (info.reason === "manual" || info.reason.startsWith("pre_"))
+        return true;
+      const age = this.clock() - info.created_at;
+      if (age > 90 * 86400000) return false;
+      const bucket =
+        age <= 48 * 3600000
+          ? Math.floor(info.created_at / 3600000)
+          : Math.floor(info.created_at / 86400000);
+      const buckets = age <= 48 * 3600000 ? hourly : daily;
+      if (buckets.has(bucket)) return false;
+      buckets.add(bucket);
+      return true;
+    });
+  }
+
+  async pruneRevisions(docId: string) {
+    const page = this.page(docId);
+    const before = page.revisions.length;
+    this.pruneStoredRevisions(page);
+    return before - page.revisions.length;
   }
 
   async createRevision(docId: string, reason: string) {

@@ -160,6 +160,7 @@ export interface LyoHostBridge {
   extractOutline(docId: string): Promise<OutlineItem[]>;
   listRevisions(docId: string): Promise<Revision[]>;
   createRevision(docId: string, reason: string): Promise<string>;
+  pruneRevisions(docId: string): Promise<number>;
   restoreRevision(docId: string, revisionId: string): Promise<string>;
   diffRevision(docId: string, revisionId: string): Promise<DiffBlock[]>;
   createLocalSnapshot(): Promise<void>;
@@ -321,6 +322,9 @@ export class TauriHostBridge implements LyoHostBridge {
   }
   createRevision(docId: string, reason: string) {
     return this.bindings.createRevision(docId, reason);
+  }
+  pruneRevisions(docId: string) {
+    return this.bindings.pruneRevisions(docId);
   }
   restoreRevision(docId: string, revisionId: string) {
     return this.bindings.restoreRevision(docId, revisionId);

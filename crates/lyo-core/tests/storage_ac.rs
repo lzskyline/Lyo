@@ -249,6 +249,60 @@ fn ac_003_04_revisions_and_forward_restore() {
 }
 
 #[test]
+// AC-040-02
+fn ac_040_02_auto_revision_interval_and_prune_preserve_anchors() {
+    let storage = VaultStorage::open_in_memory().expect("open memory vault");
+    let page = storage.create_page(None, "Auto history").expect("page");
+    let editor = LoroDoc::new();
+    editor.get_text("content").insert(0, "first").expect("edit");
+    let update = editor.export(ExportMode::all_updates()).expect("update");
+    assert!(storage
+        .save_document_update(&page, "auto-1", &update, "local", 3_600_000)
+        .expect("first save"));
+    assert_eq!(
+        storage
+            .list_revisions(&page)
+            .expect("revisions")
+            .iter()
+            .filter(|revision| revision.reason == "auto")
+            .count(),
+        1
+    );
+    editor
+        .get_text("content")
+        .insert(5, " second")
+        .expect("edit");
+    let update = editor.export(ExportMode::all_updates()).expect("update");
+    assert!(!storage
+        .save_document_update(&page, "auto-2", &update, "local", 3_600_001)
+        .expect("same interval save"));
+    assert_eq!(storage.list_revisions(&page).expect("revisions").len(), 1);
+    editor
+        .get_text("content")
+        .insert(12, " third")
+        .expect("edit");
+    let update = editor.export(ExportMode::all_updates()).expect("update");
+    assert!(storage
+        .save_document_update(&page, "auto-3", &update, "local", 7_200_001)
+        .expect("next interval save"));
+    assert_eq!(
+        storage
+            .list_revisions(&page)
+            .expect("revisions")
+            .iter()
+            .filter(|revision| revision.reason == "auto")
+            .count(),
+        2
+    );
+    let manual = storage.create_revision(&page, "manual").expect("manual");
+    let pre = storage.create_revision(&page, "pre_restore").expect("pre");
+    storage.prune_revisions(&page, 7_200_001).expect("prune");
+    let revisions = storage.list_revisions(&page).expect("revisions");
+    assert!(revisions.iter().any(|revision| revision.rev_id == manual));
+    assert!(revisions.iter().any(|revision| revision.rev_id == pre));
+}
+
+#[test]
 // AC-003-04
 fn ac_003_04_prune_policy_and_replica_restore() {
     let path = temp_path("ac003-04-policy");
