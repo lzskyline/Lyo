@@ -560,8 +560,14 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
         if (request !== transition.current) return;
         active.current = id;
         const queue = new DocumentSave(async ({ bytes, batch }) => {
-          await bridge.applyDocumentUpdateBytes(id, bytes, batch, "local");
+          const changed = await bridge.applyDocumentUpdateBytes(
+            id,
+            bytes,
+            batch,
+            "local",
+          );
           scheduleAutoSync();
+          if (!changed) return;
           safely(
             Promise.all([
               remember(id),

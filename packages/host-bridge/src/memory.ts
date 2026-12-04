@@ -26,6 +26,7 @@ interface DocumentReplica {
   getMap(name: string): unknown;
   frontiers(): Frontier[];
   revertTo(frontiers: Frontier[]): void;
+  oplogVersion(): { encode(): Uint8Array };
 }
 
 type StoredPage = {
@@ -654,15 +655,24 @@ export class InMemoryHostBridge implements LyoHostBridge {
     bytes: Uint8Array,
     batchId: string,
     _origin: UpdateOrigin,
-  ) {
+  ): Promise<boolean> {
     const page = this.page(docId);
     const key = JSON.stringify([docId, batchId]);
-    if (this.batches.has(key)) return;
+    if (this.batches.has(key)) return false;
     const replica = this.replica(page.bytes);
+    // Match the Rust vault: an update counts as a change when it adds ops to
+    // the op log, so a replayed or empty update reports false. Comparing the
+    // version vectors avoids rebuilding and serializing the document twice.
+    const before = replica.oplogVersion().encode();
     replica.import(bytes);
+    const after = replica.oplogVersion().encode();
     page.bytes = replica.export({ mode: "snapshot" });
     this.batches.add(key);
     this.change(docId, { edited_after_delete: page.entry.deleted_at !== null });
+    return (
+      before.length !== after.length ||
+      before.some((value, index) => value !== after[index])
+    );
   }
 
   async searchPages(query: string, limit: number) {

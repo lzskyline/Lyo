@@ -44,8 +44,7 @@ pub struct DocChunk {
 
 impl VaultStorage {
     pub fn rebuild_projections(&mut self) -> Result<()> {
-        let mut pages = self.list_tree()?;
-        pages.extend(self.list_trash()?);
+        let pages = self.all_page_entries_for_rebuild()?;
         let mut unique = HashMap::new();
         for page in pages {
             unique.insert(page.doc_id.clone(), page);
@@ -86,10 +85,11 @@ impl VaultStorage {
             let plain_text = extract_primary_text(&doc);
             let content_hash = sha256_hex(plain_text.as_bytes());
             tx.execute(
-                "INSERT INTO page_index(doc_id,parent_id,title,icon,pinned,deleted_at,edited_after_delete,plain_text,content_hash,opened_at,updated_at)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+                "INSERT INTO page_index(doc_id,node_id,parent_id,title,icon,pinned,deleted_at,edited_after_delete,plain_text,content_hash,opened_at,updated_at)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
                 params![
                     page.doc_id,
+                    page.node_id,
                     page.parent_id,
                     page.title,
                     page.icon,

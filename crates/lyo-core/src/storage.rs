@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use ulid::Ulid;
 
-pub(crate) const CURRENT_DB_SCHEMA_VERSION: i64 = 4;
+pub(crate) const CURRENT_DB_SCHEMA_VERSION: i64 = 5;
 const WORKSPACE_DOC_ID: &str = "workspace";
 const AUTO_REVISION_MIN_INTERVAL_MS: i64 = 60 * 60 * 1_000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -248,6 +248,7 @@ impl VaultStorage {
             "edited_after_delete",
             "INTEGER NOT NULL DEFAULT 0",
         )?;
+        ensure_column(&tx, "page_index", "node_id", "TEXT NOT NULL DEFAULT ''")?;
         ensure_column(&tx, "page_index", "plain_text", "TEXT NOT NULL DEFAULT ''")?;
         ensure_column(
             &tx,
@@ -296,7 +297,32 @@ impl VaultStorage {
         .map_err(map_sqlite)?;
         tx.commit().map_err(map_sqlite)?;
 
-        self.ensure_workspace()
+        self.ensure_workspace()?;
+        if current < CURRENT_DB_SCHEMA_VERSION {
+            self.backfill_page_index_node_ids()?;
+        }
+        Ok(())
+    }
+
+    fn backfill_page_index_node_ids(&self) -> Result<()> {
+        let workspace = self.load_loro(WORKSPACE_DOC_ID)?;
+        let tree = workspace.get_tree("pages");
+        let tx = self.conn.unchecked_transaction().map_err(map_sqlite)?;
+        for node in tree.get_nodes(true) {
+            if tree.is_node_deleted(&node.id).map_err(map_loro)? {
+                continue;
+            }
+            let meta = tree.get_meta(node.id).map_err(map_loro)?;
+            let Some(doc_id) = map_string(&meta, "doc_id") else {
+                continue;
+            };
+            tx.execute(
+                "UPDATE page_index SET node_id=?1 WHERE doc_id=?2",
+                params![node.id.to_string(), doc_id],
+            )
+            .map_err(map_sqlite)?;
+        }
+        tx.commit().map_err(map_sqlite)
     }
 
     fn create_pre_migration_snapshot(&self) -> Result<()> {
@@ -847,26 +873,84 @@ impl VaultStorage {
         Ok(entries)
     }
 
-    pub fn list_trash(&self) -> Result<Vec<PageEntry>> {
+    pub(crate) fn all_page_entries_for_rebuild(&self) -> Result<Vec<PageEntry>> {
         let workspace = self.load_loro(WORKSPACE_DOC_ID)?;
         let tree = workspace.get_tree("pages");
         let mut entries = Vec::new();
         for node in tree.get_nodes(true) {
             if let Some(entry) = self.page_entry(&tree, node.id, Some(node.parent))? {
-                if entry.deleted_at.is_some() {
-                    entries.push(entry);
-                }
+                entries.push(entry);
             }
         }
-        entries.sort_by_key(|entry| entry.deleted_at.unwrap_or(i64::MAX));
         Ok(entries)
     }
 
+    pub fn list_trash(&self) -> Result<Vec<PageEntry>> {
+        self.list_indexed_pages(
+            "WHERE deleted_at IS NOT NULL ORDER BY deleted_at ASC, rowid ASC LIMIT ?1",
+            -1,
+        )
+    }
+
     pub fn list_recent(&self, limit: usize) -> Result<Vec<PageEntry>> {
-        let mut entries = self.list_tree()?;
-        entries.retain(|entry| entry.opened_at.is_some());
-        entries.sort_by_key(|entry| std::cmp::Reverse(entry.opened_at));
-        entries.truncate(limit);
+        let limit = i64::try_from(limit)
+            .map_err(|_| CoreError::InvalidInput(String::from("recent page limit is too large")))?;
+        self.list_indexed_pages(
+            "WHERE deleted_at IS NULL AND opened_at IS NOT NULL
+             ORDER BY opened_at DESC, rowid ASC LIMIT ?1",
+            limit,
+        )
+    }
+
+    fn list_indexed_pages(&self, filter_order_limit: &str, limit: i64) -> Result<Vec<PageEntry>> {
+        let sql = format!(
+            "SELECT node_id,doc_id,parent_id,title,icon,pinned,deleted_at,edited_after_delete,opened_at,updated_at
+             FROM page_index {filter_order_limit}"
+        );
+        let mut statement = self.conn.prepare(&sql).map_err(map_sqlite)?;
+        let rows = statement
+            .query_map(params![limit], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                    row.get::<_, bool>(5)?,
+                    row.get::<_, Option<i64>>(6)?,
+                    row.get::<_, bool>(7)?,
+                    row.get::<_, Option<i64>>(8)?,
+                    row.get::<_, i64>(9)?,
+                ))
+            })
+            .map_err(map_sqlite)?;
+        let mut entries = Vec::new();
+        for row in rows {
+            let (
+                node_id,
+                doc_id,
+                parent_id,
+                title,
+                icon,
+                pinned,
+                deleted_at,
+                edited_after_delete,
+                opened_at,
+                updated_at,
+            ) = row.map_err(map_sqlite)?;
+            entries.push(PageEntry {
+                node_id,
+                doc_id,
+                parent_id,
+                title,
+                icon: icon.filter(|value| !value.is_empty()),
+                pinned,
+                deleted_at,
+                edited_after_delete,
+                opened_at,
+                updated_at,
+            });
+        }
         Ok(entries)
     }
 
@@ -944,6 +1028,27 @@ impl VaultStorage {
         )
     }
 
+    pub fn save_document_update_with_change(
+        &self,
+        doc_id: &str,
+        batch_id: &str,
+        update_bytes: &[u8],
+        origin: &str,
+        timestamp: i64,
+    ) -> Result<(bool, bool)> {
+        self.persist_document_update_with_change(
+            batch_id,
+            SyncEntry {
+                doc_id: doc_id.into(),
+                schema_version: 1,
+                update_bytes: update_bytes.to_vec(),
+            },
+            origin,
+            timestamp,
+            true,
+        )
+    }
+
     fn persist_document_update(
         &self,
         batch_id: &str,
@@ -952,6 +1057,18 @@ impl VaultStorage {
         timestamp: i64,
         auto_revision: bool,
     ) -> Result<bool> {
+        self.persist_document_update_with_change(batch_id, entry, origin, timestamp, auto_revision)
+            .map(|(_, created)| created)
+    }
+
+    fn persist_document_update_with_change(
+        &self,
+        batch_id: &str,
+        entry: SyncEntry,
+        origin: &str,
+        timestamp: i64,
+        auto_revision: bool,
+    ) -> Result<(bool, bool)> {
         let tx = self.conn.unchecked_transaction().map_err(map_sqlite)?;
         let changed = self.apply_entry_tx(
             &tx,
@@ -967,7 +1084,7 @@ impl VaultStorage {
             created = self.maybe_create_auto_revision_tx(&tx, &entry.doc_id, timestamp)?;
         }
         tx.commit().map_err(map_sqlite)?;
-        Ok(created)
+        Ok((changed, created))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1878,9 +1995,10 @@ impl VaultStorage {
             if let Some(entry) = self.page_entry_with_tx(tx, &tree, node.id, Some(node.parent))? {
                 current_doc_ids.insert(entry.doc_id.clone());
                 let changed = tx.execute(
-                    "INSERT INTO page_index(doc_id,parent_id,title,icon,pinned,deleted_at,edited_after_delete,updated_at)
-                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
+                    "INSERT INTO page_index(doc_id,node_id,parent_id,title,icon,pinned,deleted_at,edited_after_delete,updated_at)
+                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)
                      ON CONFLICT(doc_id) DO UPDATE SET
+                       node_id=excluded.node_id,
                        parent_id=excluded.parent_id,
                        title=excluded.title,
                        icon=excluded.icon,
@@ -1893,9 +2011,11 @@ impl VaultStorage {
                         OR page_index.icon IS NOT excluded.icon
                         OR page_index.pinned IS NOT excluded.pinned
                         OR page_index.deleted_at IS NOT excluded.deleted_at
-                        OR page_index.edited_after_delete IS NOT excluded.edited_after_delete",
+                        OR page_index.edited_after_delete IS NOT excluded.edited_after_delete
+                        OR page_index.node_id IS NOT excluded.node_id",
                     params![
                         entry.doc_id,
+                        entry.node_id,
                         entry.parent_id,
                         entry.title,
                         entry.icon,
@@ -2273,6 +2393,7 @@ fn create_schema(conn: &Connection) -> Result<()> {
          );
          CREATE TABLE IF NOT EXISTS page_index (
            doc_id TEXT PRIMARY KEY,
+           node_id TEXT NOT NULL DEFAULT '',
            parent_id TEXT,
            title TEXT NOT NULL,
            icon TEXT,
@@ -2342,7 +2463,9 @@ fn create_schema(conn: &Connection) -> Result<()> {
          CREATE VIRTUAL TABLE IF NOT EXISTS doc_fts USING fts5(doc_id UNINDEXED, title, plain_text, content_hash, tokenize='trigram');
          CREATE INDEX IF NOT EXISTS idx_doc_updates_doc ON doc_updates(doc_id, id);
          CREATE INDEX IF NOT EXISTS idx_page_index_parent ON page_index(parent_id);
-         CREATE INDEX IF NOT EXISTS idx_revisions_doc_created ON revisions(doc_id, created_at);",
+         CREATE INDEX IF NOT EXISTS idx_revisions_doc_created ON revisions(doc_id, created_at);
+         CREATE INDEX IF NOT EXISTS idx_links_dst ON links(dst);
+         CREATE INDEX IF NOT EXISTS idx_chunks_doc_id ON chunks(doc_id);",
     )
     .map_err(map_sqlite)
 }
@@ -2456,9 +2579,10 @@ fn insert_page_index_tx(
     let doc_id = map_string(&meta, "doc_id")
         .ok_or(CoreError::Integrity("page metadata missing id".to_owned()))?;
     tx.execute(
-        "INSERT INTO page_index(doc_id,parent_id,title,icon,pinned,deleted_at,edited_after_delete,plain_text,content_hash,opened_at,updated_at)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,'',?8,NULL,?9)
+        "INSERT INTO page_index(doc_id,node_id,parent_id,title,icon,pinned,deleted_at,edited_after_delete,plain_text,content_hash,opened_at,updated_at)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,'',?9,NULL,?10)
          ON CONFLICT(doc_id) DO UPDATE SET
+           node_id=excluded.node_id,
            parent_id=excluded.parent_id,
            title=excluded.title,
            icon=excluded.icon,
@@ -2468,6 +2592,7 @@ fn insert_page_index_tx(
            updated_at=excluded.updated_at",
         params![
             doc_id,
+            node.to_string(),
             parent_doc_id(&tree, tree.parent(node)),
             map_string(&meta, "title").unwrap_or_default(),
             map_string(&meta, "icon").filter(|value| !value.is_empty()),

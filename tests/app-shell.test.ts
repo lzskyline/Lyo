@@ -1515,6 +1515,58 @@ describe("F-018 dialogs & overlays", () => {
     expect(save.pending).toBe(false);
     await ui.unmount();
   });
+
+  it("AC-042-01 short-circuits unchanged persisted saves after one bridge call each", async () => {
+    const bridge = memory();
+    const page = await bridge.createPage(null, "保存短路");
+    const payload = await updateText(bridge, page, "稳定正文", "seed");
+    const apply = vi.spyOn(bridge, "applyDocumentUpdateBytes");
+    let downstreamRefreshes = 0;
+    for (let index = 0; index < 20; index++) {
+      const changed = await bridge.applyDocumentUpdateBytes(
+        page,
+        payload,
+        `repeat-${index}`,
+        "local",
+      );
+      if (changed) downstreamRefreshes++;
+    }
+    expect(apply).toHaveBeenCalledTimes(20);
+    expect(downstreamRefreshes).toBe(0);
+  });
+
+  it("AC-042-01 skips outline, backlink, status and cache refreshes when a save persists no change", async () => {
+    vi.useFakeTimers();
+    const bridge = memory();
+    const page = await bridge.createPage(null, "保存短路");
+    await bridge.recordPageOpened(page);
+    const payload = await updateText(bridge, page, "稳定正文", "seed");
+    const apply = vi
+      .spyOn(bridge, "applyDocumentUpdateBytes")
+      .mockResolvedValue(false);
+    const outline = vi.spyOn(bridge, "extractOutline");
+    const backlinks = vi.spyOn(bridge, "listBacklinks");
+    const status = vi.spyOn(bridge, "getVaultStatus");
+    const cache = vi.spyOn(bridge, "saveFirstPaintCache");
+    let update: ((read: () => Uint8Array) => void) | undefined;
+    const ui = await mount(bridge, ({ onLocalUpdate }) => {
+      update = onLocalUpdate;
+      return createElement("div");
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    outline.mockClear();
+    backlinks.mockClear();
+    status.mockClear();
+    cache.mockClear();
+    update?.(() => payload);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(outline).not.toHaveBeenCalled();
+    expect(backlinks).not.toHaveBeenCalled();
+    expect(status).not.toHaveBeenCalled();
+    expect(cache).not.toHaveBeenCalled();
+    await ui.unmount();
+  });
 });
 
 describe("F-022 release WebView", () => {

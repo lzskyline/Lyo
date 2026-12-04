@@ -154,7 +154,7 @@ export interface LyoHostBridge {
     bytes: Uint8Array,
     batchId: string,
     origin: UpdateOrigin,
-  ): Promise<void>;
+  ): Promise<boolean>;
   searchPages(query: string, limit: number): Promise<SearchHit[]>;
   listBacklinks(docId: string): Promise<Backlink[]>;
   extractOutline(docId: string): Promise<OutlineItem[]>;
@@ -433,8 +433,8 @@ export class TauriHostBridge implements LyoHostBridge {
     bytes: Uint8Array,
     batchId: string,
     origin: UpdateOrigin,
-  ) {
-    await this.invoke<void>("apply_document_update_bytes", bytes, {
+  ): Promise<boolean> {
+    return this.invoke<boolean>("apply_document_update_bytes", bytes, {
       headers: { "x-doc-id": docId, "x-batch-id": batchId, "x-origin": origin },
     });
   }

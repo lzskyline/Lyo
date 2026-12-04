@@ -846,7 +846,8 @@ async fn upload_snapshot_to_koofr(
 #[specta]
 fn save_first_paint_cache(state: State<'_, AppState>, cache: FirstPaintCache) -> CommandResult<()> {
     let bytes = serde_json::to_vec(&cache).map_err(|_| "无法编码首屏缓存")?;
-    let _vault = state.vault.lock().map_err(|_| "资料库暂不可用")?;
+    // 不再取资料库锁：这个同步命令在主线程串行执行，写临时文件再 rename
+    // 已经是原子的；持锁会让首屏缓存写入排队等长事务。
     let temporary = state.paths.first_paint.with_extension("tmp");
     fs::write(&temporary, bytes)
         .and_then(|()| fs::rename(&temporary, &state.paths.first_paint))
@@ -1285,7 +1286,7 @@ fn load_document_snapshot_bytes(
 fn apply_document_update_bytes(
     state: State<'_, AppState>,
     request: tauri::ipc::Request<'_>,
-) -> CommandResult<()> {
+) -> CommandResult<bool> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
         return Err(String::from("需要二进制文档更新"));
     };
@@ -1301,15 +1302,22 @@ fn apply_document_update_bytes(
     let origin = header("x-origin")?;
     state.with_vault(|vault| {
         if origin == "local" {
-            let created = vault.save_document_update(doc_id, batch_id, bytes, origin, now_ms())?;
+            let (changed, created) = vault.save_document_update_with_change(
+                doc_id,
+                batch_id,
+                bytes,
+                origin,
+                now_ms(),
+            )?;
             // 只在真的产生自动版本后 prune，避免每次防抖保存都扫描版本表。
             if created {
                 vault.prune_revisions(doc_id, now_ms())?;
             }
+            Ok(changed)
         } else {
             vault.apply_document_update(doc_id, batch_id, bytes, origin)?;
+            Ok(true)
         }
-        Ok(())
     })
 }
 

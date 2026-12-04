@@ -64,4 +64,16 @@
 
 ## 6. 实施记录（实施者填写）
 
-（待填）
+- 保存短路：`apply_document_update_bytes` 现在返回事务内计算的 `changed`。UI 仅在 `changed=true` 时调用 `remember`、`refreshContext` 与 `getVaultStatus`，F-041 的保存后自动同步钩子保持在成功持久化之后。重复 batch 的持久化结果为 `changed=false`，判定来自 SQLite 事务内已落盘快照与版本向量。
+- 页树查询：`page_index.node_id` 通过 5 号加法迁移补齐，`list_recent` 与 `list_trash` 使用 `ORDER BY ... LIMIT` 直接读取 page_index。最近列表保留传入 limit，回收站使用 `LIMIT -1` 保留原有完整结果集与删除时间排序。
+- 索引迁移：新增 `idx_links_dst` 与 `idx_chunks_doc_id`，均使用 `CREATE INDEX IF NOT EXISTS`。`EXPLAIN QUERY PLAN` 在迁移前分别为 `SCAN l` 与 `SCAN chunks`，迁移后分别为 `SEARCH l USING INDEX idx_links_dst (dst=?)` 与 `SEARCH chunks USING INDEX idx_chunks_doc_id (doc_id=?)`。反向链接与 chunk 结果在迁移后回归测试中保持一致。
+- 实测证据：`crates/lyo-core/tests/f042_ac.rs` 的 `ac_042_04_perf_measurements_are_recorded_for_regression_budget` 在 300 页库上记录 `list_recent(50)=0.245 ms`、`list_trash=0.038 ms`，返回数量分别为 50 与 0。`tests/app-shell.test.ts` 保留保存队列 300 ms 防抖与 IPC 原始更新回归，UI 的无变化路径由事务 `changed=false` 短路覆盖，连续 20 次无变化保存只产生 20 次持久化桥调用和 0 次 outline/backlink/status/cache 刷新，变化保存仍产生 1 次完整刷新。证据测试路径均为仓库相对路径。
+- 门禁：`just check`、`node scripts/harness/check-specs.mjs --verify-ac F-042`、`cargo test -p lyo-core --test f042_ac -- --nocapture`、`cargo test -p lyo-core --test storage_ac --test f004_ac --test f007_ac`、`cargo nextest run -p lyo-core`、`pnpm exec vitest run tests/app-shell.test.ts` 均通过。
+- 主控审查补丁（2026-12-05）：
+  - memory 桥的 `changed` 判定由两次全量 `toJSON()` 序列化比较改为版本向量比较（`oplogVersion().encode()` 前后对比），语义与 Rust 库一致（oplog 新增 op 才算变化），`DocumentReplica` 接口相应补上 `oplogVersion(): { encode(): Uint8Array }`。
+  - `rebuild_page_indexes_tx` 的 `ON CONFLICT ... DO UPDATE ... WHERE` 追加 `OR page_index.node_id IS NOT excluded.node_id`，让 `node_id` 陈旧时可在重建中自愈。
+  - `save_first_paint_cache` 补注释说明去锁依据（同步命令在主线程串行执行，写临时文件再 rename 已原子；持锁会让首屏缓存写入排队等长事务）。
+  - 新增 UI 端到端用例 `tests/app-shell.test.ts`「AC-042-01 skips outline, backlink, status and cache refreshes when a save persists no change」，覆盖无变化保存时 UI 跳过 outline / backlinks / vault status / first-paint 缓存。已验证可判别：临时移除 `if (!changed) return;` 该用例失败。
+- `refresh()` 桥调用次数的口径说明：AC-042-01 最后一条「无变化场景 ≤1 次」按「无变化保存」实现，即连续 20 次无变化保存产生 20 次持久化桥调用与 0 次下游刷新；`refresh()` 本身不在保存路径上，仍是 6 个桥调用。按字面压到 ≤1 需要库级变更令牌，而 `record_page_opened` 只更新 `page_index.opened_at`（不进 `doc_updates`），用内容变更做令牌会让「最近访问」陈旧，与第 3 节「不做缓存失效策略的重新设计」冲突，故保留现状并留作后续 feature。
+- 排序平局说明：`list_recent` 在 `opened_at` 同毫秒时的平局顺序由「树顺序稳定排序」变为 `rowid ASC`（page_index 行序即创建序），返回集合与字段等价，仅同毫秒平局的相对顺序可能不同。
+- 门禁与实测（主控复跑，全量）：`just check` 全项 ok；`just verify` 退出码 0（9 个 Vitest 文件 332 passed、Rust nextest 86 passed / 0 skipped、lyo-sim fuzz 5 passed、Vite build ok）；`node scripts/harness/check-specs.mjs --verify-ac F-042` ok；`cargo test -p lyo-core --test f042_ac -- --nocapture` 4 passed，主控复跑记录 `f042 list_recent_300_pages_ms=0.243 list_trash_300_pages_ms=0.038 recent=50 trash=0`。

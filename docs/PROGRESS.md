@@ -2,6 +2,14 @@
 
 > 仅滚动保留最近 20 条，更早记录留在 git 历史。
 
+- **2026-12-05** | 主控：MiniMax M4 | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-042
+  - 保存路径与页树加载性能（`F-042`）：保存事务返回 `changed`（`save_document_update_with_change`），`apply_document_update_bytes` 把结果回传前端，UI 仅在内容真的变化时才 `remember` / `refreshContext` / `getVaultStatus`（F-041 的保存后同步钩子保持在成功持久化之后）；`list_recent` / `list_trash` 改为直接读 `page_index` 的 `ORDER BY ... LIMIT`（新增 `page_index.node_id` 5 号加法迁移 + `all_page_entries_for_rebuild`）；新增 `idx_links_dst` 与 `idx_chunks_doc_id`（`EXPLAIN QUERY PLAN` 由 `SCAN l` / `SCAN chunks` 变为 `SEARCH ... USING INDEX`）；`save_first_paint_cache` 不再持库锁；新增 `docs/adr/0014-additive-index-migrations.md`。
+  - 主控审查 diff（196+/32-，无越界文件）后补四处：① memory 桥 `changed` 判定由两次全量 `toJSON()` 改为版本向量比较（与 Rust「oplog 新增 op 才算变化」一致），`DocumentReplica` 接口补 `oplogVersion()`；② `rebuild_page_indexes_tx` 的 `ON CONFLICT ... WHERE` 追加 `node_id` 比较，让陈旧 `node_id` 可自愈；③ `save_first_paint_cache` 补去锁依据注释；④ 新增 UI 端到端用例「AC-042-01 skips outline, backlink, status and cache refreshes when a save persists no change」（临时移除 `if (!changed) return;` 即失败）。
+  - 口径说明：`refresh()` 仍是 6 个桥调用——AC 的「无变化场景 ≤1」按「无变化保存」实现（连续 20 次无变化保存 = 20 次持久化桥调用 + 0 次下游刷新）；按字面压到 ≤1 需要库级变更令牌，而 `record_page_opened` 只改 `page_index.opened_at`，用内容变更做令牌会让「最近访问」陈旧，与 spec 非目标冲突，故留作后续 feature。另记录 `list_recent` 同毫秒平局顺序由树顺序变为 `rowid ASC`。
+  - 实测（`cargo test -p lyo-core --test f042_ac -- --nocapture`）：300 页库 `list_recent(50)=0.243 ms`、`list_trash=0.038 ms`（recent=50 / trash=0）；20 次无变化保存 0 次下游刷新。
+  - 门禁：`just check` 退出码 0，`just verify` 退出码 0（332 Vitest + 86 Rust + 5 fuzz + 10/10 harness + Vite build），`check-specs --verify-ac F-042` 输出 `check-specs: ok`。
+  - 下一步：按 A/B/C 排期委派 `F-043` 编辑器渲染与交互性能（当前 `ready`：`F-043` / `F-044` / `F-045` / `F-046`）。
+
 - **2026-12-05** | 主控：MiniMax M4 | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-041
   - 自动同步（`F-041`）：`packages/ui/src/index.tsx` 新增 `performSync(automatic)`（`syncInFlight` 单飞 + `syncQueued` 尾部合并；自动路径守卫「开关 / 页面隐藏 / 未配对或只读」；失败只置 `syncFailed`，仅手动路径 rethrow）、`scheduleAutoSync()`（仅在 `applyDocumentUpdateBytes` 成功后 300ms 去抖）、启动拉取 + 5 分钟 `setInterval` + `visibilitychange` 补拉、`lyo-auto-sync` 本地设置开关（默认开启）、状态胶囊 `aria-live="polite"` 与「同步中」状态、同步对话框 `aria-pressed` 开关。
   - 主控审查 diff 后修补一处真实缺陷：委派版把「启动拉取」与「5 分钟轮询」放在同一个 `useEffect`（deps 含 `opening` / `syncConfig`），`refresh()` 每次返回新对象、切页翻转 `opening`，导致**每次刷新或切页都重建 5 分钟定时器、节奏被重置**；改为派生 `syncConfigured` 并拆成两个 effect（轮询 deps 仅 `[autoSyncEnabled, performSync]`），同时新增 `AC-041-02` 定时器节奏用例（把 deps 改回旧值即失败）与 `AC-041-03` 配对后补拉的计数隔离。
@@ -124,9 +132,3 @@
   - 容器块 Enter/Backspace 修正（`F-024`）：引用/高亮块/折叠块内空段落回车退出一层（保留属性与折叠标题），嵌套空列表项回车提升一级；非首段行首 Backspace 合并到前一块且保留格式，首段只移出自身而非解除整个容器；前方原子块（图表/附件/分隔线）先选中再删除；顶层段落可合并进前方列表/容器末段；所有变换经 `canReplace` 校验并兜底，不再抛 TransformError。
   - 主控审查 diff 无阻塞问题，复跑 `just verify`（196 Vitest + 73 Rust + 5 fuzz + 10/10 harness + Vite build）、`check-specs --verify-ac F-024` 全绿。
   - 下一步：F-025（代码块回车、折叠块样式、图片块、标题图标），随后 F-026（输入法斜杠菜单/提示框、统一色块、表格工具栏）。
-
-- **2026-12-04** | 主控：Claude Opus 5.5 | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-023
-  - 清理 backlog B-1～B-6（`F-023`）：Markdown 粘贴支持 GFM 管道表格（对齐行、省略首尾竖线、列数补齐/截断、`\|` 转义），代码围栏按 CommonMark 规则解析并保留内部空行；状态栏区分远端 Schema 更新导致的只读（「只读 · 需更新 Lyo」+ 提示），不再误报同步失败；「移动到」排除自身与后代并按层级缩进，环形数据安全；导出目录记忆到 `lyo-export-dir`，默认目录不再为 `.`；Koofr 快照上传复用已保存账号与 WebDAV 地址（`upload_snapshot_to_koofr(Option<…>)`，与同步共用客户端构造），UI 支持「使用其他账号」；块移动统一为终点索引语义并新增 `Mod-Shift-↑/↓`。
-  - 主控审查 diff 无阻塞问题，复跑 `just verify`（180 Vitest + 73 Rust + 5 fuzz + 10/10 harness + Vite build）、`check-specs --verify-ac F-023` 全绿，`just release mac` 重新签名。
-  - 下一步：backlog 仅剩 B-7（附件分块流式上传）；F-014/F-015 按 PRD 暂缓。
-

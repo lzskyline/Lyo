@@ -1049,7 +1049,7 @@
       "title": "保存路径与页树加载性能",
       "phase": "P3",
       "spec": "docs/specs/042-save-and-tree-perf.md",
-      "status": "in_progress",
+      "status": "done",
       "depends_on": ["F-040", "F-007", "F-003"],
       "acceptance": [
         "AC-042-01",
@@ -1057,8 +1057,17 @@
         "AC-042-03",
         "AC-042-04"
       ],
-      "evidence": null,
-      "notes": "每次保存都全量 extract_outline（load_loro + get_deep_value）、无条件 remember/refreshContext/getVaultStatus、持锁重写 60–100KB first-paint 缓存；list_recent/list_trash 走全量 list_tree + 逐页 page_entry；links 缺 dst 索引、chunks 缺 doc_id 索引。"
+      "evidence": {
+        "executor": "codex/icodeproxy/gpt-6.2-sol",
+        "commands": [
+          "just check",
+          "just verify",
+          "node scripts/harness/check-specs.mjs --verify-ac F-042"
+        ],
+        "summary": "保存事务返回 changed，UI 仅在内容真的变化时刷新 outline/backlinks/vault status/首屏缓存；list_recent/list_trash 改为 page_index 上的 ORDER BY ... LIMIT；新增 page_index.node_id 加法迁移与 idx_links_dst / idx_chunks_doc_id 索引（EXPLAIN QUERY PLAN 由 SCAN 变为 SEARCH ... USING INDEX）；首屏缓存写入不再持库锁。主控审查后补了 memory 桥版本向量判定、node_id 自愈 WHERE、UI 端到端短路用例。全量门禁 332 Vitest / 86 Rust nextest / 5 fuzz。",
+        "date": "2026-12-05"
+      },
+      "notes": "每次保存都全量 extract_outline（load_loro + get_deep_value）、无条件 remember/refreshContext/getVaultStatus、持锁重写 60–100KB first-paint 缓存；list_recent/list_trash 走全量 list_tree + 逐页 page_entry；links 缺 dst 索引、chunks 缺 doc_id 索引。实现由 GPT-6.2 Sol 委派完成，主控审查 diff（196+/32-，无越界文件）后补了四处补丁并复跑全量门禁。refresh() 仍是 6 个桥调用（口径与理由见 spec 第 6 节），留作后续 feature。"
     },
     {
       "id": "F-043",
