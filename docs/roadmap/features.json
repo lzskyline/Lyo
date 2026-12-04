@@ -1074,7 +1074,7 @@
       "title": "编辑器渲染与交互性能",
       "phase": "P3",
       "spec": "docs/specs/043-editor-render-perf.md",
-      "status": "todo",
+      "status": "in_progress",
       "depends_on": ["F-039", "F-032", "F-034"],
       "acceptance": [
         "AC-043-01",
