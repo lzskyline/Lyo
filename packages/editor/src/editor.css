@@ -107,17 +107,42 @@
 .lyo-editor
   .ProseMirror
   :is(ul, ol)
-  > :is(li, li[data-type="task-item"] > div)
+  :is(li:not([data-type="task-item"]), li[data-type="task-item"] > div)
   > :is(ul:not([data-type="task-list"]), ol) {
   margin-block: 0;
-  border-inline-start: calc(var(--lyo-space-half) / 2) solid
-    var(--lyo-border-hairline);
+  border-inline-start: var(--lyo-space-px) solid var(--lyo-border-hairline);
+  /* Extend into the parent's marker gutter while keeping the child text aligned. */
+  --lyo-list-guide-inset: calc(
+    var(--lyo-space-3) +
+    var(--lyo-space-1) -
+    var(--lyo-space-px)
+  );
+  display: flow-root;
+  margin-inline-start: calc(-1 * var(--lyo-list-guide-inset));
+  padding-inline-start: calc(
+    var(--lyo-size-list-indent) +
+    var(--lyo-list-guide-inset) -
+    var(--lyo-space-px)
+  );
+}
+
+.lyo-editor
+  .ProseMirror
+  ul[data-type="task-list"]
+  > li[data-type="task-item"]
+  > div
+  > :is(ul:not([data-type="task-list"]), ol) {
+  --lyo-list-guide-inset: calc(
+    var(--lyo-space-task-gap) +
+    var(--lyo-size-task-checkbox) /
+    2
+  );
 }
 
 .lyo-editor
   .ProseMirror
   :is(ul, ol)
-  > :is(li, li[data-type="task-item"] > div)
+  :is(li:not([data-type="task-item"]), li[data-type="task-item"] > div)
   > ul:not([data-type="task-list"]) {
   list-style: circle;
 }
@@ -125,7 +150,7 @@
 .lyo-editor
   .ProseMirror
   :is(ul, ol)
-  > :is(li, li[data-type="task-item"] > div)
+  :is(li:not([data-type="task-item"]), li[data-type="task-item"] > div)
   > ol {
   list-style: lower-alpha;
 }
@@ -133,9 +158,9 @@
 .lyo-editor
   .ProseMirror
   :is(ul, ol)
-  > :is(li, li[data-type="task-item"] > div)
+  :is(li:not([data-type="task-item"]), li[data-type="task-item"] > div)
   > :is(ul, ol)
-  > :is(li, li[data-type="task-item"] > div)
+  :is(li:not([data-type="task-item"]), li[data-type="task-item"] > div)
   > ul:not([data-type="task-list"]) {
   list-style: square;
 }
@@ -143,9 +168,9 @@
 .lyo-editor
   .ProseMirror
   :is(ul, ol)
-  > :is(li, li[data-type="task-item"] > div)
+  :is(li:not([data-type="task-item"]), li[data-type="task-item"] > div)
   > :is(ul, ol)
-  > :is(li, li[data-type="task-item"] > div)
+  :is(li:not([data-type="task-item"]), li[data-type="task-item"] > div)
   > ol {
   list-style: lower-roman;
 }

@@ -2,13 +2,14 @@ import {
   Fragment,
   type NodeType,
   type Node as ProseMirrorNode,
+  Slice,
 } from "prosemirror-model";
 import {
   type EditorState,
   TextSelection,
   type Transaction,
 } from "prosemirror-state";
-import { StepMap } from "prosemirror-transform";
+import { ReplaceStep, StepMap } from "prosemirror-transform";
 import type { SemanticColor } from "../../doc-schema/src/generated/schema";
 import { normalizeSemanticColor } from "./schema";
 
@@ -165,7 +166,7 @@ export function isBlockList(node: ProseMirrorNode): boolean {
   return listTypes.has(node.type.name);
 }
 
-export function listItemAt(state: EditorState, pos: number) {
+export function listItemAt(state: Pick<EditorState, "doc">, pos: number) {
   if (!Number.isInteger(pos) || pos < 0 || pos >= state.doc.content.size)
     return null;
   const at = state.doc.resolve(pos);
@@ -339,7 +340,7 @@ export function convertBlockTransactionAtPos(
   const item = listItemAt(state, pos);
   const target = blockType(state, type);
   if (!item || !target) return null;
-  const { at, node, parent, index } = item;
+  const { node, parent, index } = item;
   if (type === "list_item" || type === "task_item") {
     if (!target.validContent(node.content)) return null;
     const replacement = target.createChecked(attrs ?? node.attrs, node.content);
@@ -372,24 +373,36 @@ export function convertBlockTransactionAtPos(
   } else {
     return null;
   }
+  const tr = state.tr;
+  return replaceListItem(tr, item, Fragment.fromArray(converted)) === null
+    ? null
+    : tr;
+}
+
+export function replaceListItem(
+  tr: Transaction,
+  { at, parent, index }: NonNullable<ReturnType<typeof listItemAt>>,
+  blocks: Fragment,
+): number | null {
   // Split around the converted item to preserve document order and numbering.
   const children = parent.content.content;
-  if (index > 0)
-    converted.unshift(
-      parent.copy(Fragment.fromArray(children.slice(0, index))),
-    );
+  const leading = index
+    ? parent.copy(Fragment.fromArray(children.slice(0, index)))
+    : null;
+  let replacement = Fragment.from(leading).append(blocks);
   if (index + 1 < children.length) {
     const tailAttrs =
       parent.type.name === "ordered_list"
         ? { ...parent.attrs, order: Number(parent.attrs.order) + index + 1 }
         : parent.attrs;
-    converted.push(
-      parent.type.createChecked(tailAttrs, children.slice(index + 1)),
+    replacement = replacement.append(
+      Fragment.from(
+        parent.type.createChecked(tailAttrs, children.slice(index + 1)),
+      ),
     );
   }
-  const replacement = Fragment.fromArray(converted);
   const before = at.before();
-  const outside = state.doc.resolve(before);
+  const outside = tr.doc.resolve(before);
   if (
     !outside.parent.canReplace(
       outside.index(),
@@ -398,7 +411,14 @@ export function convertBlockTransactionAtPos(
     )
   )
     return null;
-  return state.tr.replaceWith(before, before + parent.nodeSize, replacement);
+  tr.step(
+    new ReplaceStep(
+      before,
+      before + parent.nodeSize,
+      new Slice(replacement, 0, 0),
+    ),
+  );
+  return before + (leading?.nodeSize ?? 0);
 }
 
 export function convertBlockTransaction(

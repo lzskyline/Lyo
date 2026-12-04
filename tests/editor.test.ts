@@ -1068,7 +1068,6 @@ describe("F-007 live EditorView regressions", () => {
     const first = view.state.doc.firstChild?.firstChild;
     if (!first) throw new Error("Missing list item");
     select(view, first.nodeSize + 3);
-    press(view, "Tab", { shiftKey: true });
     expect(view.state.doc.firstChild?.childCount).toBe(3);
     expect(press(view, "Backspace").defaultPrevented).toBe(true);
     expect(
@@ -4267,5 +4266,447 @@ describe("F-030 code block IME recovery", () => {
     });
     expect(view.state.doc.firstChild?.textContent).toBe("sam!e");
     expect(code.textContent).toBe("sam!e");
+  });
+});
+
+describe("F-036 list interaction correctness", () => {
+  beforeEach(() => {
+    vi.spyOn(EditorView.prototype, "coordsAtPos").mockReturnValue({
+      left: 0,
+      right: 0,
+      top: 0,
+      bottom: 0,
+    });
+  });
+  const {
+    doc,
+    paragraph,
+    bullet_list,
+    ordered_list,
+    task_list,
+    list_item,
+    task_item,
+    code_block,
+    table,
+    table_row,
+    table_cell,
+    table_header,
+    blockquote,
+    callout,
+    toggle,
+  } = editorSchema.nodes;
+  const p = (text: string) =>
+    paragraph.create(null, text ? editorSchema.text(text) : null);
+  const li = (text: string, ...children: ProseMirrorNode[]) =>
+    list_item.create(null, [p(text), ...children]);
+  const task = (text: string, ...children: ProseMirrorNode[]) =>
+    task_item.create({ checked: true }, [p(text), ...children]);
+  const selectText = (view: EditorView, text: string, offset = text.length) => {
+    let pos = -1;
+    view.state.doc.descendants((node, start) => {
+      if (node.isTextblock && node.textContent === text)
+        pos = start + 1 + offset;
+    });
+    expect(pos, text).toBeGreaterThan(-1);
+    select(view, pos);
+  };
+
+  it.each([
+    ["paragraph", p("plain"), "plain"],
+    [
+      "list first item",
+      bullet_list.create(null, [li("first"), li("other")]),
+      "first",
+    ],
+    [
+      "second level",
+      ordered_list.create({ order: 7 }, [
+        li("parent", bullet_list.create(null, [li("second")])),
+      ]),
+      "second",
+    ],
+    [
+      "third level",
+      bullet_list.create(null, [
+        li(
+          "parent",
+          task_list.create(null, [
+            task("second", ordered_list.create(null, [li("third")])),
+          ]),
+        ),
+      ]),
+      "third",
+    ],
+    ["code block", code_block.create(null, editorSchema.text("code")), "code"],
+    [
+      "table cell",
+      table.create(
+        null,
+        table_row.create(null, table_cell.create(null, p("cell"))),
+      ),
+      "cell",
+    ],
+    [
+      "table header",
+      table.create(
+        null,
+        table_row.create(null, table_header.create(null, p("header"))),
+      ),
+      "header",
+    ],
+    ["blockquote", blockquote.create(null, p("quote")), "quote"],
+    ["callout", callout.create(null, p("callout")), "callout"],
+    ["toggle body", toggle.create({ open: true }, p("toggle")), "toggle"],
+  ] as const)(
+    "AC-036-01 captures Tab and Shift-Tab in a %s",
+    (_label, block, content) => {
+      const view = mountView(doc.create(null, block));
+      view.focus();
+      selectText(view, content, 1);
+      const before = view.state;
+      expect(press(view, "Tab", { keyCode: 9 }).defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(view.dom);
+      if (block.type === code_block) {
+        expect(view.state.doc.textContent).toBe("  code");
+      } else {
+        expect(view.state).toBe(before);
+      }
+      expect(
+        press(view, "Tab", { shiftKey: true, keyCode: 9 }).defaultPrevented,
+      ).toBe(true);
+      expect(document.activeElement).toBe(view.dom);
+      expect(view.state.doc.textContent).toBe(before.doc.textContent);
+      view.state.doc.check();
+    },
+  );
+
+  it("AC-036-01 keeps the toggle summary focused for both Tab directions", async () => {
+    const mounted = mountLyoEditor({
+      docId: "f036-toggle",
+      initialSnapshot: doc
+        .create(null, toggle.create({ open: true, summary: "标题" }, p("body")))
+        .toJSON(),
+    });
+    await hydrate();
+    const view = mounted.view();
+    const summary = view.dom.querySelector<HTMLInputElement>(
+      ".lyo-toggle__summary",
+    );
+    if (!summary) throw new Error("Missing toggle summary");
+    act(() => summary.focus());
+    for (const shiftKey of [false, true]) {
+      const event = new KeyboardEvent("keydown", {
+        key: "Tab",
+        keyCode: 9,
+        shiftKey,
+        bubbles: true,
+        cancelable: true,
+      });
+      expect(summary.dispatchEvent(event)).toBe(false);
+      expect(document.activeElement).toBe(summary);
+      expect(summary.value).toBe("标题");
+    }
+  });
+
+  it("AC-036-02 lifts mixed lists one level per keypress and preserves the ordered fragments", () => {
+    const inner = ordered_list.create({ order: 7 }, [
+      li("first"),
+      li("move"),
+      li("last"),
+    ]);
+    const wrapper = callout.create({ tone: "blue" }, [p("inside"), inner]);
+    const outer = ordered_list.create({ order: 15 }, [
+      li(
+        "outside",
+        task_list.create(null, [task("parent", wrapper), task("next task")]),
+      ),
+      li("next ordered"),
+    ]);
+    const view = mountView(doc.create(null, outer));
+    selectText(view, "move", 2);
+    const outdent = () => {
+      expect(
+        press(view, "Tab", { shiftKey: true, keyCode: 9 }).defaultPrevented,
+      ).toBe(true);
+      view.state.doc.check();
+      expect(view.state.selection.$from.parent.textContent).toBe("move");
+      expect(view.state.selection.$from.parentOffset).toBe(2);
+    };
+    outdent();
+    const tasks = view.state.doc.child(0).child(0).child(1);
+    expect(tasks.childCount).toBe(3);
+    expect(tasks.child(0).attrs.checked).toBe(true);
+    expect(tasks.child(0).child(1).attrs.tone).toBe("blue");
+    expect(tasks.child(0).child(1).child(1).attrs.order).toBe(7);
+    expect(tasks.child(1).attrs.checked).toBe(false);
+    expect(tasks.child(1).child(1).attrs.order).toBe(9);
+    expect(tasks.child(2).textContent).toBe("next task");
+    outdent();
+    expect(view.state.doc.child(0).child(1).type).toBe(list_item);
+    outdent();
+    expect(view.state.doc.child(0).attrs.order).toBe(15);
+    expect(view.state.doc.child(1).type).toBe(paragraph);
+    expect(view.state.doc.child(2).attrs.order).toBe(9);
+    expect(view.state.doc.lastChild?.attrs.order).toBe(17);
+    expect(view.state.doc.textContent).toBe(
+      "outsideparentinsidefirstmovelastnext tasknext ordered",
+    );
+  });
+
+  it.each([blockquote, callout, toggle])(
+    "AC-036-02 outdents a list directly inside $name",
+    (wrapper) => {
+      const block = wrapper.create(
+        { open: true, tone: "blue" },
+        ordered_list.create({ order: 8 }, [
+          li("left"),
+          li("move"),
+          li("right"),
+        ]),
+      );
+      const view = mountView(doc.create(null, block));
+      selectText(view, "move");
+      press(view, "Tab", { shiftKey: true, keyCode: 9 });
+      view.state.doc.check();
+      const result = view.state.doc.child(0);
+      expect(result.type).toBe(wrapper);
+      expect(result.attrs).toEqual(block.attrs);
+      expect(result.child(0).attrs.order).toBe(8);
+      expect(result.child(1).type).toBe(paragraph);
+      expect(result.child(1).textContent).toBe("move");
+      expect(result.child(2).attrs.order).toBe(10);
+    },
+  );
+
+  it("AC-036-02 indents the actual sibling when identical ProseMirror nodes are reused", () => {
+    const entry = li("same");
+    const view = mountView(
+      doc.create(null, bullet_list.create(null, [entry, entry])),
+    );
+    selectText(view, "same", 2);
+    expect(press(view, "Tab", { keyCode: 9 }).defaultPrevented).toBe(true);
+    expect(view.state.doc.child(0).childCount).toBe(1);
+    expect(view.state.doc.child(0).child(0).child(1).child(0)).toBe(entry);
+    expect(view.state.selection.$from.parentOffset).toBe(2);
+  });
+
+  it("AC-036-02 turns an outdented heading item into a paragraph and keeps its text marks", () => {
+    const bold = editorSchema.marks.bold.create();
+    const heading = editorSchema.nodes.heading.create(
+      { level: 2 },
+      editorSchema.text("item", [bold]),
+    );
+    const view = mountView(
+      doc.create(
+        null,
+        bullet_list.create(
+          null,
+          list_item.create(null, [heading, p("other paragraph")]),
+        ),
+      ),
+    );
+    selectText(view, "item", 2);
+    expect(
+      press(view, "Tab", { shiftKey: true, keyCode: 9 }).defaultPrevented,
+    ).toBe(true);
+    view.state.doc.check();
+    expect(view.state.doc.child(0).type).toBe(paragraph);
+    expect(view.state.doc.child(0).firstChild?.marks).toEqual([bold]);
+    expect(view.state.doc.child(1).textContent).toBe("other paragraph");
+    expect(view.state.selection.$from.parentOffset).toBe(2);
+  });
+
+  it.each([ordered_list, task_list])(
+    "AC-036-03 converts list items and hoists slash blocks from $name",
+    (source) => {
+      for (const command of [
+        "bullet_list",
+        "ordered_list",
+        "task_list",
+        "paragraph",
+        "heading",
+        "code_block",
+        "blockquote",
+        "callout",
+        "toggle",
+        "table",
+        "diagram",
+        "math_block",
+        "image",
+        "file_attachment",
+        "horizontal_rule",
+      ]) {
+        const asItem = source === task_list ? task : li;
+        const list = source.create({ order: 7 }, [
+          asItem("left"),
+          asItem("/"),
+          asItem("right"),
+        ]);
+        const view = mountView(doc.create(null, list));
+        selectText(view, "/");
+        expect(
+          executeSlashCommand(view.state, (tr) => view.dispatch(tr), command),
+          command,
+        ).toBe(true);
+        const result = view.state.doc;
+        result.check();
+        expect(result.textContent, command).toBe("leftright");
+        let nestedLists = 0;
+        result.descendants((node, _pos, parent) => {
+          if (
+            [list_item, task_item].includes(parent?.type) &&
+            [bullet_list, ordered_list, task_list].includes(node.type)
+          )
+            nestedLists++;
+        });
+        expect(nestedLists, command).toBe(0);
+        const target =
+          source.name === command ? result.child(0) : result.child(1);
+        expect(target.type.name, command).toBe(command);
+        if (source === ordered_list && command !== source.name) {
+          expect(result.child(0).attrs.order).toBe(7);
+          expect(result.lastChild?.attrs.order).toBe(9);
+        }
+        expect(view.state.selection.$from.parent.isTextblock, command).toBe(
+          true,
+        );
+        expect(view.state.selection.$from.parent.textContent, command).toBe("");
+        const expectedBlocks = target.isAtom
+          ? 4
+          : source.name === command
+            ? 1
+            : 3;
+        expect(result.childCount, command).toBe(expectedBlocks);
+      }
+    },
+  );
+
+  it("AC-036-03 preserves surrounding text, existing children and nested wrapper content", () => {
+    const branch = toggle.create({ open: true, summary: "标题" }, [
+      p("before"),
+      p("prefix /cmd suffix"),
+      p("after"),
+    ]);
+    const tree = doc.create(
+      null,
+      bullet_list.create(
+        null,
+        li("parent", branch, bullet_list.create(null, li("existing child"))),
+      ),
+    );
+    const converted = mountView(tree);
+    selectText(converted, "prefix /cmd suffix", 11);
+    expect(
+      executeSlashCommand(
+        converted.state,
+        (tr) => converted.dispatch(tr),
+        "task_list",
+      ),
+    ).toBe(true);
+    expect(converted.state.doc.firstChild?.firstChild?.type).toBe(task_item);
+    expect(converted.state.selection.$from.parent.textContent).toBe(
+      "prefix  suffix",
+    );
+    expect(converted.state.selection.$from.parentOffset).toBe(7);
+    const lifted = mountView(tree);
+    selectText(lifted, "prefix /cmd suffix", 11);
+    expect(
+      executeSlashCommand(lifted.state, (tr) => lifted.dispatch(tr), "heading"),
+    ).toBe(true);
+    lifted.state.doc.check();
+    const result = lifted.state.doc;
+    expect(result.content.content.map((node) => node.type.name)).toEqual([
+      "paragraph",
+      "toggle",
+      "heading",
+      "toggle",
+      "bullet_list",
+    ]);
+    expect(result.child(1).attrs.summary).toBe("标题");
+    expect(result.child(1).textContent).toBe("beforeprefix  suffix");
+    expect(result.child(3).attrs.summary).toBeNull();
+    expect(result.child(3).textContent).toBe("after");
+    expect(result.child(4).textContent).toBe("existing child");
+    expect(lifted.state.selection.$from.parent.type.name).toBe("heading");
+  });
+
+  it.each(["blockquote", "callout", "toggle", "table_cell", "table_header"])(
+    "AC-036-03 AC-036-05 inserts all container commands legally from %s",
+    (name) => {
+      const cell = name === "table_cell" || name === "table_header";
+      for (const command of ["blockquote", "callout", "toggle", "table"]) {
+        const wrapper = editorSchema.nodes[name].create(
+          { open: true, tone: "blue" },
+          p("/"),
+        );
+        const source = cell
+          ? table.create(null, table_row.create(null, wrapper))
+          : wrapper;
+        const view = mountView(doc.create(null, source));
+        selectText(view, "/");
+        expect(
+          executeSlashCommand(view.state, (tr) => view.dispatch(tr), command),
+          command,
+        ).toBe(true);
+        view.state.doc.check();
+        const old = view.state.doc.child(0);
+        if (command === "table" && cell) {
+          expect(old.child(0).child(0).firstChild?.type).toBe(paragraph);
+          expect(view.state.doc.child(1).type).toBe(table);
+        } else {
+          const parent = cell ? old.child(0).child(0) : old;
+          expect(parent.childCount).toBe(1);
+          expect(parent.child(0).type.name).toBe(command);
+        }
+        expect(view.state.selection.$from.parent.type).toBe(paragraph);
+      }
+    },
+  );
+
+  it("AC-036-04 keeps the 20px text step, the token hairline, and the task gutter offset", () => {
+    const styles = readFileSync(
+      resolve("packages/editor/src/editor.css"),
+      "utf8",
+    );
+    expect(styles).toContain(
+      "border-inline-start: var(--lyo-space-px) solid var(--lyo-border-hairline)",
+    );
+    expect(styles).toContain(
+      "margin-inline-start: calc(-1 * var(--lyo-list-guide-inset))",
+    );
+    expect(styles).toMatch(
+      /var\(--lyo-size-list-indent\)\s*\+\s*var\(--lyo-list-guide-inset\)\s*-\s*var\(--lyo-space-px\)/,
+    );
+    expect(styles).toMatch(
+      /var\(--lyo-space-task-gap\)\s*\+\s*var\(--lyo-size-task-checkbox\)\s*\/\s*2/,
+    );
+    expect(styles).toMatch(
+      /:is\(ul:not\(\[data-type="task-list"\]\), ol\)\s*\{\s*margin-block: 0;/,
+    );
+    expect(styles).toContain("display: flow-root");
+  });
+
+  it("AC-036-05 uses native prose navigation, keeps idle Escape available, and handles code edges", () => {
+    const view = mountView(
+      doc.create(null, [
+        p("before"),
+        code_block.create(null, editorSchema.text("first\nlast")),
+        p("after"),
+      ]),
+    );
+    selectText(view, "before", 0);
+    expect(press(view, "Escape").defaultPrevented).toBe(false);
+    for (const key of ["ArrowUp", "ArrowDown", "Home", "End"])
+      expect(press(view, key).defaultPrevented).toBe(false);
+    selectText(view, "first\nlast", 2);
+    expect(press(view, "Home").defaultPrevented).toBe(true);
+    expect(view.state.selection.$from.parentOffset).toBe(0);
+    expect(press(view, "End").defaultPrevented).toBe(true);
+    expect(view.state.selection.$from.parentOffset).toBe(5);
+    expect(press(view, "ArrowUp").defaultPrevented).toBe(true);
+    expect(view.state.selection.$from.parent.textContent).toBe("before");
+    selectText(view, "first\nlast", 7);
+    expect(press(view, "ArrowDown").defaultPrevented).toBe(true);
+    expect(view.state.selection.$from.parent.textContent).toBe("after");
   });
 });

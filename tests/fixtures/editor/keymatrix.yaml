@@ -18,7 +18,7 @@
   key: Tab
   block: paragraph
   position: middle
-  expected: {block: paragraph, contains: [text]}
+  expected: {block: paragraph, contains: [text], changed: false}
 - id: heading-enter
   key: Enter
   block: heading
@@ -33,7 +33,7 @@
   key: Tab
   block: heading
   position: middle
-  expected: {block: heading}
+  expected: {block: heading, changed: false}
 - id: bullet-enter
   key: Enter
   block: bullet_list
@@ -53,7 +53,7 @@
   key: Shift-Tab
   block: bullet_list
   position: middle
-  expected: {block: bullet_list, indent: 0, changed: false}
+  expected: {block: paragraph, listExit: true, indent: 0}
 - id: ordered-enter
   key: Enter
   block: ordered_list

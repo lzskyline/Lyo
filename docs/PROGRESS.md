@@ -2,6 +2,13 @@
 
 > 仅滚动保留最近 20 条，更早记录留在 git 历史。
 
+- **2026-12-04** | 主控：Claude Opus 5.5 | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-036
+  - 列表交互正确性（`F-036`）：修掉 Shift-Tab 焦点逃逸这一键盘陷阱——`handleKeyDown` 对 Tab 早返回 `true` 永远捕获，并新增 `view()` 层 DOM `keydown` 监听对编辑器与嵌入文本域（折叠摘要、图表源码）`preventDefault`；`applyTab` 不再在段落插入字面制表符，无动作时返回 `true` 且不派发空事务。
+  - Shift-Tab 反缩进重写：`listIndent` 移除 `listDepth < 3` 早退，改为经 `promoteListItem` / `liftCurrentBlock` 逐级提升至顶层段落，保留兄弟项与拆分后的有序编号；表格单元格内的列表保持完整。斜杠插入改为按上下文结构化：列表类命令在当前层转换（`list_item` ↔ `task_item`），块类命令提升为父列表同级兄弟并移除空父列表，全部经 `canReplace` 校验，不再产生 `list_item > 列表` 的错误嵌套。
+  - 引导线改为负 margin 伸入父项标记槽（`--lyo-list-guide-inset`），线与子项标记实测最小间距 8.75px、线宽 1px、普通列表两层缩进 40px，嵌套待办列表无线。**残留风险**：宽序号（如 `100.`）超出固定 20px 缩进时，线与标记间距可能低于 8px，需后续给有序列表固定标记槽。
+  - 四类相邻风险（焦点逃逸其他键、容器内插入结构、空事务派发、混排引导线）逐项复核并记录结论。主控审查 diff 无阻塞问题（核实 `keymatrix.yaml` 的 Tab 期望变更是规格要求的行为变更而非削弱断言），独立复跑 `just check`、`just verify`（300 Vitest + 81 Rust + 5 fuzz + 10/10 harness + Vite build，退出码 0）、`check-specs --verify-ac F-036` 全绿，并执行 `just release mac` 本地重编译。
+  - 下一步：等待用户实机验收；backlog 余 B-7、B-9。
+
 - **2026-12-04** | 主控：Claude Opus 5.5 | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-035
   - 视觉打磨批次（`F-035`）：重画 `row-above`/`row-below`/`col-left`/`col-right` 四个表格插入图标（原两两路径完全相同，工具栏 4 个按钮只有 2 个图标），以加号方位区分；侧栏树行、图标按钮、菜单项、面包屑、首页行、Tab 六类交互补 `--lyo-duration-fast`/`--lyo-ease-standard` 过渡（WebKit 实测 120ms）；侧栏与右栏折叠由 `display: none` 改为 `grid-template-columns` 宽度过渡（180ms），桌面端用 `[hidden]` + `visibility` 保持轨道收拢期间可见。
   - 窄屏手柄采用方案 A 保留 56px 正文侧边距（899/720/390px 视口手柄均可命中、无横向溢出）；合并 `data-bg-color` 的 8 份重复与 `callout` 8 个 tone 重复，圆角/内边距/间距改用新增 token（`radius.2`、`space.px`、`space.paragraph-nested`、`space.task-gap`、`size.task-checkbox` 等），深浅色计算样式逐项一致；段落间距顶层 6px→10px、嵌套保持 6px，侧栏区块标题字重 500→600；`fonts.code` 加入 `SFMono-Regular` 与 `Menlo` 修复 macOS 回落 Courier，关闭 B-10。
@@ -91,9 +98,3 @@
   - 完成基于 Claude Opus 5.5（`xhigh`）蓝图的收官阶段 `F-018`（统一弹窗、抽屉与 Spotlight 命令面板体系）：重构统一 `Dialog` 骨架（支持 `dialog`/`drawer`/`palette` 变体与 `md`/`lg` 尺寸，`<dialog>` 自绘暗色兼容遮罩、防拖选误关遮罩守卫、`Esc`/关闭按钮与焦点自动归还）；将超长同步与备份弹窗拆分为 3 Tab（状态与同步 / VPS 服务器 / Koofr 容灾备份，面板常驻 DOM 以 `hidden` 切换、键盘方向键导航、顶部同步健康概览卡 + 3×2 状态栅格与设备 ID 复制 + 2 列紧凑表单）；卡片化无 Tab 导入与导出弹窗（3 列磁贴导出 + 并排次按钮导入 + 成功/警告色反馈条）；升级 ⌘K 为 Spotlight 命令面板（52px 搜索行、左蓝条高亮、`mark` 命中与底部键盘提示）；统一历史版本（竖向时间线 + 绿红 Diff + footer 恢复）与回收站抽屉；将错误提示与大批量删除撤销横幅迁至 `main.lyo-workspace` 内固定底部 `.lyo-toast-region`（不占文档流、永不自动消失）。
   - 在 `tests/app-shell.test.ts` 新增 6 项真实 JSDOM 交互测试完整覆盖 `AC-018-01`…`AC-018-06`；主控逐行审计一次通过，独立复跑 `just verify`（119 Vitest + 65 Rust + 10/10 harness + Biome 0 error/0 warning + Vite build）与 `check-specs --verify-ac F-018` 全绿。
   - 下一步：执行全量实机视觉对比（浅色/深色主工作区 + 3 Tab 同步弹窗 + 导入导出卡片 + ⌘K Spotlight）、验证 `just doctor` / `just verify-recovery` / `cargo deny check` 并执行 `just release mac` 输出签名版 `Lyo.app` 与 `lyo-sync-server` 完成最终交付。
-
-- **2026-12-03** | 主控：Gemini 4 Neon | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-017
-  - 完成基于 Claude Opus 5.5（`xhigh`）蓝图的第二阶段 `F-017`（飞书级所见即所得编辑器悬浮层与全块级排版）：新增 `floating.ts` / `blockHandle.ts` / `colors.ts` / `Icon.tsx`；落地零布局位移的选区悬浮 Pill（含原位链接输入与浮动圆形语义色板）、上下文单行悬浮表格栏（真实表格节点锚定 + 7 色 `td/th[data-background]` 双主题渲染 + 彻底移除英文色名文本按钮）、左槽 `+`/`⋮⋮` 块手柄与全套块菜单；在 `blockActions.ts` 加法新增经 `view.dispatch` 接入 Loro 与撤销栈的 `moveBlockTransaction`（修复下移交换）、`setBlockSemanticColorTransaction` 与 `convertBlockTransaction`；升级 Slash/Mention 菜单支持方向键循环与 `aria-activedescendant` 同步、4 组分组、新增 H2/H3、隐藏内部未知块并修复 Toggle 插入默认展开；全量精修 `editor.css`（15px/1.7 正文、柔和 tint Callout 卡片与图标槽、16px 自定义 TaskList 复选框、圆角代码块与 11px 语言角标、0.875em 行内代码与圆角固定布局表格）。
-  - 两轮逐行审查先后拦截并修复视口/shell 坐标混用、工具栏色块平铺溢出、表格表头/底色层级取值错误、`editor.css` 清理回归（TaskList 4px 尺寸、Callout 44px 内边距、误删 `[data-text-color]`/`blockquote`/`ul`/`ol`）、红切蓝误删色、左槽移入 `pointerleave` 消失以及 F-017 占位测试升级为真实挂载断言。
-  - 主控复跑门禁：`just verify`（113 Vitest + 65 Rust + 10/10 harness + Biome 0 error/0 warning + Vite build）、`check-specs --verify-ac F-017` 全绿。
-  - 下一步：编写 `docs/specs/018-dialogs-overlays.md` 并推进最后一项 UI 重构 `F-018`（统一弹窗、抽屉与 Spotlight 命令面板体系），随后复拍新界面截图验收并执行最终 macOS 打包。

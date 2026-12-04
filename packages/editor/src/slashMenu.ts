@@ -1,10 +1,13 @@
+import { Fragment, Slice } from "prosemirror-model";
 import {
   type EditorState,
   Plugin,
   TextSelection,
   type Transaction,
 } from "prosemirror-state";
+import { ReplaceStep } from "prosemirror-transform";
 import type { EditorView } from "prosemirror-view";
+import { isBlockList, listItemAt, replaceListItem } from "./blockActions";
 import { emptyAttachmentAttrs } from "./fileAttachmentView";
 import type { IconName } from "./Icon";
 import { type MentionQuery, parseMentionQuery } from "./mentions";
@@ -348,26 +351,118 @@ function slashTransaction(
   const trigger = editorMenuTrigger(state);
   if (trigger?.kind === "mention") return undefined;
   const tr = state.tr;
-  const blockStart = $from.before();
-  const blockEnd = $from.after();
   const keepBlock =
-    trigger && (trigger.from !== $from.start() || trigger.to !== $from.end());
-  if (keepBlock) tr.delete(trigger.from, trigger.to);
-  const position = tr.mapping.map(keepBlock ? blockEnd : blockStart);
-  const end = keepBlock ? position : tr.mapping.map(blockEnd);
-  const $position = tr.doc.resolve(position);
-  if (
-    !$position.parent.canReplaceWith(
-      $position.index(),
-      $position.index() + Number(!keepBlock),
-      replacement.type,
+    !!trigger && (trigger.from !== $from.start() || trigger.to !== $from.end());
+  if (trigger) tr.delete(trigger.from, trigger.to);
+
+  const $cursor = tr.selection.$from;
+  let listItemDepth = 0;
+  let tableDepth = 0;
+  for (let depth = $cursor.depth - 1; depth > 0; depth -= 1) {
+    const name = $cursor.node(depth).type.name;
+    if (name === "table_cell" || name === "table_header") break;
+    if (name === "list_item" || name === "task_item") {
+      listItemDepth = depth;
+      break;
+    }
+  }
+  if (item.type === "table") {
+    // A new table goes after the outermost existing table. Keep its rows and
+    // cells intact, even when the cursor sits in a list within a cell.
+    for (let depth = $cursor.depth - 1; depth > 0; depth -= 1)
+      if ($cursor.node(depth).type.name === "table") tableDepth = depth;
+  }
+
+  const blocks = Fragment.from(
+    replacement.isAtom
+      ? [replacement, state.schema.nodes.paragraph.create()]
+      : replacement,
+  );
+  let position: number;
+  if (item.type === "table" && tableDepth) {
+    position = $cursor.after(tableDepth);
+    const parent = $cursor.node(-1);
+    const index = $cursor.index(-1);
+    if (!keepBlock && trigger && parent.canReplace(index, index + 1)) {
+      const step = new ReplaceStep(
+        $cursor.before(),
+        $cursor.after(),
+        Slice.empty,
+      );
+      tr.step(step);
+      position = step.getMap().map(position);
+    }
+    const $position = tr.doc.resolve(position);
+    if (
+      !$position.parent.canReplace($position.index(), $position.index(), blocks)
     )
-  )
-    return undefined;
-  const blocks = replacement.isAtom
-    ? [replacement, state.schema.nodes.paragraph.create()]
-    : replacement;
-  tr.replaceWith(position, end, blocks);
+      return undefined;
+    tr.step(new ReplaceStep(position, position, new Slice(blocks, 0, 0)));
+  } else if (listItemDepth) {
+    const source = listItemAt(tr, $cursor.before(listItemDepth));
+    if (!source) return undefined;
+    if (isBlockList(replacement)) {
+      if (source.parent.type === replacement.type) return tr;
+      const targetItem = replacement.firstChild?.type;
+      if (!targetItem) return undefined;
+      const converted = replacement.copy(
+        Fragment.from(
+          targetItem.createChecked(source.node.attrs, source.node.content),
+        ),
+      );
+      const start = replaceListItem(tr, source, Fragment.from(converted));
+      if (start === null) return undefined;
+      const offset = $cursor.pos - $cursor.start(listItemDepth);
+      return tr.setSelection(TextSelection.create(tr.doc, start + 2 + offset));
+    }
+    let leading = keepBlock ? Fragment.from($cursor.parent) : Fragment.empty;
+    let trailing = Fragment.empty;
+    for (let depth = $cursor.depth - 1; depth >= listItemDepth; depth -= 1) {
+      const wrapper = $cursor.node(depth);
+      const index = $cursor.index(depth);
+      leading = Fragment.fromArray(
+        wrapper.content.content.slice(0, index),
+      ).append(leading);
+      trailing = trailing.append(
+        Fragment.fromArray(wrapper.content.content.slice(index + 1)),
+      );
+      if (depth === listItemDepth) break;
+      if (leading.size) leading = Fragment.from(wrapper.copy(leading));
+      if (trailing.size) {
+        const attrs =
+          wrapper.type.name === "toggle" && leading.size
+            ? { ...wrapper.attrs, summary: null }
+            : wrapper.attrs;
+        trailing = Fragment.from(wrapper.type.createChecked(attrs, trailing));
+      } else if (
+        !leading.size &&
+        wrapper.type.name === "toggle" &&
+        wrapper.attrs.summary
+      ) {
+        leading = Fragment.from(wrapper);
+      }
+    }
+    const start = replaceListItem(
+      tr,
+      source,
+      leading.append(blocks).append(trailing),
+    );
+    if (start === null) return undefined;
+    position = start + leading.size;
+  } else {
+    const end = $cursor.after();
+    position = keepBlock ? end : $cursor.before();
+    const $position = tr.doc.resolve(position);
+    if (
+      !$position.parent.canReplace(
+        $position.index(),
+        $position.index() + Number(!keepBlock),
+        blocks,
+      )
+    )
+      return undefined;
+    tr.step(new ReplaceStep(position, end, new Slice(blocks, 0, 0)));
+  }
   if (item.type === "file_attachment")
     tr.setMeta("chooseAttachmentAt", position);
   if (item.type === "image") tr.setMeta("chooseImageAt", position);

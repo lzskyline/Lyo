@@ -891,6 +891,32 @@
         "date": "2026-12-04"
       },
       "notes": "主控 2026-12-04 全量视觉审查定位 7 项：图标重复（row-above/row-below、col-left/col-right 路径相同）、交互态缺过渡、侧栏折叠瞬移、窄屏手柄溢出、样式重复与硬编码、排版层级、代码字体回落。排版一项经 wolai REA 修正：H4 与正文字号接近属行业通行做法（wolai H5 与正文同字号，仅靠字重区分），故不改字号体系，只调段落间距与侧栏标题层级。"
+    },
+    {
+      "id": "F-036",
+      "title": "列表交互正确性（Tab 反缩进焦点逃逸、斜杠插入格式、引导线对齐）",
+      "phase": "P3",
+      "spec": "docs/specs/036-list-interaction-correctness.md",
+      "status": "done",
+      "depends_on": ["F-034", "F-024"],
+      "acceptance": [
+        "AC-036-01",
+        "AC-036-02",
+        "AC-036-03",
+        "AC-036-04",
+        "AC-036-05"
+      ],
+      "evidence": {
+        "executor": "codex/icodeproxy/gpt-6.2-sol",
+        "commands": [
+          "just check",
+          "just verify",
+          "node scripts/harness/check-specs.mjs --verify-ac F-036"
+        ],
+        "summary": "Tab/Shift-Tab 在 handleKeyDown 早返回 true 永远捕获，并新增 view() 层 DOM keydown 监听对编辑器与嵌入文本域（折叠摘要、图表源码）preventDefault，彻底消除焦点逃逸；applyTab 不再在段落插入字面制表符，无动作时返回 true 且不派发空事务。listIndent 移除 listDepth<3 早退，Shift-Tab 改为经 promoteListItem / liftCurrentBlock 逐级提升至顶层段落，保留兄弟项与拆分后的有序编号；表格单元格内的列表保持完整。斜杠插入改为按上下文结构化：列表类命令在当前层转换（list_item↔task_item），块类命令提升为父列表同级兄弟并移除空父列表，表格内插入新表落在最外层表格之后，全部经 canReplace 校验。引导线改为负 margin 伸入父项标记槽（--lyo-list-guide-inset），线与子项标记实测最小间距 8.75px、线宽 1px、普通列表两层缩进 40px，嵌套待办列表无线；待办下普通列表对准复选框中心。四类相邻风险（焦点逃逸其他键、容器内插入结构、空事务派发、混排引导线）逐项复核并记录。",
+        "date": "2026-12-04"
+      },
+      "notes": "用户 2026-12-04 反馈三处细节缺陷并要求全面排查同类问题：Shift-Tab 不反缩进而是触发浏览器焦点遍历（键盘陷阱）；列表内用斜杠插入列表产生 list_item 套列表的错误结构；F-034 引导线未对齐父项序号且离子项标记太近。主控已定位三处根因并要求排查焦点逃逸、容器内插入结构、空事务派发、列表组合下引导线四类同类风险。"
     }
   ],
   "backlog": [

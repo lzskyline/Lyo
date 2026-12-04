@@ -296,6 +296,22 @@ function promoteEmptyListItem(
   itemDepth: number,
   outerItemDepth: number,
 ): boolean {
+  const outerItem = state.selection.$from.node(outerItemDepth);
+  const item = outerItem.type.create(
+    null,
+    state.schema.nodes.paragraph.create(),
+  );
+  return promoteListItem(state, tr, itemDepth, outerItemDepth, item, 2);
+}
+
+function promoteListItem(
+  state: EditorState,
+  tr: Transaction,
+  itemDepth: number,
+  outerItemDepth: number,
+  item: ProseMirrorNode,
+  cursorOffset: number,
+): boolean {
   const { $from } = state.selection;
   const listDepth = itemDepth - 1;
   const list = $from.node(listDepth);
@@ -303,13 +319,7 @@ function promoteEmptyListItem(
   const trailing = listSlice(list, index + 1, list.childCount);
 
   // Following siblings stay nested under the promoted item, as with liftListItem.
-  const outerItem = $from.node(outerItemDepth);
-  const promoted = outerItem.type.create(
-    outerItem.type.name === "task_item" ? { checked: false } : null,
-    Fragment.from(state.schema.nodes.paragraph.create()).append(
-      Fragment.from(trailing),
-    ),
-  );
+  const promoted = item.copy(item.content.append(Fragment.from(trailing)));
 
   let retained = listSlice(list, 0, index);
   for (let depth = listDepth - 1; depth >= outerItemDepth; depth -= 1) {
@@ -326,7 +336,9 @@ function promoteEmptyListItem(
   const pos = $from.before(outerItemDepth);
   const replacement = Fragment.fromArray([retained, promoted]);
   if (!replaceBlocks(tr, tr.doc.resolve(pos), 1, replacement)) return false;
-  tr.setSelection(TextSelection.create(tr.doc, pos + retained.nodeSize + 2));
+  tr.setSelection(
+    TextSelection.create(tr.doc, pos + retained.nodeSize + cursorOffset),
+  );
   return true;
 }
 
@@ -383,7 +395,10 @@ function moveVerticallyFromCode(tr: Transaction, key: string): boolean {
   if (key === "ArrowUp") {
     if (text.slice(0, $from.parentOffset).includes("\n")) return false;
     const before = tr.doc.resolve($from.before());
-    return before.index() === 0 && insertParagraph(tr, before.pos);
+    const selection = adjacentBlockSelection(before, -1);
+    if (!selection) return insertParagraph(tr, before.pos);
+    tr.setSelection(selection).scrollIntoView();
+    return true;
   }
   if (text.includes("\n", $from.parentOffset)) return false;
   const after = tr.doc.resolve($from.after());
@@ -639,55 +654,44 @@ function applyBackspace(state: EditorState, tr: Transaction): boolean {
 function listIndent(
   state: EditorState,
   tr: Transaction,
+  itemDepth: number,
   reverse: boolean,
 ): boolean {
-  const itemDepth = ancestorDepth(state, listItemNames);
-  if (itemDepth === undefined) return false;
   const listDepth = itemDepth - 1;
   const $from = state.selection.$from;
   const list = $from.node(listDepth);
   const item = $from.node(itemDepth);
-  const index = list.content.content.indexOf(item);
-  if (index < 0) return false;
-  const listPos = $from.before(listDepth);
-  const listItems = list.content.content.slice();
+  const index = $from.index(listDepth);
   const offset = $from.pos - $from.before(itemDepth);
   if (reverse) {
-    if (listDepth < 3) return true;
-    const outerList = $from.node(listDepth - 2);
-    const outerItem = $from.node(listDepth - 1);
-    if (outerItem.type !== item.type || outerList.type !== list.type)
+    const outerItemDepth = ancestorDepth(state, listItemNames, listDepth - 1);
+    // Keep table cells intact when a list item contains a table of its own.
+    const cellDepth = ancestorDepth(state, tableCells, listDepth - 1) ?? 0;
+    if (outerItemDepth === undefined || cellDepth > outerItemDepth) {
+      if (!liftCurrentBlock(state, tr, itemDepth)) return false;
+      if ($from.depth === itemDepth + 1 && $from.parent.type.name === "heading")
+        tr.setNodeMarkup(
+          tr.selection.$from.before(),
+          state.schema.nodes.paragraph,
+        );
       return true;
-
-    const outerPos = $from.before(listDepth - 2);
-    const outerIndex = $from.index(listDepth - 2);
-    const nestedIndex = $from.index(listDepth - 1);
-    const before = listItems.slice(0, index);
-    const after = listItems.slice(index + 1);
-    const outerContent = outerItem.content.content.slice();
-    outerContent.splice(
-      nestedIndex,
-      1,
-      ...(before.length ? [list.copy(Fragment.from(before))] : []),
+    }
+    const outerItemType = $from.node(outerItemDepth).type;
+    const promoted =
+      item.type === outerItemType
+        ? item
+        : outerItemType.create(null, item.content);
+    return promoteListItem(
+      state,
+      tr,
+      itemDepth,
+      outerItemDepth,
+      promoted,
+      offset,
     );
-    const parentItem = outerItem.copy(Fragment.from(outerContent));
-    const moved = after.length
-      ? item.copy(
-          item.content.append(Fragment.from(list.copy(Fragment.from(after)))),
-        )
-      : item;
-    const outerItems = outerList.content.content.slice();
-    outerItems.splice(outerIndex, 1, parentItem, moved);
-    tr.replaceWith(
-      outerPos,
-      outerPos + outerList.nodeSize,
-      outerList.copy(Fragment.from(outerItems)),
-    );
-    const cursor = $from.before(listDepth - 1) + parentItem.nodeSize + offset;
-    tr.setSelection(TextSelection.near(tr.doc.resolve(cursor)));
-    return true;
   }
 
+  const listItems = list.content.content.slice();
   const previous = listItems[index - 1];
   if (!previous) return true;
   const previousContent = previous.content.content.slice();
@@ -703,11 +707,16 @@ function listIndent(
     ),
   );
   listItems.splice(index - 1, 2, previous.copy(Fragment.from(previousContent)));
-  tr.replaceWith(
-    listPos,
-    listPos + list.nodeSize,
-    list.copy(Fragment.from(listItems)),
-  );
+  const $list = tr.doc.resolve($from.before(listDepth));
+  if (
+    !replaceBlocks(
+      tr,
+      $list,
+      1,
+      Fragment.from(list.copy(Fragment.from(listItems))),
+    )
+  )
+    return false;
   tr.setSelection(TextSelection.near(tr.doc.resolve(itemPos + offset)));
   return true;
 }
@@ -718,9 +727,13 @@ function applyTab(
   reverse: boolean,
 ): boolean {
   const { $from } = state.selection;
+  if (
+    !(state.selection instanceof TextSelection) ||
+    !$from.sameParent(state.selection.$to)
+  )
+    return true;
   if ($from.parent.type.spec.code) {
     const { $to } = state.selection;
-    if (!$from.sameParent($to)) return false;
     const text = $from.parent.textContent;
     let line =
       $from.parentOffset === 0
@@ -740,9 +753,10 @@ function applyTab(
     }
     return true;
   }
-  if (ancestorDepth(state, listItemNames) !== undefined)
-    return listIndent(state, tr, reverse);
-  tr.insertText(reverse ? "" : "\t");
+  const itemDepth = ancestorDepth(state, listItemNames);
+  const cellDepth = ancestorDepth(state, tableCells) ?? 0;
+  if (itemDepth !== undefined && itemDepth > cellDepth)
+    listIndent(state, tr, itemDepth, reverse);
   return true;
 }
 
@@ -822,8 +836,43 @@ export function runKeyAction(
 
 export function createEditorKeymap(): Plugin {
   return new Plugin({
+    view(view) {
+      const keepEditorFocus = (event: KeyboardEvent) => {
+        if (
+          event.key === "Tab" &&
+          !event.defaultPrevented &&
+          !event.altKey &&
+          !event.metaKey &&
+          !event.ctrlKey &&
+          view.editable &&
+          (event.target === view.dom ||
+            (event.target instanceof Element &&
+              event.target.matches(
+                ".lyo-toggle__summary, .lyo-diagram-block__source",
+              )))
+        )
+          event.preventDefault();
+      };
+      // ProseMirror skips its keymap during IME and in embedded text fields.
+      view.dom.addEventListener("keydown", keepEditorFocus);
+      return {
+        destroy() {
+          view.dom.removeEventListener("keydown", keepEditorFocus);
+        },
+      };
+    },
     props: {
       handleKeyDown(view, event) {
+        const mod = event.metaKey || event.ctrlKey;
+        if (event.key === "Tab" && !mod && !event.altKey && view.editable) {
+          if (!view.composing && !event.isComposing && event.keyCode !== 229)
+            runKeyAction(
+              event.shiftKey ? "Shift-Tab" : "Tab",
+              view.state,
+              (tr) => view.dispatch(tr.scrollIntoView()),
+            );
+          return true;
+        }
         if (
           view.composing ||
           event.isComposing ||
@@ -831,7 +880,6 @@ export function createEditorKeymap(): Plugin {
           event.altKey
         )
           return false;
-        const mod = event.metaKey || event.ctrlKey;
         if (
           mod &&
           event.shiftKey &&
