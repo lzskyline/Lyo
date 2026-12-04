@@ -4,6 +4,7 @@ import {
   TextSelection,
   type Transaction,
 } from "prosemirror-state";
+import type { EditorView } from "prosemirror-view";
 import { emptyAttachmentAttrs } from "./fileAttachmentView";
 import type { IconName } from "./Icon";
 import { type MentionQuery, parseMentionQuery } from "./mentions";
@@ -398,6 +399,7 @@ export function createSlashMenuPlugin(
   let active: MenuTrigger | undefined;
   let suppressed: MenuTrigger | undefined;
   let firstMiss = "";
+  let composition: object | undefined;
   const sameSlash = (a: MenuTrigger | undefined, b: MenuTrigger | undefined) =>
     a?.kind === "slash" && b?.kind === "slash" && a.from === b.from;
 
@@ -407,11 +409,55 @@ export function createSlashMenuPlugin(
     onChange(undefined);
   };
 
+  const refresh = (view: EditorView) => {
+    const trigger = editorMenuTrigger(view.state);
+    if (!trigger) {
+      suppressed = undefined;
+      firstMiss = "";
+      close();
+      return;
+    }
+    if (
+      sameSlash(suppressed, trigger) &&
+      trigger.query.startsWith(suppressed?.query ?? "")
+    )
+      return;
+    suppressed = undefined;
+    if (
+      trigger.kind === "slash" &&
+      visibleSlashMenu(trigger.query).length === 0
+    ) {
+      if (
+        !sameSlash(active, trigger) ||
+        !trigger.query.startsWith(firstMiss) ||
+        !firstMiss
+      )
+        firstMiss = trigger.query;
+      if (Array.from(trigger.query.slice(firstMiss.length)).length >= 3) {
+        suppressed = trigger;
+        close();
+        return;
+      }
+    } else firstMiss = "";
+    if (
+      trigger.kind === active?.kind &&
+      trigger.from === active.from &&
+      trigger.to === active.to &&
+      trigger.query === active.query &&
+      (trigger.kind !== "mention" ||
+        (active.kind === "mention" && trigger.heading === active.heading))
+    )
+      return;
+    active = trigger;
+    onChange(active);
+  };
+
   return new Plugin({
     props: {
       handleKeyDown(view, event) {
         if (
           !active ||
+          composition ||
           view.composing ||
           event.isComposing ||
           event.keyCode === 229 ||
@@ -432,8 +478,21 @@ export function createSlashMenuPlugin(
         return true;
       },
       handleDOMEvents: {
-        compositionstart: () => {
-          close();
+        compositionstart() {
+          composition = undefined;
+          return false;
+        },
+        compositionend(view) {
+          const finishing = {};
+          composition = finishing;
+          // ProseMirror may schedule its final DOM flush after this handler.
+          queueMicrotask(() =>
+            queueMicrotask(() => {
+              if (view.isDestroyed || composition !== finishing) return;
+              composition = undefined;
+              if (view.editable && !view.composing) refresh(view);
+            }),
+          );
           return false;
         },
       },
@@ -441,10 +500,11 @@ export function createSlashMenuPlugin(
     view() {
       return {
         update(view, previous) {
-          if (!view.editable || view.composing) {
+          if (!view.editable) {
             close();
             return;
           }
+          if (view.composing || composition) return;
           if (view.state.doc.eq(previous.doc)) {
             if (!view.state.selection.eq(previous.selection)) {
               suppressed = undefined;
@@ -453,46 +513,7 @@ export function createSlashMenuPlugin(
             }
             return;
           }
-          const trigger = editorMenuTrigger(view.state);
-          if (!trigger) {
-            suppressed = undefined;
-            firstMiss = "";
-            close();
-            return;
-          }
-          if (
-            sameSlash(suppressed, trigger) &&
-            trigger.query.startsWith(suppressed?.query ?? "")
-          )
-            return;
-          suppressed = undefined;
-          if (
-            trigger.kind === "slash" &&
-            visibleSlashMenu(trigger.query).length === 0
-          ) {
-            if (
-              !sameSlash(active, trigger) ||
-              !trigger.query.startsWith(firstMiss) ||
-              !firstMiss
-            )
-              firstMiss = trigger.query;
-            if (Array.from(trigger.query.slice(firstMiss.length)).length >= 3) {
-              suppressed = trigger;
-              close();
-              return;
-            }
-          } else firstMiss = "";
-          if (
-            trigger.kind === active?.kind &&
-            trigger.from === active.from &&
-            trigger.to === active.to &&
-            trigger.query === active.query &&
-            (trigger.kind !== "mention" ||
-              (active.kind === "mention" && trigger.heading === active.heading))
-          )
-            return;
-          active = trigger;
-          onChange(active);
+          refresh(view);
         },
       };
     },

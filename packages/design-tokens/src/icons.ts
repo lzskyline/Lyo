@@ -96,6 +96,8 @@ const stroke = {
   "header-row": "M3 3h10v4H3z M3 8h10v5H3z M8 8v5",
   "header-col": "M3 3h4v10H3z M8 3h5v10H8z M8 8h5",
   paint: "M4 3h8v5H4z M6 8v5 M4 13h8",
+  "paint-bucket":
+    "M2.5 7.5 7 3l5 5-4 4a1.5 1.5 0 0 1-2 0z M5.5 2l2 2 M3 8h9 M13 9.5s-1.5 1.8-1.5 3a1.5 1.5 0 0 0 3 0c0-1.2-1.5-3-1.5-3z",
   "arrow-up": "M8 13V3 M4 7l4-4 4 4",
   "arrow-down": "M8 3v10 M4 9l4 4 4-4",
   wrap: "M3 4h8a2 2 0 0 1 0 4H8 M8 8l-2 2 2 2 M3 12h3",

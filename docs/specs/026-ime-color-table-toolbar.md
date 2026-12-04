@@ -2,7 +2,7 @@
 
 - **Feature**: `F-026`
 - **阶段**: P3（Opus 5.5 主控设计 / GPT-6.2 Sol 实施）
-- **状态**: 计划中
+- **状态**: 已完成
 - **依赖**: F-025（同样修改 `LyoEditor.tsx`、`editor.css`，必须在 F-025 落地后实施）
 
 ## 1. 背景与目标
@@ -86,5 +86,7 @@
 
 ## 6. 实施记录（实施者填写）
 
-- R1 真实 App 复现步骤与根因：
-- R1 修复说明：
+- **原生复现**。使用隔离的 `LYO_DATA_DIR` 启动 F-025 打包产物 `dist/mac/Lyo.app`。通过「/ → 提示框」插入空块，系统当前输入源为微信拼音。输入 `nihao` 后，无障碍树仍显示灯泡和拼音预编辑文本。按空格提交候选词「你哈哦」后，灯泡消失，重开同一测试文档也只显示正文文字。随后将 `MutationObserver` 和 `dispatchTransaction` 步骤记录加入临时 Tauri 调试构建，按同一路径输入得到拉丁文本，诊断未捕获原生故障事务。因此 placeholder、容器生成内容和 Loro 回写的参与情况仍待确认。
+- **修复和回归**。提示框图标改为独立的不可编辑元素，正文由专用 NodeView 的 `contentDOM` 承载。IME 事务进入 Loro 前检查容器边界。如果唯一结构变化是原段落被提到容器外，则把提交文本放回原段落并保留容器属性，其余导致容器丢失的组合事务从上一次有效状态重绘。Vitest 直接把编辑区的提示框 DOM 替换为带「你好」的顶层段落，验证 ProseMirror 读回后仍保留提示框和新文本。另验证空提示框、引用、折叠块正文和列表项先后提交「你好」「世界」的 DOM 更新。Playwright WebKit 在构建产物上通过同样的 DOM 变更验证。修复后的 Tauri 应用可正常插入并编辑提示框，本次自动化只产生了拉丁文本，原生中文候选词提交仍待实机复验。
+- **面板验收**。在 1360×860 的 Playwright WebKit 和 Chromium 中，块菜单、文字色、背景色和单元格背景面板均为 276px 内容宽，`scrollWidth === clientWidth`，色块均为 28×28。单元格面板距离工具栏上缘 6px，与表格分离。
+- **门禁**。`just check` 和 F-024、F-025、F-026 的 `check-specs --verify-ac` 通过。默认并发复跑时，B-8 的 100 行 Excel 粘贴测试耗时 50.74ms，阈值为 50ms。使用 `VITEST_MAX_FORKS=2 NEXTEST_TEST_THREADS=4` 重跑 `just test` 和 `just verify` 通过，共 220 个 Vitest、74 个 Rust 测试、5 个 fuzz 测试和 10 项 harness 校验。

@@ -644,7 +644,7 @@
       "title": "中文输入法下提示框与斜杠菜单、统一颜色面板、表格工具栏（Phase E）",
       "phase": "P3",
       "spec": "docs/specs/026-ime-color-table-toolbar.md",
-      "status": "planned",
+      "status": "done",
       "depends_on": [
         "F-025"
       ],
@@ -656,6 +656,12 @@
         "AC-026-05",
         "AC-026-06"
       ],
+      "evidence": {
+        "executor": "codex/icodeproxy/gpt-6.2-sol",
+        "commands": ["just verify", "node scripts/harness/check-specs.mjs --verify-ac F-026", "node scripts/harness/check-specs.mjs --verify-ac F-025", "node scripts/harness/check-specs.mjs --verify-ac F-024"],
+        "summary": "默认并发 just verify 全绿：220 Vitest + 74 Rust + 5 fuzz + 10/10 harness + Vite build；执行者在旧版 App 用系统拼音复现提示框图标/样式丢失，修复为 callout NodeView（图标不可编辑）+ IME 容器保护守卫；主控 CDP 截图核实 callout 组合输入保持结构、表格工具栏 11 个按钮均有 tooltip、单元格背景面板悬停于工具栏上方且无横向溢出、色块统一为 A 方块。原生拼音候选提交待用户实机复验",
+        "date": "2026-12-04"
+      },
       "notes": "用户反馈提示框输入中文样式消失、颜色面板色块不统一、表格单元格背景按钮无提示且弹层遮挡/滚动条；主控复现斜杠菜单 IME 查询关闭（2026-12-04）"
     }
   ],

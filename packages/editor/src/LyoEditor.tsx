@@ -28,7 +28,7 @@ import {
   Plugin,
   TextSelection,
 } from "prosemirror-state";
-import { CellSelection, isInTable } from "prosemirror-tables";
+import { CellSelection, isInTable, selectionCell } from "prosemirror-tables";
 import { dropPoint } from "prosemirror-transform";
 import {
   Decoration,
@@ -57,6 +57,7 @@ import {
   setBlockSemanticColorTransaction,
 } from "./blockActions";
 import { blockHandlePosition, posAtCoords } from "./blockHandle";
+import { createCalloutView, protectCompositionContainers } from "./calloutView";
 import { normalizeClipboardPayload } from "./clipboardNormalizer";
 import {
   anchoredMenu,
@@ -73,9 +74,11 @@ import {
   readFile,
 } from "./fileAttachmentView";
 import {
+  computePosition,
   type Placement,
   type Rect,
   safeCoords,
+  visibleBoundary,
   watchFloating,
 } from "./floating";
 import { createHighlightPlugin } from "./highlight/plugin";
@@ -92,6 +95,7 @@ import { insertPageMention, type PageResult } from "./mentions";
 import {
   createEditorSchema,
   createEmptyDocument,
+  normalizeSemanticColor,
   parseDocumentJson,
 } from "./schema";
 import {
@@ -340,23 +344,68 @@ function tableHeaderActive(
   return false;
 }
 
-function tableBackgroundActive(
-  view: EditorView | null,
-  color: string,
-): boolean {
-  if (!view) return false;
-  const selection = view.state.selection;
-  const $cell =
-    selection instanceof CellSelection
-      ? selection.$anchorCell
-      : selection.$from;
-  for (let depth = $cell.depth; depth >= 0; depth -= 1) {
-    const node = $cell.node(depth);
-    const role = node.type.spec.tableRole;
-    if (role === "cell" || role === "header_cell")
-      return node.attrs.background === color;
+type Color = (typeof semanticColors)[number];
+type ColorKind = "text" | "background";
+
+function tableBackground(view: EditorView | null): Color | undefined {
+  if (!view || !isInTable(view.state)) return;
+  const { selection } = view.state;
+  const colors = new Set<Color>();
+  const readColor = (node: ProseMirrorNode) => {
+    colors.add(normalizeSemanticColor(node.attrs.background));
+  };
+  if (selection instanceof CellSelection) selection.forEachCell(readColor);
+  else {
+    const cell = selectionCell(view.state).nodeAfter;
+    if (cell) readColor(cell);
   }
-  return false;
+  return colors.size === 1 ? colors.values().next().value : undefined;
+}
+
+function ColorSwatch({
+  color,
+  kind,
+  checked,
+  disabled,
+  index,
+  current,
+  onPointerEnter,
+  onClick,
+}: {
+  color: Color;
+  kind: ColorKind;
+  checked: boolean;
+  disabled?: boolean;
+  index?: number;
+  current?: boolean;
+  onPointerEnter?: () => void;
+  onClick: () => void;
+}) {
+  const name = semanticColorLabels[color];
+  const label =
+    kind === "text" ? name : color === "default" ? "无背景" : `${name}背景`;
+  return (
+    // biome-ignore lint/a11y/useAriaPropsSupportedByRole: Both runtime roles support aria-checked.
+    <button
+      type="button"
+      className="lyo-color-swatch"
+      role={index === undefined ? "radio" : "menuitemradio"}
+      tabIndex={index === undefined ? undefined : -1}
+      data-index={index}
+      data-color={color}
+      data-kind={kind}
+      data-tooltip={label}
+      aria-label={label}
+      aria-checked={checked}
+      aria-current={current || undefined}
+      disabled={disabled}
+      onPointerEnter={onPointerEnter}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={onClick}
+    >
+      A
+    </button>
+  );
 }
 
 function linkMark(view: EditorView, href?: string): void {
@@ -761,6 +810,81 @@ function tableRect(view: EditorView): Rect | null {
   return safeCoords(view, selection.from);
 }
 
+function selectedCellsRect(view: EditorView): Rect | undefined {
+  if (!isInTable(view.state)) return;
+  let bounds: Rect | undefined;
+  const includeCell = (position: number) => {
+    const cell = view.nodeDOM(position);
+    if (!(cell instanceof HTMLElement)) return;
+    const rect = cell.getBoundingClientRect();
+    const left = Math.min(rect.left, bounds?.left ?? rect.left);
+    const top = Math.min(rect.top, bounds?.top ?? rect.top);
+    const right = Math.max(rect.right, bounds?.right ?? rect.right);
+    const bottom = Math.max(rect.bottom, bounds?.bottom ?? rect.bottom);
+    bounds = {
+      left,
+      top,
+      right,
+      bottom,
+      width: right - left,
+      height: bottom - top,
+    };
+  };
+  const { selection } = view.state;
+  if (selection instanceof CellSelection)
+    selection.forEachCell((_cell, position) => includeCell(position));
+  else includeCell(selectionCell(view.state).pos);
+  return bounds;
+}
+
+export function tableColorPanelPosition(
+  toolbar: Rect,
+  floating: Pick<Rect, "width" | "height">,
+  boundary: Rect,
+  cells?: Rect,
+) {
+  const anchor = {
+    ...rectValues(toolbar),
+    left: Math.max(toolbar.left, toolbar.right - floating.width),
+  };
+  const above = computePosition({
+    anchor,
+    floating,
+    boundary,
+    placement: "top-start",
+    fallbacks: ["bottom-start"],
+  });
+  // If the toolbar itself flipped beneath the table, the preferred panel
+  // position can occupy the selected cell. Use the space below the toolbar.
+  const overlaps = (position: { top: number; left: number }) =>
+    cells &&
+    position.top + floating.height > cells.top &&
+    position.top < cells.bottom &&
+    position.left + floating.width > cells.left &&
+    position.left < cells.right;
+  const position =
+    above.placement === "top-start" && overlaps(above)
+      ? computePosition({
+          anchor,
+          floating,
+          boundary,
+          placement: "bottom-start",
+        })
+      : above;
+  if (!cells || !overlaps(position)) return position;
+
+  // A table near the top may have its toolbar below it. Keep the fallback
+  // aligned with the toolbar vertically and move beside the selection if it fits.
+  const gap = 8;
+  if (cells.right + gap + floating.width <= boundary.right - gap)
+    return { ...position, left: cells.right + gap };
+  if (cells.left - gap - floating.width >= boundary.left + gap)
+    return { ...position, left: cells.left - gap - floating.width };
+  if (cells.bottom + gap + floating.height <= boundary.bottom - gap)
+    return { ...position, top: cells.bottom + gap };
+  return position;
+}
+
 function selectedBlockIndex(state?: EditorState): number {
   if (!state) return 0;
   return Math.min(state.selection.$from.index(0), state.doc.childCount - 1);
@@ -884,6 +1008,8 @@ export function LyoEditor({
   const gutterButton = useRef<HTMLButtonElement>(null);
   const blockMenu = useRef<HTMLDivElement>(null);
   const submenuTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const colorTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const cellColorButton = useRef<HTMLButtonElement>(null);
   const hoveredBlock = useRef<number | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const activeIndexRef = useRef(0);
@@ -904,6 +1030,7 @@ export function LyoEditor({
     const queue = new ImeRemoteUpdateQueue(session.doc);
     queueRef.current = queue;
     setTrigger(undefined);
+    setColorPopover(null);
     setMenuIndex(null);
     setSubmenu(null);
     setHoverHandle(null);
@@ -1280,6 +1407,7 @@ export function LyoEditor({
         return true;
       },
       nodeViews: {
+        callout: createCalloutView,
         image(node, view, getPos) {
           const picture = imageView(
             node,
@@ -1329,7 +1457,14 @@ export function LyoEditor({
           return diagram;
         },
       },
-      dispatchTransaction(transaction) {
+      dispatchTransaction(proposed) {
+        const transaction = protectCompositionContainers(view, proposed);
+        if (!transaction) {
+          // ProseMirror has marked the mutated DOM dirty. Re-render it from the
+          // last valid state before the transaction can reach Loro.
+          view.updateState(view.state);
+          return;
+        }
         const meta = transaction.getMeta(loroSyncPluginKey);
         const sync =
           meta?.type === "update-state" || meta?.type === "non-local-updates";
@@ -1417,6 +1552,7 @@ export function LyoEditor({
     host.addEventListener("compositionend", onCompositionEnd);
     return () => {
       clearTimeout(compositionEnd);
+      clearTimeout(colorTimer.current);
       host.removeEventListener("mousedown", startSelection);
       window.removeEventListener("mouseup", endSelection);
       window.removeEventListener("blur", endSelection);
@@ -1547,6 +1683,29 @@ export function LyoEditor({
       : null);
   const pillView = currentView;
   const tableView = currentView;
+  const cellColor = showTableBar ? tableBackground(tableView) : undefined;
+  const closeColorPopover = () => {
+    clearTimeout(colorTimer.current);
+    setColorPopover(null);
+  };
+  const scheduleCellColor = (open: boolean, pointerType: string) => {
+    if (pointerType === "touch") return;
+    clearTimeout(colorTimer.current);
+    colorTimer.current = setTimeout(
+      () => {
+        setColorPopover((current) =>
+          open ? "cell" : current === "cell" ? null : current,
+        );
+      },
+      open ? 150 : 200,
+    );
+  };
+
+  useEffect(() => {
+    if (showTableBar) return;
+    clearTimeout(colorTimer.current);
+    setColorPopover((current) => (current === "cell" ? null : current));
+  }, [showTableBar]);
   const blockIndex = menuIndex ?? selectedBlockIndex(currentView?.state);
   const blockNode = currentView?.state.doc.maybeChild(blockIndex);
   const toggleHandle =
@@ -1656,12 +1815,46 @@ export function LyoEditor({
       () => selectSubmenu(null),
       0,
     );
-    if (colorPopover) {
-      const root = colorPopover === "cell" ? ".lyo-table-bar" : ".lyo-pill";
+    if (colorPopover === "cell") {
+      const bar = shell.querySelector<HTMLElement>(".lyo-table-bar");
+      const panel = bar?.querySelector<HTMLElement>(".lyo-color-popover");
+      if (bar && panel) {
+        const win = panel.ownerDocument.defaultView ?? window;
+        let frame = 0;
+        const position = () => {
+          panel.style.visibility = bar.style.visibility;
+          if (bar.style.visibility !== "visible") return;
+          const result = tableColorPanelPosition(
+            bar.getBoundingClientRect(),
+            panel.getBoundingClientRect(),
+            visibleBoundary(view.dom),
+            selectedCellsRect(view),
+          );
+          panel.style.left = `${result.left}px`;
+          panel.style.top = `${result.top}px`;
+          panel.dataset.placement = result.placement;
+        };
+        const schedule = () => {
+          if (!frame)
+            frame = win.requestAnimationFrame(() => {
+              frame = 0;
+              position();
+            });
+        };
+        position();
+        win.addEventListener("scroll", schedule, true);
+        win.addEventListener("resize", schedule);
+        stop.push(() => {
+          win.removeEventListener("scroll", schedule, true);
+          win.removeEventListener("resize", schedule);
+          win.cancelAnimationFrame(frame);
+        });
+      }
+    } else if (colorPopover) {
       fit(
-        `${root} .lyo-color-popover`,
+        ".lyo-pill .lyo-color-popover",
         () => {
-          const toolbar = shell.querySelector<HTMLElement>(root);
+          const toolbar = shell.querySelector<HTMLElement>(".lyo-pill");
           return toolbar?.style.visibility === "visible"
             ? toolbar.getBoundingClientRect()
             : null;
@@ -1683,17 +1876,30 @@ export function LyoEditor({
   }, [activeIndex, trigger]);
 
   useEffect(() => {
-    if (!menu && !colorPopover) return;
+    if (!menu && !colorPopover && !showTableBar) return;
     const shell = hostRef.current?.parentElement;
     if (!shell) return;
     const onPointerDown = (event: PointerEvent) => {
       if (!(event.target instanceof Element)) return;
       if (menu && !event.target.closest(".lyo-editor__block-menu, .lyo-gutter"))
         closeBlockMenu();
-      if (!shell.contains(event.target)) setColorPopover(null);
+      if (
+        !shell.contains(event.target) ||
+        (showTableBar && !event.target.closest(".lyo-table-bar"))
+      ) {
+        clearTimeout(colorTimer.current);
+        setColorPopover(null);
+      }
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && colorPopover) setColorPopover(null);
+      if (event.key !== "Escape" || event.isComposing) return;
+      clearTimeout(colorTimer.current);
+      setColorPopover(null);
+      if (
+        colorPopover === "cell" &&
+        document.activeElement?.closest(".lyo-table-bar .lyo-color-popover")
+      )
+        cellColorButton.current?.focus();
     };
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
@@ -1701,7 +1907,7 @@ export function LyoEditor({
       document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [menu, colorPopover, closeBlockMenu]);
+  }, [menu, colorPopover, closeBlockMenu, showTableBar]);
 
   const handleMenuKeys = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Escape" || event.key === "ArrowLeft") {
@@ -1841,6 +2047,47 @@ export function LyoEditor({
       <Icon name={icon} />
     </button>
   );
+  const colorPanel = (
+    label: string,
+    kind: ColorKind,
+    isChecked: (color: Color) => boolean,
+    apply: (color: Color) => void,
+  ) => (
+    <div
+      className="lyo-popover lyo-color-popover"
+      role="dialog"
+      aria-label={label}
+      onPointerEnter={
+        colorPopover === "cell"
+          ? () => clearTimeout(colorTimer.current)
+          : undefined
+      }
+      onPointerLeave={
+        colorPopover === "cell"
+          ? (event) => scheduleCellColor(false, event.pointerType)
+          : undefined
+      }
+    >
+      <div
+        className="lyo-editor__color-grid"
+        role="radiogroup"
+        aria-label={label}
+      >
+        {semanticColors.map((color) => (
+          <ColorSwatch
+            key={color}
+            color={color}
+            kind={kind}
+            checked={isChecked(color)}
+            onClick={() => {
+              apply(color);
+              if (colorPopover === "cell") closeColorPopover();
+            }}
+          />
+        ))}
+      </div>
+    </div>
+  );
   const blockRows: {
     label: string;
     icon: IconName;
@@ -1965,30 +2212,33 @@ export function LyoEditor({
           aria-label="文本格式"
         >
           {(["bold", "italic", "underline", "strike", "code"] as const).map(
-            (mark) => (
-              <button
-                key={mark}
-                type="button"
-                aria-label={
-                  {
-                    bold: "粗体",
-                    italic: "斜体",
-                    underline: "下划线",
-                    strike: "删除线",
-                    code: "行内代码",
-                  }[mark]
-                }
-                aria-pressed={markActive(pillView, mark)}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => toggleMark(pillView, mark)}
-              >
-                <Icon name={mark} />
-              </button>
-            ),
+            (mark) => {
+              const label = {
+                bold: "粗体",
+                italic: "斜体",
+                underline: "下划线",
+                strike: "删除线",
+                code: "行内代码",
+              }[mark];
+              return (
+                <button
+                  key={mark}
+                  type="button"
+                  aria-label={label}
+                  data-tooltip={label}
+                  aria-pressed={markActive(pillView, mark)}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => toggleMark(pillView, mark)}
+                >
+                  <Icon name={mark} />
+                </button>
+              );
+            },
           )}
           <button
             type="button"
             aria-label="链接"
+            data-tooltip="链接"
             aria-pressed={markActive(pillView, "link")}
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => {
@@ -2019,6 +2269,7 @@ export function LyoEditor({
           <button
             type="button"
             aria-label="文字颜色"
+            data-tooltip="文字颜色"
             aria-haspopup="dialog"
             onMouseDown={(event) => event.preventDefault()}
             onClick={() =>
@@ -2027,38 +2278,17 @@ export function LyoEditor({
           >
             <Icon name="text-color" />
           </button>
-          {colorPopover === "text" && (
-            <div
-              className="lyo-popover lyo-color-popover"
-              role="dialog"
-              aria-label="颜色"
-            >
-              <div role="radiogroup" aria-label="文字颜色">
-                {semanticColors.map((color) => (
-                  <button
-                    key={`text-${color}`}
-                    className="lyo-swatch"
-                    type="button"
-                    role="radio"
-                    aria-label={semanticColorLabels[color]}
-                    data-color={color}
-                    aria-checked={semanticMarkActive(
-                      pillView,
-                      "text_color",
-                      color,
-                    )}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() =>
-                      toggleMark(pillView, "text_color", { color })
-                    }
-                  />
-                ))}
-              </div>
-            </div>
-          )}
+          {colorPopover === "text" &&
+            colorPanel(
+              "文字颜色",
+              "text",
+              (color) => semanticMarkActive(pillView, "text_color", color),
+              (color) => toggleMark(pillView, "text_color", { color }),
+            )}
           <button
             type="button"
             aria-label="背景颜色"
+            data-tooltip="背景颜色"
             aria-haspopup="dialog"
             onMouseDown={(event) => event.preventDefault()}
             onClick={() =>
@@ -2069,33 +2299,13 @@ export function LyoEditor({
           >
             <Icon name="highlight" />
           </button>
-          {colorPopover === "background" && (
-            <div
-              className="lyo-popover lyo-color-popover"
-              role="dialog"
-              aria-label="颜色"
-            >
-              <div role="radiogroup" aria-label="背景颜色">
-                {semanticColors.map((color) => (
-                  <button
-                    key={`bg-${color}`}
-                    className="lyo-swatch"
-                    type="button"
-                    role="radio"
-                    aria-label={semanticColorLabels[color]}
-                    data-color={color}
-                    aria-checked={semanticMarkActive(
-                      pillView,
-                      "bg_color",
-                      color,
-                    )}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => toggleMark(pillView, "bg_color", { color })}
-                  />
-                ))}
-              </div>
-            </div>
-          )}
+          {colorPopover === "background" &&
+            colorPanel(
+              "背景颜色",
+              "background",
+              (color) => semanticMarkActive(pillView, "bg_color", color),
+              (color) => toggleMark(pillView, "bg_color", { color }),
+            )}
         </div>
       )}
       {showTableBar && (
@@ -2139,47 +2349,40 @@ export function LyoEditor({
             <Icon name="header-col" />
           </button>
           <button
+            ref={cellColorButton}
             type="button"
-            aria-label="单元格背景"
+            className="lyo-table-color-button"
+            aria-label="单元格背景色"
+            data-tooltip="单元格背景色"
+            data-color={cellColor ?? "mixed"}
             aria-haspopup="dialog"
+            aria-expanded={colorPopover === "cell"}
             onMouseDown={(event) => event.preventDefault()}
-            onClick={() =>
-              setColorPopover(colorPopover === "cell" ? null : "cell")
+            onPointerEnter={(event) =>
+              scheduleCellColor(true, event.pointerType)
             }
+            onPointerLeave={(event) =>
+              scheduleCellColor(false, event.pointerType)
+            }
+            onClick={() => {
+              clearTimeout(colorTimer.current);
+              setColorPopover((current) =>
+                current === "cell" ? null : "cell",
+              );
+            }}
           >
-            <Icon name="paint" />
+            <Icon name="paint-bucket" />
           </button>
-          {colorPopover === "cell" && (
-            <div
-              className="lyo-popover lyo-color-popover"
-              role="dialog"
-              aria-label="单元格背景"
-            >
-              <div role="radiogroup" aria-label="单元格背景">
-                {semanticColors.map((color) => (
-                  <button
-                    key={`cell-${color}`}
-                    className="lyo-swatch"
-                    type="button"
-                    role="radio"
-                    aria-label={semanticColorLabels[color]}
-                    data-color={color}
-                    aria-checked={
-                      tableView
-                        ? tableBackgroundActive(tableView, color)
-                        : false
-                    }
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() =>
-                      runTableCommand((state, dispatch) =>
-                        setCellBackground(state, dispatch, color),
-                      )
-                    }
-                  />
-                ))}
-              </div>
-            </div>
-          )}
+          {colorPopover === "cell" &&
+            colorPanel(
+              "单元格背景色",
+              "background",
+              (color) => cellColor === color,
+              (color) =>
+                runTableCommand((state, dispatch) =>
+                  setCellBackground(state, dispatch, color),
+                ),
+            )}
         </div>
       )}
       {trigger && !readOnly && (
@@ -2268,6 +2471,7 @@ export function LyoEditor({
             <button
               type="button"
               aria-label="插入块"
+              data-tooltip="插入块"
               onMouseDown={(event) => event.preventDefault()}
               onClick={(event) => insertGutterBlock(event.altKey)}
             >
@@ -2318,6 +2522,7 @@ export function LyoEditor({
                 setMenuIndex(index);
               }}
               aria-label="块操作"
+              data-tooltip="块操作"
             >
               <Icon name="grip" />
             </button>
@@ -2443,18 +2648,13 @@ export function LyoEditor({
                               const item =
                                 rowIndex * semanticColors.length + index;
                               return (
-                                <button
+                                <ColorSwatch
                                   key={color}
-                                  className="lyo-editor__block-swatch"
-                                  type="button"
-                                  role="menuitemradio"
-                                  tabIndex={-1}
-                                  data-index={item}
-                                  data-color={color}
-                                  data-kind={kind}
-                                  aria-label={semanticColorLabels[color]}
-                                  aria-current={subActive === item || undefined}
-                                  aria-checked={blockColorActive(
+                                  color={color}
+                                  kind={kind}
+                                  index={item}
+                                  current={subActive === item}
+                                  checked={blockColorActive(
                                     blockNode,
                                     kind,
                                     color,
@@ -2466,11 +2666,7 @@ export function LyoEditor({
                                   onClick={() =>
                                     runBlockColor(color, kind === "background")
                                   }
-                                >
-                                  {kind === "text" && color !== "default"
-                                    ? "A"
-                                    : null}
-                                </button>
+                                />
                               );
                             })}
                           </div>

@@ -2,6 +2,10 @@
 
 > 仅滚动保留最近 20 条，更早记录留在 git 历史。
 
+- **2026-12-04** | 主控：Claude Opus 5.5 | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-026
+  - 输入法/颜色面板/表格工具栏（`F-026`）：斜杠菜单与页面引用在中文组合输入期间保持打开，提交后按最终查询过滤；提示框改为专用 NodeView（图标为不可编辑元素，正文走 contentDOM），IME 事务写入 Loro 前校验容器边界，被拍平时回填原段落、否则从上一有效状态重绘；块菜单/文本气泡/单元格背景统一 28×28「A」色块组件并带 tooltip，无横向滚动；表格工具栏全部按钮补 tooltip 与 aria-label，单元格背景改油漆桶+当前色条，悬停在工具栏上方打开。
+  - 主控审查 diff 无阻塞问题，默认并发复跑 `just verify`（220 Vitest + 74 Rust + 5 fuzz + 10/10 harness + Vite build）、`check-specs --verify-ac F-024/F-025/F-026` 全绿，CDP 截图核实。原生拼音候选提交待用户实机复验。
+  - 下一步：等待用户反馈；backlog 余 B-7、B-8。
 - **2026-12-04** | 主控：Claude Opus 5.5 | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-025
   - 代码块/折叠块/图片/标题图标（`F-025`）：代码块内连续回车不再误退出，↑/↓ 在首/末行退出（无相邻块时补段落）；折叠标题继承正文样式、实心三角，标题内方向键导航、行首 Backspace 转段落；新增 `attachment_read` IPC（SHA-256 校验）与图片 NodeView（`cas:` 离线渲染、blob 缓存引用计数、外链不加载），`/图片` 打开选图，粘贴/拖入图片按 MIME 插图片块；重绘 H1/H2/H3 图标；CSP `img-src` 仅加 `blob:` `data:`。
   - 主控审查 diff 并补修自动换行代码块方向键按视觉行判断；复跑 `just verify`（210 Vitest + 74 Rust + 5 fuzz + 10/10 harness + Vite build）、`check-specs --verify-ac F-025/F-024` 全绿，CDP 截图核实。性能测试间歇超限记入 B-8。
@@ -101,8 +105,3 @@
   - 首轮审查拦截缺少 `toDOM`、no-op 按键与空 UI 壳并打回返工；二轮复核补修 3 处 TS 导入/类型谓词细节。
   - 主控复跑门禁：`just verify`、`check-specs --verify-ac F-005`、`editor.test.ts` 全绿。
   - 下一步：编写 Spec 006 并推进 `F-006`（合并单元格表格 + Excel/WPS/飞书粘贴保真清洗器 + 全包 TS 类型门禁加固）。
-
-- **2026-12-02** | 主控：Gemini 4 Neon | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-004
-  - 完成 `lyo-core` 生产检索与索引扩展：SQLite v3 trigram FTS5 迁移与 10,000 篇中文搜索（P95 21.218ms，标题 ×5 + 最近访问加权 + 窗口原文高亮）、双链/反链（`[[doc#heading|anchor]]` + `page_mention`）与 H1–H4 大纲提取、增量 AI 语义分块、SHA-256 CAS 附件库（原子写入 + 防穿越 + 篡改拦截）与 SVG 缓存 LRU（命中 0.012ms）；同步加固 `lefthook.yml` 与 `check-harness.mjs`。
-  - 主控复跑门禁：`just verify`、`check-specs --verify-ac F-004`、`f004_ac` 全绿。
-  - 下一步：编写 Spec 005 并推进 `F-005`（飞书级受约束 ProseMirror/Loro 块编辑器与按键/IME 矩阵）。

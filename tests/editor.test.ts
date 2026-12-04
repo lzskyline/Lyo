@@ -6,6 +6,7 @@ import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "../apps/lyo-app/node_modules/react";
 import { createRoot } from "../apps/lyo-app/node_modules/react-dom/client";
+import { iconPaths } from "../packages/design-tokens/src/icons";
 import { GapCursor } from "../packages/editor/node_modules/prosemirror-gapcursor";
 import {
   DOMParser,
@@ -16,6 +17,7 @@ import {
   NodeSelection,
   type Transaction,
 } from "../packages/editor/node_modules/prosemirror-state";
+import { CellSelection } from "../packages/editor/node_modules/prosemirror-tables";
 import { EditorView } from "../packages/editor/node_modules/prosemirror-view";
 import {
   convertBlock,
@@ -53,6 +55,7 @@ import {
   readKeyMatrix,
   runKeyAction,
 } from "../packages/editor/src/keymap";
+import { tableColorPanelPosition } from "../packages/editor/src/LyoEditor";
 import {
   normalizeMarkdownPaste,
   pasteMarkdown,
@@ -1361,7 +1364,7 @@ describe("F-017 editor floating UX", () => {
     );
     expect(toolbar).not.toBeNull();
     expect(
-      toolbar?.querySelector('button[aria-label="单元格背景"]'),
+      toolbar?.querySelector('button[aria-label="单元格背景色"]'),
     ).not.toBeNull();
     expect(toolbar?.textContent).not.toMatch(
       /\b(default|gray|red|orange|yellow|green|blue|purple)\b/,
@@ -1374,11 +1377,11 @@ describe("F-017 editor floating UX", () => {
 
     act(() =>
       toolbar
-        ?.querySelector<HTMLButtonElement>('button[aria-label="单元格背景"]')
+        ?.querySelector<HTMLButtonElement>('button[aria-label="单元格背景色"]')
         ?.click(),
     );
     const blue = mounted.host.querySelector<HTMLButtonElement>(
-      '[role="dialog"][aria-label="单元格背景"] .lyo-swatch[data-color="blue"]',
+      '[role="dialog"][aria-label="单元格背景色"] .lyo-color-swatch[data-color="blue"]',
     );
     expect(blue).not.toBeNull();
     act(() => blue?.click());
@@ -2946,5 +2949,354 @@ describe("F-022 Markdown and toggle", () => {
     expect(view.state.doc.firstChild?.firstChild?.marks[0]?.type.name).toBe(
       "bold",
     );
+  });
+});
+
+describe("F-026 IME and editor colors", () => {
+  beforeEach(() => {
+    vi.spyOn(window, "scrollBy").mockImplementation(() => {});
+    vi.spyOn(EditorView.prototype, "coordsAtPos").mockReturnValue(
+      new DOMRect(24, 24, 4, 16),
+    );
+  });
+
+  function composition(view: EditorView, type: "start" | "end") {
+    view.dom.dispatchEvent(
+      new CompositionEvent(`composition${type}`, { bubbles: true }),
+    );
+  }
+
+  it("AC-026-01 keeps slash results stable until the Chinese query commits", async () => {
+    const mounted = mountLyoEditor({ docId: "f026-slash" });
+    await hydrate();
+    const view = mounted.view();
+    const items = () =>
+      Array.from(mounted.host.querySelectorAll(".lyo-slash [role=menuitem]"));
+    act(() => typeText(view, "/"));
+    const originalItems = items().map((item) => item.textContent);
+    expect(originalItems.length).toBeGreaterThan(1);
+    act(() => {
+      composition(view, "start");
+      expect(view.composing).toBe(true);
+      view.dispatch(
+        view.state.tr.insertText("ti'shi").setMeta("composition", 1),
+      );
+      expect(press(view, "Enter", { isComposing: true }).defaultPrevented).toBe(
+        false,
+      );
+      expect(view.state.doc.textContent).toBe("/ti'shi");
+    });
+    expect(items().map((item) => item.textContent)).toEqual(originalItems);
+    await act(async () => {
+      view.dispatch(
+        view.state.tr
+          .insertText("提示", 2, view.state.selection.from)
+          .setMeta("composition", 1),
+      );
+      composition(view, "end");
+    });
+    expect(view.composing).toBe(false);
+    expect(items().map((item) => item.textContent)).toEqual(["提示框"]);
+    act(() => press(view, "Enter"));
+    expect(view.state.doc.firstChild?.type.name).toBe("callout");
+    expect(view.state.doc.textContent).toBe("");
+  });
+
+  it("AC-026-01 searches page mentions after the committed IME text", async () => {
+    const query = vi.fn(() => [{ pageId: "linked", label: "测试页" }]);
+    const mounted = mountLyoEditor({
+      docId: "f026-mention",
+      onQueryPages: query,
+    });
+    await hydrate();
+    const view = mounted.view();
+    await act(async () => typeText(view, "@"));
+    expect(query).toHaveBeenLastCalledWith("", undefined);
+    act(() => {
+      composition(view, "start");
+      typeText(view, "ceshi");
+    });
+    expect(query).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      view.dispatch(
+        view.state.tr.insertText("测试", 2, view.state.selection.from),
+      );
+      composition(view, "end");
+    });
+    expect(query).toHaveBeenLastCalledWith("测试", undefined);
+  });
+
+  it.each([
+    ["callout", { tone: "blue", icon: "📌" }, "[data-type=callout] p"],
+    ["blockquote", {}, "blockquote p"],
+    ["toggle", { open: true, summary: "标题" }, ".lyo-toggle__body p"],
+    ["bullet_list", {}, "li p"],
+  ])(
+    "AC-026-02 keeps %s contents through two IME DOM updates",
+    async (type, attrs, selector) => {
+      const paragraph = { type: "paragraph" };
+      const mounted = mountLyoEditor({
+        docId: `f026-${type}`,
+        initialSnapshot: {
+          type: "doc",
+          content: [
+            {
+              type,
+              attrs,
+              content:
+                type === "bullet_list"
+                  ? [{ type: "list_item", content: [paragraph] }]
+                  : [paragraph],
+            },
+          ],
+        },
+      });
+      await hydrate();
+      const view = mounted.view();
+      const body = view.dom.querySelector(selector);
+      if (!body) throw new Error("container paragraph missing");
+      act(() => {
+        view.focus();
+        select(view, view.posAtDOM(body, 0));
+      });
+      for (const value of ["你好", "你好世界"]) {
+        await act(async () => {
+          composition(view, "start");
+          body.textContent = value;
+          const text = body.firstChild;
+          if (!text) throw new Error("composition text missing");
+          view.dom.ownerDocument.getSelection()?.collapse(text, value.length);
+          composition(view, "end");
+        });
+        expect(view.state.doc.firstChild?.type.name).toBe(type);
+        expect(view.state.selection.$from.parent.type.name).toBe("paragraph");
+        expect(view.state.doc.firstChild?.textContent).toBe(value);
+      }
+      expect(view.state.doc.firstChild?.attrs).toMatchObject(attrs);
+      expect(view.dom.querySelector(selector)).toBe(body);
+    },
+  );
+
+  it("AC-026-02 repairs a flattened callout including newly committed text", async () => {
+    const mounted = mountLyoEditor({ docId: "f026-flattened" });
+    await hydrate();
+    const view = mounted.view();
+    act(() => {
+      typeText(view, "/callout");
+      press(view, "Enter");
+    });
+    const icon = view.dom.querySelector(".lyo-callout__icon");
+    expect(icon?.textContent).toBe("💡");
+    expect(icon?.getAttribute("contenteditable")).toBe("false");
+    const callout = view.dom.querySelector("[data-type=callout]");
+    if (!callout) throw new Error("callout DOM missing");
+    await act(async () => {
+      view.focus();
+      composition(view, "start");
+      const paragraph = view.dom.ownerDocument.createElement("p");
+      const text = paragraph.appendChild(document.createTextNode("你好"));
+      callout.replaceWith(paragraph);
+      document.getSelection()?.collapse(text, text.length);
+      composition(view, "end");
+    });
+    expect(view.state.doc.firstChild?.type.name).toBe("callout");
+    expect(view.state.doc.firstChild?.firstChild?.textContent).toBe("你好");
+    expect(view.state.selection.$from.parentOffset).toBe(2);
+    expect(view.dom.querySelector(".lyo-callout__icon")?.textContent).toBe(
+      "💡",
+    );
+  });
+
+  it("AC-026-03 AC-026-06 renders a common set of square swatches in each color panel", async () => {
+    const mounted = mountLyoEditor({
+      docId: "f026-colors",
+      initialSnapshot: paragraphs("颜色").toJSON(),
+    });
+    await hydrate();
+    const view = mounted.view();
+    const button = (label: string) =>
+      mounted.host.querySelector<HTMLButtonElement>(
+        `button[aria-label="${label}"]`,
+      );
+    const assertColors = (selector: string, count: number) => {
+      const swatches = Array.from(
+        mounted.host.querySelectorAll(`${selector} .lyo-color-swatch`),
+      );
+      expect(swatches).toHaveLength(count);
+      expect(
+        swatches.every(
+          (swatch) =>
+            swatch.textContent === "A" &&
+            swatch.getAttribute("data-tooltip") ===
+              swatch.getAttribute("aria-label") &&
+            swatch.hasAttribute("data-tooltip"),
+        ),
+      ).toBe(true);
+    };
+    act(() => button("块操作")?.click());
+    act(() =>
+      mounted.host
+        .querySelector<HTMLButtonElement>("[data-submenu=color]")
+        ?.click(),
+    );
+    assertColors(".lyo-editor__block-colors", 16);
+    act(() => {
+      mounted.host
+        .querySelector(".lyo-editor__block-menu")
+        ?.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+        );
+      mounted.host
+        .querySelector(".lyo-editor__block-menu")
+        ?.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+        );
+      select(view, 1, 3);
+    });
+    act(() => button("文字颜色")?.click());
+    assertColors(".lyo-pill .lyo-color-popover", 8);
+    act(() => button("背景颜色")?.click());
+    assertColors(".lyo-pill .lyo-color-popover", 8);
+    act(() => {
+      select(view, 3);
+      typeText(view, " /table");
+      press(view, "Enter");
+      button("单元格背景色")?.blur();
+    });
+    act(() => button("单元格背景色")?.click());
+    assertColors(".lyo-table-bar .lyo-color-popover", 8);
+    const css = readFileSync(resolve("packages/editor/src/editor.css"), "utf8");
+    expect(css).not.toMatch(/\.lyo-swatch|\.lyo-editor__block-swatch/);
+    expect(css).toContain(
+      "grid-template-columns: repeat(8, var(--lyo-size-control))",
+    );
+    expect(css).toMatch(
+      /\.lyo-color-popover[^\n]*\{[^}]*inline-size: max-content;[^}]*overflow: visible;/,
+    );
+  });
+
+  it("AC-026-04 places the table palette above the toolbar or away from selected cells", () => {
+    const box = (
+      left: number,
+      top: number,
+      width: number,
+      height: number,
+    ): Rect => ({
+      left,
+      top,
+      width,
+      height,
+      right: left + width,
+      bottom: top + height,
+    });
+    const floating = { width: 276, height: 52 };
+    const boundary = box(0, 0, 900, 500);
+    const toolbar = new DOMRect(100, 140, 336, 36);
+    const table = box(100, 182, 630, 250);
+    const above = tableColorPanelPosition(toolbar, floating, boundary, table);
+    expect(above.placement).toBe("top-start");
+    expect(above.top).toBe(toolbar.top - floating.height - 6);
+    expect(above.top + floating.height).toBeLessThanOrEqual(toolbar.top);
+    expect(above.top + floating.height).toBeLessThanOrEqual(table.top);
+    expect(above.left + floating.width).toBe(toolbar.right);
+
+    const nearTop = box(100, 20, 336, 36);
+    const cells = box(100, 62, 260, 100);
+    const below = tableColorPanelPosition(nearTop, floating, boundary, cells);
+    expect(below.placement).toBe("bottom-start");
+    expect(below.top).toBeGreaterThanOrEqual(nearTop.bottom);
+    expect(below.left).toBeGreaterThanOrEqual(cells.right);
+
+    const flippedToolbar = box(100, 165, 336, 36);
+    const afterTable = tableColorPanelPosition(
+      flippedToolbar,
+      floating,
+      boundary,
+      cells,
+    );
+    expect(afterTable.placement).toBe("bottom-start");
+    expect(afterTable.top).toBeGreaterThan(flippedToolbar.bottom);
+  });
+
+  it("AC-026-05 labels the table actions and supports hover, Escape and choosing a color", async () => {
+    const mounted = mountLyoEditor({ docId: "f026-table" });
+    await hydrate();
+    const view = mounted.view();
+    act(() => {
+      typeText(view, "/table");
+      press(view, "Enter");
+    });
+    const tablebar = mounted.host.querySelector(".lyo-table-bar");
+    const buttons = [...(tablebar?.querySelectorAll("button") ?? [])];
+    expect(buttons).toHaveLength(11);
+    for (const button of buttons) {
+      expect(button.dataset.tooltip).toBeTruthy();
+      expect(button.getAttribute("aria-label")).toBe(button.dataset.tooltip);
+    }
+    const button = buttons.find(
+      (candidate) => candidate.dataset.tooltip === "单元格背景色",
+    );
+    if (!button) throw new Error("cell color button missing");
+    expect(button.querySelector("path")?.getAttribute("d")).toBe(
+      iconPaths["paint-bucket"],
+    );
+    expect(button.dataset.color).toBe("default");
+    const panel = () => tablebar?.querySelector(".lyo-color-popover");
+    const over = (target: Element) =>
+      target.dispatchEvent(new MouseEvent("pointerover", { bubbles: true }));
+    const out = (target: Element) =>
+      target.dispatchEvent(new MouseEvent("pointerout", { bubbles: true }));
+    vi.useFakeTimers();
+    try {
+      act(() => {
+        over(button);
+        vi.advanceTimersByTime(149);
+      });
+      expect(panel()).toBeNull();
+      act(() => vi.advanceTimersByTime(1));
+      const openPanel = panel();
+      expect(openPanel).toBeTruthy();
+      if (!openPanel) throw new Error("cell color panel missing");
+      act(() => {
+        out(button);
+        over(openPanel);
+        vi.advanceTimersByTime(200);
+      });
+      expect(panel()).toBe(openPanel);
+      act(() => {
+        out(openPanel);
+        vi.advanceTimersByTime(200);
+      });
+      expect(panel()).toBeNull();
+      act(() => button.click());
+      expect(panel()).toBeTruthy();
+      act(() => press(view, "Escape"));
+      expect(panel()).toBeNull();
+      act(() => button.click());
+      act(() =>
+        panel()
+          ?.querySelector<HTMLButtonElement>('[data-color="blue"]')
+          ?.click(),
+      );
+      expect(panel()).toBeNull();
+      expect(button.dataset.color).toBe("blue");
+      expect(view.state.selection.$from.node(-1).attrs.background).toBe("blue");
+      const cells = tablebar?.parentElement?.querySelectorAll("th");
+      if (!cells?.[0] || !cells[1]) throw new Error("header cells missing");
+      act(() => {
+        const first = view.posAtDOM(cells[0], 0) - 1;
+        const second = view.posAtDOM(cells[1], 0) - 1;
+        view.dispatch(
+          view.state.tr.setSelection(
+            CellSelection.create(view.state.doc, first, second),
+          ),
+        );
+      });
+      expect(button.dataset.color).toBe("mixed");
+      act(() => button.click());
+      expect(panel()?.querySelector('[aria-checked="true"]')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
