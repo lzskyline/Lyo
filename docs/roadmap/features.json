@@ -728,6 +728,24 @@
         "date": "2026-12-04"
       },
       "notes": "用户反馈「未命名页面」按字符串置灰生硬、删除父页面不询问子页面去向；另发现过期清理 tree.delete 会连带删除存活子页面（2026-12-04）"
+    },
+    {
+      "id": "F-030",
+      "title": "空代码块中文输入法上屏导致 DOM 与文档脱钩（Phase E）",
+      "phase": "P3",
+      "spec": "docs/specs/030-code-block-ime-empty-desync.md",
+      "status": "in_progress",
+      "depends_on": [
+        "F-028"
+      ],
+      "acceptance": [
+        "AC-030-01",
+        "AC-030-02",
+        "AC-030-03",
+        "AC-030-04",
+        "AC-030-05"
+      ],
+      "notes": "用户反馈代码块无法选中、无高亮。主控在系统 WKWebView 中复现：空代码块输入法上屏时 WebKit 删除行内 <code> contentDOM，文本落入 <pre>，ignoreMutation 忽略该变更，文档停在组合中间态（2026-12-04）"
     }
   ],
   "backlog": [
