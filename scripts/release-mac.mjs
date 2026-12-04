@@ -12,6 +12,11 @@ const run = (command, args) => {
 
 const target = process.argv[2] ?? "mac";
 if (target !== "mac") throw new Error("only mac release is supported");
+const configFile = join(process.cwd(), "apps", "lyo-app", "src-tauri", "tauri.conf.json");
+const { version } = JSON.parse(await readFile(configFile, "utf8"));
+if (typeof version !== "string" || !/^\d+\.\d+\.\d+$/.test(version)) {
+  throw new Error("tauri.conf.json version must be X.Y.Z");
+}
 run("pnpm", ["--filter", "@lyo/app", "build"]);
 run("cargo", ["build", "--release", "-p", "lyo-app"]);
 run("cargo", ["build", "--release", "-p", "lyo-sync-server"]);
@@ -61,8 +66,8 @@ await writeFile(join(contents, "Info.plist"), `<?xml version="1.0" encoding="UTF
 <key>CFBundleDisplayName</key><string>Lyo</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>${iconFile}</string>
-<key>CFBundleVersion</key><string>0.1.0</string>
-<key>CFBundleShortVersionString</key><string>0.1.0</string>
+<key>CFBundleVersion</key><string>${version}</string>
+<key>CFBundleShortVersionString</key><string>${version}</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>LSMinimumSystemVersion</key><string>12.0</string>
 </dict></plist>
@@ -73,5 +78,5 @@ if (process.platform === "darwin") {
 }
 const bytes = await readFile(join(contents, "MacOS", "lyo-app"));
 const sha256 = createHash("sha256").update(bytes).digest("hex");
-await writeFile(join(macRoot, "updates-latest.json"), `${JSON.stringify({ version: "0.1.0", sha256, signature: null, published_at: Date.now(), url: "https://sync.lyo.local/updates/Lyo-0.1.0-mac-arm64.tar.gz" }, null, 2)}\n`);
+await writeFile(join(macRoot, "updates-latest.json"), `${JSON.stringify({ version, sha256, signature: null, published_at: Date.now(), url: `https://sync.lyo.local/updates/Lyo-${version}-mac-arm64.tar.gz` }, null, 2)}\n`);
 console.log(`release assembled at ${app}`);

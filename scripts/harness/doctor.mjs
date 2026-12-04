@@ -9,10 +9,14 @@ for (const tool of tools) {
   console.log(`doctor: ${ok ? "ok" : "missing"} ${tool}${ok ? ` (${result.stdout.trim()})` : ""}`);
   if (!ok) failed = true;
 }
-for (const hook of [".git/hooks/pre-commit", ".git/hooks/commit-msg"]) {
-  const ok = fs.existsSync(hook) && fs.statSync(hook).isFile();
-  console.log(`doctor: ${ok ? "ok" : "missing"} hook ${hook}`);
-  if (!ok) failed = true;
+if (process.env.CI === "true") {
+  console.log("doctor: skipping git hooks in CI");
+} else {
+  for (const hook of [".git/hooks/pre-commit", ".git/hooks/commit-msg"]) {
+    const ok = fs.existsSync(hook) && fs.statSync(hook).isFile();
+    console.log(`doctor: ${ok ? "ok" : "missing"} hook ${hook}`);
+    if (!ok) failed = true;
+  }
 }
 for (const link of ["CLAUDE.md", "GEMINI.md", ".github/copilot-instructions.md"]) {
   const ok = fs.existsSync(link) && fs.lstatSync(link).isSymbolicLink() && fs.readlinkSync(link).includes("AGENTS.md");

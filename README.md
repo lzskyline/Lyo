@@ -24,6 +24,24 @@ Lyo 是 local-first 的个人笔记应用：Tauri v2 外壳 + Rust 内核 `lyo-c
   - wolai 迁移。
 - **备份**：服务端 restic 加密备份 + rclone 镜像，附每周恢复演练脚本。
 
+## 下载与发布
+
+在 [GitHub Releases](https://github.com/lzskyline/Lyo/releases) 下载 Apple Silicon 版 Lyo、macOS ARM64 和 Linux x86_64 同步服务端，以及校验文件 `SHA256SUMS.txt`。`vX.Y.Z` 是正式版，`main-latest` 是 `main` 通过 CI 后更新的滚动预发布。
+
+解压 `Lyo-<版本>-mac-arm64.zip`，将 `Lyo.app` 移到「应用程序」。应用采用 ad-hoc 签名。首次打开若被 Gatekeeper 拦截，可右键选择「打开」，或在终端运行以下命令后再次打开应用。
+
+```sh
+xattr -dr com.apple.quarantine /Applications/Lyo.app
+```
+
+发布正式版时，修改 `apps/lyo-app/src-tauri/tauri.conf.json` 的 `version`，提交并推送到 `main`，然后为该提交创建并推送同版本 tag。若同步发布 Rust crate 版本，同时更新 `Cargo.toml` 的 `[workspace.package].version` 和 `Cargo.lock`。
+
+```sh
+git push origin main
+git tag -a v0.2.0 -m 'Lyo v0.2.0'
+git push origin v0.2.0
+```
+
 ## 仓库结构
 
 ```
