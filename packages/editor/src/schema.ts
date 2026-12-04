@@ -12,9 +12,9 @@ import {
   semanticColors,
 } from "../../doc-schema/src/generated/schema";
 
-export function codeBlockText(pre: HTMLElement): string {
+export function codeBlockText(pre: HTMLElement | DocumentFragment): string {
   if (!pre.querySelector("br")) return pre.textContent ?? "";
-  const copy = pre.cloneNode(true) as HTMLElement;
+  const copy = pre.cloneNode(true) as typeof pre;
   for (const br of copy.querySelectorAll("br")) br.replaceWith("\n");
   return copy.textContent ?? "";
 }

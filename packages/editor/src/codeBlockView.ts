@@ -1,7 +1,18 @@
 import type { Node as ProseMirrorNode } from "prosemirror-model";
+import { TextSelection } from "prosemirror-state";
 import type { EditorView, NodeView } from "prosemirror-view";
 import { watchFloating } from "./floating";
 import { languages, normalizeLanguage } from "./highlight/languages";
+import { codeBlockText } from "./schema";
+
+function recoverableText(fragment: DocumentFragment): string {
+  for (const excluded of fragment.querySelectorAll(
+    'br.ProseMirror-trailingBreak, [contenteditable="false"], [hidden]',
+  )) {
+    excluded.remove();
+  }
+  return codeBlockText(fragment);
+}
 
 export function disableTextCorrection(element: HTMLElement): void {
   for (const [name, value] of Object.entries({
@@ -165,6 +176,94 @@ export function codeBlockView(
   dom.append(head, pre);
 
   let node = initial;
+  let recoveryScheduled = false;
+  let rebuild = false;
+  let destroyed = false;
+  const structureDamaged = () =>
+    pre.childNodes.length !== 1 || pre.firstChild !== contentDOM;
+  const recover = () => {
+    recoveryScheduled = false;
+    if (destroyed || !view.editable || !structureDamaged()) return;
+    if (view.composing) {
+      recoveryScheduled = true;
+      view.dom.addEventListener("compositionend", recoverAfterComposition, {
+        once: true,
+      });
+      return;
+    }
+
+    const position = getPos();
+    if (position === undefined) return;
+    const { doc, selection, tr } = view.state;
+    const latest = doc.nodeAt(position);
+    if (latest?.type !== node.type) return;
+    const from = position + 1;
+    const to = from + latest.content.size;
+    const range = document.createRange();
+    range.selectNodeContents(pre);
+    const text = recoverableText(range.cloneContents());
+    const domSelection = (view.root as Document).getSelection();
+    if (latest.textContent === text) {
+      // Let ProseMirror reconcile its existing text and highlight descriptions
+      // with the reattached contentDOM without replacing the document text.
+      pre.replaceChildren(contentDOM);
+      const restored = document.createTextNode(text);
+      contentDOM.replaceChildren(restored);
+      if (
+        view.hasFocus() &&
+        domSelection &&
+        selection.from >= from &&
+        selection.to <= to
+      ) {
+        domSelection.setBaseAndExtent(
+          restored,
+          selection.anchor - from,
+          restored,
+          selection.head - from,
+        );
+      }
+      return;
+    }
+
+    const offsetInCode = (container: Node | null, offset: number) => {
+      if (!container || !pre.contains(container)) return undefined;
+      range.setEnd(container, offset);
+      return recoverableText(range.cloneContents()).length;
+    };
+    const anchor = offsetInCode(
+      domSelection?.anchorNode ?? null,
+      domSelection?.anchorOffset ?? 0,
+    );
+    const headOffset = offsetInCode(
+      domSelection?.focusNode ?? null,
+      domSelection?.focusOffset ?? 0,
+    );
+
+    if (text) tr.replaceWith(from, to, doc.type.schema.text(text));
+    else tr.delete(from, to);
+    if (
+      headOffset !== undefined ||
+      (selection.head >= from && selection.head <= to)
+    ) {
+      const focus = headOffset ?? text.length;
+      tr.setSelection(
+        TextSelection.create(tr.doc, from + (anchor ?? focus), from + focus),
+      );
+    }
+    rebuild = true;
+    view.dispatch(tr);
+  };
+  const recoverAfterComposition = () => queueMicrotask(recover);
+  // A removal may also enqueue a change to a managed text node. Observe pre
+  // directly so recovery can take the visible text before those records parse.
+  const observer = new MutationObserver(() => {
+    if (!recoveryScheduled && structureDamaged()) recover();
+  });
+  observer.observe(pre, {
+    childList: true,
+    characterData: true,
+    subtree: true,
+  });
   const updateAttrs = (attrs: Record<string, unknown>) => {
     const position = getPos();
     if (position === undefined || !view.editable) return;
@@ -255,16 +354,30 @@ export function codeBlockView(
     dom,
     contentDOM,
     update(next) {
-      if (next.type !== node.type) return false;
+      if (rebuild || next.type !== node.type) return false;
       node = next;
       updateControls();
       return true;
     },
     stopEvent: (event) =>
       event.target instanceof Node && head.contains(event.target),
-    ignoreMutation: (mutation) =>
-      mutation.type !== "selection" && !contentDOM.contains(mutation.target),
+    ignoreMutation(mutation) {
+      if (pre.contains(mutation.target) && structureDamaged()) {
+        // Parsing the damaged wrapper directly can omit its visible text.
+        if (!recoveryScheduled) {
+          recoveryScheduled = true;
+          queueMicrotask(recover);
+        }
+        return true;
+      }
+      return (
+        mutation.type !== "selection" && !contentDOM.contains(mutation.target)
+      );
+    },
     destroy() {
+      destroyed = true;
+      observer.disconnect();
+      view.dom.removeEventListener("compositionend", recoverAfterComposition);
       closeMenu();
       copy.destroy();
     },

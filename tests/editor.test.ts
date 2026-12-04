@@ -3606,3 +3606,147 @@ describe("F-028 code blocks and cross-block selections", () => {
     expect(plain).not.toMatch(/添加图片|上传本地图片|自动换行|复制/);
   });
 });
+
+describe("F-030 code block IME recovery", () => {
+  it("AC-030-01 AC-030-02 AC-030-04 keeps the code contentDOM block-level", () => {
+    const css = readFileSync(resolve("packages/editor/src/editor.css"), "utf8");
+    expect(css).toMatch(/\.lyo-code pre > code\s*\{[^}]*display:\s*block;/);
+  });
+
+  // AC-030-05 is verified by the repository gates and the spec evidence.
+  it("AC-030-03 restores detached text and its caret, writes Loro, and supports undo", async () => {
+    const onLocalUpdate = vi.fn();
+    const mounted = mountLyoEditor({
+      docId: "code-ime-detached",
+      initialSnapshot: editorSnapshot(codeSnapshot("a'sd")),
+      onLocalUpdate,
+    });
+    await hydrate();
+    const view = mounted.view();
+    const pre = requiredElement(mounted.host, ".lyo-code pre");
+    const oldText = requiredElement(pre, "code").firstChild;
+    const stray = document.createTextNode("asd");
+    act(() => {
+      view.focus();
+      if (oldText) oldText.textContent = "";
+      pre.replaceChildren(stray);
+      document.getSelection()?.collapse(stray, 1);
+    });
+    await hydrate();
+
+    const code = requiredElement(mounted.host, ".lyo-code pre > code");
+    expect(code.parentNode?.childNodes).toHaveLength(1);
+    expect(code.textContent).toBe("asd");
+    expect(view.state.doc.firstChild?.textContent).toBe("asd");
+    expect(view.state.selection.$from.parentOffset).toBe(1);
+    expect(onLocalUpdate).toHaveBeenCalledTimes(1);
+
+    act(() => press(view, "z", { ctrlKey: true }));
+    await hydrate();
+    expect(view.state.doc.firstChild?.textContent).toBe("a'sd");
+    expect(requiredElement(mounted.host, "pre > code").textContent).toBe(
+      "a'sd",
+    );
+
+    act(() => {
+      select(view, 5);
+      press(view, "Enter");
+      typeText(view, "x");
+    });
+    expect(view.state.doc.firstChild?.textContent).toBe("a'sd\nx");
+    expect(requiredElement(mounted.host, "pre > code").textContent).toBe(
+      "a'sd\nx",
+    );
+  });
+
+  it("AC-030-03 waits for compositionend and preserves line breaks around stray nodes", async () => {
+    const onLocalUpdate = vi.fn();
+    const mounted = mountLyoEditor({
+      docId: "code-ime-composition",
+      initialSnapshot: editorSnapshot(codeSnapshot("old\n")),
+      onLocalUpdate,
+    });
+    await hydrate();
+    const view = mounted.view();
+    const pre = requiredElement(mounted.host, ".lyo-code pre");
+    const code = requiredElement(pre, "code");
+    const stray = document.createElement("span");
+    const markedText = document.createTextNode("a'sd");
+    const button = document.createElement("span");
+    button.setAttribute("contenteditable", "false");
+    button.textContent = "复制";
+    act(() => {
+      select(view, 5);
+      view.dom.dispatchEvent(
+        new CompositionEvent("compositionstart", { bubbles: true }),
+      );
+      pre.append(stray, button);
+      stray.append(markedText, document.createElement("br"));
+    });
+    await hydrate();
+
+    expect(view.composing).toBe(true);
+    expect(pre.firstChild).toBe(code);
+    expect(pre.children).toHaveLength(3);
+    expect(view.state.doc.firstChild?.textContent).toBe("old\n");
+    expect(onLocalUpdate).not.toHaveBeenCalled();
+
+    act(() => {
+      markedText.data = "asd";
+      stray.append("尾");
+      view.dom.dispatchEvent(
+        new CompositionEvent("compositionend", { bubbles: true }),
+      );
+    });
+    await hydrate();
+    expect(view.composing).toBe(false);
+    expect(view.state.doc.firstChild?.textContent).toBe("old\nasd\n尾");
+    expect(view.state.selection.$from.parentOffset).toBe(9);
+    expect(requiredElement(mounted.host, "pre").childNodes).toHaveLength(1);
+    expect(requiredElement(mounted.host, "pre > code").textContent).toBe(
+      "old\nasd\n尾",
+    );
+    expect(onLocalUpdate).toHaveBeenCalledTimes(1);
+    await hydrate();
+    expect(onLocalUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it("AC-030-03 repairs identical text without dispatching and ignores header changes", async () => {
+    const mounted = mountLyoEditor({
+      docId: "code-ime-unchanged",
+      initialSnapshot: editorSnapshot(codeSnapshot("same")),
+    });
+    await hydrate();
+    const view = mounted.view();
+    const dispatch = vi.spyOn(view, "dispatch");
+    const pre = requiredElement(mounted.host, ".lyo-code pre");
+    const head = requiredElement(mounted.host, ".lyo-code__head");
+    head.append("头部");
+    await hydrate();
+    expect(head.textContent).toContain("头部");
+    expect(dispatch).not.toHaveBeenCalled();
+
+    const code = requiredElement(pre, "code");
+    act(() => {
+      pre.replaceChildren(document.createTextNode("same"));
+      code.replaceChildren();
+    });
+    await hydrate();
+
+    expect(pre.childNodes).toHaveLength(1);
+    expect(pre.firstChild).toBe(code);
+    expect(code.textContent).toBe("same");
+    expect(dispatch).not.toHaveBeenCalled();
+
+    act(() => {
+      view.focus();
+      select(view, 4);
+      const range = view.domAtPos(4);
+      expect(code.contains(range.node)).toBe(true);
+      expect(view.posAtDOM(range.node, range.offset)).toBe(4);
+      typeText(view, "!");
+    });
+    expect(view.state.doc.firstChild?.textContent).toBe("sam!e");
+    expect(code.textContent).toBe("sam!e");
+  });
+});

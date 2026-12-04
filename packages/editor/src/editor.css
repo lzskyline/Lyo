@@ -1027,6 +1027,15 @@
   font: inherit;
 }
 
+.lyo-editor .ProseMirror .lyo-code pre > code {
+  /* WebKit can remove an empty inline element when committing IME text. */
+  display: block;
+}
+
+.lyo-editor .ProseMirror .lyo-code pre:not([data-wrap="true"]) > code {
+  min-width: max-content;
+}
+
 .lyo-diagram-block {
   position: relative;
   margin-block: var(--lyo-space-3);

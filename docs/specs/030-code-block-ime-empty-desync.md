@@ -2,7 +2,7 @@
 
 - **Feature**: `F-030`
 - **阶段**: P3（Opus 5.5 主控诊断与设计 / GPT-6.2 Sol 实施）
-- **状态**: 进行中
+- **状态**: 已完成
 - **依赖**: F-028
 
 ## 1. 背景与根因（主控已复现）
@@ -154,3 +154,13 @@ prosemirror-view 1.44.0 的 `NodeViewDesc.parseRule`：
 - **AC-030-05**：`just check`、`just verify` 和 `node scripts/harness/check-specs.mjs --verify-ac F-030` 全部通过。
 
 ## 6. 实施记录（实施者填写）
+
+**AC-030-01 通过。** 采用方案 A，将 `pre > code` 设为块级，保留 ProseMirror 的内容容器和原有 DOM 结构。macOS 27.0.1 系统 WKWebView 经 `setMarkedText` 与 `insertText` 驱动。修复前空块上屏后 `pre` 下只有裸文本 `asd`，PM 仍为 `a'sd`。修复后空块和全选替换均上屏为 `asd`，DOM 与 PM 一致，`pre` 下只有一个 `code`。证据见 `/tmp/lyo-f030-baseline-empty.log`、`/tmp/lyo-f030-fixed-empty.log`、`/tmp/lyo-f030-fixed-all.log`。
+
+**AC-030-02 通过。** 非空块在行首、行中、行尾上屏分别得到 `asdprint(42)`、`print(asd42)`、`print(42)asd`。五个场景的上屏、回车和后续输入均保持 DOM 与 PM 一致。Python 的 `asd` 本身没有高亮 token，续输 `print(42)` 后，五个场景均有可见的高亮 span。WKWebView 收到按下、移动、松开事件后，DOM 与 PM 均选中 `print`。矩阵驱动为 `/tmp/lyo-diag/ime/f030-matrix.swift`，完整输出见 `/tmp/lyo-f030-fixed-{empty,all,start,middle,end}.log`。
+
+**AC-030-03 通过。** Vitest 覆盖了同批正文变更与容器脱离、Loro 写入及单次撤销、保留光标、组合期延迟恢复、保留换行、排除头部与不可编辑文本，以及文本相同时恢复 DOM 且零派发。WKWebView 诊断页强制还原行内布局后，原生上屏再次移除 `code`，恢复层重建容器并一次写入 `asd`。证据见 `tests/editor.test.ts` 的 F-030 测试、`/tmp/lyo-f030-vitest.log`、`/tmp/lyo-f030-fallback-empty.log`。
+
+**AC-030-04 通过。** 仅在关闭自动换行时加 `min-width: max-content`，使长行保留滚动区域右侧内边距。修复前后 `pre` 的 `offsetWidth/scrollWidth/offsetHeight` 在关闭换行时均为 881/6655/55 px，在开启换行时均为 881/881/192 px。无换行时可滚动至 `scrollLeft=30`，开启后为 0。内边距均为 4/16/12 px，行高均为 22 px。样式沿用原有设计 token。F-028 选区、剪贴板和编辑器键位矩阵通过。证据见 `/tmp/lyo-f030-{baseline,fixed}-layout.log`、`/tmp/lyo-f030-verify.log`。
+
+**AC-030-05 通过。** `just check`、`just verify` 和 `node scripts/harness/check-specs.mjs --verify-ac F-030` 通过。全量门禁包含 238 个 Vitest、80 个 Rust 测试、5 个同步 Fuzz 测试、10 条 harness 规则及 Vite 构建。默认并发的两次运行分别遇到 Excel 粘贴耗时和 10k 页面搜索 P95 超限（B-8）。将 nextest 并发设为 2 后完整通过。日志为 `/tmp/lyo-f030-check.log`、`/tmp/lyo-f030-verify.log`、`/tmp/lyo-f030-verify-ac.log`。

@@ -2,6 +2,10 @@
 
 > 仅滚动保留最近 20 条，更早记录留在 git 历史。
 
+- **2026-12-04** | 主控：Claude Opus 5.5 | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-030
+  - 根因：空代码块中输入法上屏时 WebKit 移除空的行内 `<code>` 内容容器，文本落入 `<pre>` 被忽略，文档停在拼音标记文本，之后高亮/选区写入游离节点。
+  - 修复：`pre > code` 改块级；容器仍被移除时在组合结束后从 DOM 取回正文与光标，单次可撤销事务保存。
+  - 系统 WKWebView 原生 IME 矩阵 5 场景通过；just verify 主控复跑通过；不同输入法候选窗交互未覆盖。
 - **2026-12-04** | 主控：Claude Opus 5.5 | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-029
   - 标题空串即无名页面，侧栏/提及/选择器置灰占位；名为「未命名页面」的真实标题显示实色；导出文件名回落 Untitled。
   - 回收站支持「连带子页面 / 仅此页面」，同批级联恢复；过期清理先迁出存活后代，修复整棵子树被连带删除的零丢数隐患。
@@ -95,8 +99,3 @@
   - 完成 Rust 唯一实现的 Markdown 导出/导入与生产级 Typst 中文 PDF 导出：基于 `projection.rs` 规范 AST 与 `loro-prosemirror` 双向构建；单页/嵌套子树 Markdown 导出覆盖全部 10 种 Mark、`assets/` 复制、GFM/合并 HTML `<table>` 自动降级、Callout Alerts、Toggle `<details>`、`unknown_block` 保真；生产级 Typst PDF（`PAGE_TEMPLATE` + `data.json` 虚拟文件系统）支持飞书明暗 Token、目录与 `/Outlines` 书签、页码、跨页重复合并表头、SQLite 缓存矢量 SVG 与 CAS 图片预校验嵌入及防 `#panic` 注入；`pulldown-cmark` + `roxmltree` + `zip` 导入器支持单文件/目录/ZIP、CAS 附件入库、相对 `.md` 转 `page_mention`、防编码/ZIP 路径穿越与 `pre_import` 版本保护；同步补齐 4 条零漂移 IPC 命令、桌面导入导出弹窗，并将 `search.rs` 中文检索热路径优化至 P95 ~13.9 ms；首轮审查拦截简化占位实现并经返工补齐。
   - 主控复跑门禁：`just verify`（89 Vitest + 35 Rust + 10/10 harness + Vite 244.18 kB / gzip 75.89 kB）、`cargo deny check`、`cargo build -p lyo-app`、`check-specs --verify-ac F-009` 全绿；已在 `ADR-0004` 登记新增纯 Rust 依赖。
   - 下一步：编写 Spec 010 并推进 `F-010`（wolai 逆向分析与幂等迁移导入器）。
-
-- **2026-12-02** | 主控：Gemini 4 Neon | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-008
-  - 完成 100% 离线图表渲染管线：Mermaid 12.4.0 懒渲染（`htmlLabels:false`、零 `<foreignObject>`、拦截离线外部图片/CSS 资源）与 PlantUML 1.2026.10 隔离沙箱（`plantuml-sandbox.html` + 独立 IIFE 产物，严格 CSP 零 `unsafe-eval`，WasmGC 不可用时自动走本地 JS 回退）；主帧 DOMPurify SVG 二次清洗并接入 3 条 `tauri-specta` `diagram_cache` LRU 缓存命令（零漂移）；`<LyoEditor>` `diagram` 块实现引擎/视图切换、视口 `IntersectionObserver` 懒渲染、250 ms 防抖及出错保留上一次有效 SVG 并标注行号；Vite 构建期强制校验主入口 chunk 零图表依赖渗入（238.94 kB / gzip 74.69 kB）。
-  - 主控复跑门禁：`just verify`（89 Vitest + 27 Rust + 10/10 harness）、`pnpm --filter @lyo/app build`、`cargo build -p lyo-app`、`check-specs --verify-ac F-008` 全绿。
-  - 下一步：编写 Spec 009 并推进 `F-009`（Rust 唯一实现的 Markdown 导出/导入与 Typst 中文 PDF 导出）。
