@@ -1,5 +1,10 @@
 import { GapCursor } from "prosemirror-gapcursor";
-import { Fragment, type Node as ProseMirrorNode } from "prosemirror-model";
+import {
+  Fragment,
+  type Node as ProseMirrorNode,
+  type ResolvedPos,
+  Slice,
+} from "prosemirror-model";
 import {
   type EditorState,
   NodeSelection,
@@ -8,7 +13,7 @@ import {
   TextSelection,
   type Transaction,
 } from "prosemirror-state";
-import { canJoin, canSplit } from "prosemirror-transform";
+import { canSplit, ReplaceStep } from "prosemirror-transform";
 import fixtureTextSource from "../../../tests/fixtures/editor/keymatrix.yaml?raw";
 import { moveBlockTransaction } from "./blockActions";
 import { applyMarkdownBlockOnEnter, undoMarkdownInput } from "./inputRules";
@@ -26,6 +31,9 @@ export type EditorKey =
 export type KeyMatrixExpected = {
   block?: string;
   nextBlock?: string;
+  sibling?: string;
+  childCount?: number;
+  text?: string;
   contains?: string[];
   listExit?: boolean;
   indent?: number;
@@ -37,6 +45,7 @@ export type KeyMatrixCase = {
   key: EditorKey;
   block: string;
   position: "start" | "middle" | "end" | "empty";
+  previous?: string;
   expected: KeyMatrixExpected;
   doc: ProseMirrorNode;
 };
@@ -90,6 +99,9 @@ function parseFixture(source: string): FixtureCase[] {
             .map((item) => item.replace(/^['"]|['"]$/g, ""));
         else if (field === "block") parsed.block = String(scalar);
         else if (field === "nextBlock") parsed.nextBlock = String(scalar);
+        else if (field === "sibling") parsed.sibling = String(scalar);
+        else if (field === "childCount") parsed.childCount = Number(scalar);
+        else if (field === "text") parsed.text = String(scalar);
         else if (field === "listExit") parsed.listExit = Boolean(scalar);
         else if (field === "indent") parsed.indent = Number(scalar);
         else if (field === "changed") parsed.changed = Boolean(scalar);
@@ -100,7 +112,7 @@ function parseFixture(source: string): FixtureCase[] {
           parsed.focus = scalar;
       }
       current.expected = parsed;
-    } else if (["key", "block", "position"].includes(key))
+    } else if (["key", "block", "position", "previous"].includes(key))
       (current as Record<string, unknown>)[key] = parseScalar(value);
   }
   if (
@@ -121,6 +133,7 @@ function fixtureText(): string {
 function caseDocument(
   block: string,
   position: FixtureCase["position"],
+  previous?: string,
 ): ProseMirrorNode {
   const paragraph = {
     type: "paragraph",
@@ -174,7 +187,15 @@ function caseDocument(
               : block === "toggle"
                 ? { open: true }
                 : undefined,
-          content: [paragraph],
+          content: previous
+            ? [
+                {
+                  type: "paragraph",
+                  content: [{ type: "text", text: previous }],
+                },
+                paragraph,
+              ]
+            : [paragraph],
         },
       ],
     });
@@ -184,57 +205,149 @@ function caseDocument(
 export function readKeyMatrix(): KeyMatrixCase[] {
   return parseFixture(fixtureText()).map((fixture) => ({
     ...fixture,
-    doc: caseDocument(fixture.block, fixture.position),
+    doc: caseDocument(fixture.block, fixture.position, fixture.previous),
   }));
 }
+
+const containers = ["blockquote", "callout", "toggle"];
+const listItemNames = ["list_item", "task_item"];
+const lists = ["bullet_list", "ordered_list", "task_list"];
+const tableCells = ["table_cell", "table_header"];
 
 function ancestorDepth(
   state: EditorState,
   names: string[],
+  fromDepth = state.selection.$from.depth,
 ): number | undefined {
-  const $from = state.selection.$from;
-  for (let depth = $from.depth; depth > 0; depth -= 1)
+  const { $from } = state.selection;
+  for (let depth = fromDepth; depth > 0; depth -= 1)
     if (names.includes($from.node(depth).type.name)) return depth;
   return undefined;
 }
 
-function liftCurrentBlock(state: EditorState, tr: Transaction): boolean {
-  const { $from } = state.selection;
-  const itemDepth = ancestorDepth(state, ["list_item", "task_item"]);
-  if (itemDepth !== undefined) {
-    const listDepth = itemDepth - 1;
-    const list = $from.node(listDepth);
-    const item = $from.node(itemDepth);
-    const listPos = $from.before(listDepth);
-    const index = $from.index(listDepth);
-    const before = list.content.content.slice(0, index);
-    const after = list.content.content.slice(index + 1);
-    const leading = before.length ? list.copy(Fragment.from(before)) : null;
-    const trailing = after.length
-      ? list.type.create(
-          list.type.name === "ordered_list"
-            ? { order: list.attrs.order + index + 1 }
-            : list.attrs,
-          after,
-        )
-      : null;
-    const replacement = [...item.content.content];
-    if (leading) replacement.unshift(leading);
-    if (trailing) replacement.push(trailing);
-    tr.replaceWith(listPos, listPos + list.nodeSize, replacement);
-    const cursor =
-      listPos + (leading?.nodeSize ?? 0) + $from.pos - $from.start(itemDepth);
-    tr.setSelection(TextSelection.near(tr.doc.resolve(cursor), 1));
-    return true;
-  }
+function replaceBlocks(
+  tr: Transaction,
+  $start: ResolvedPos,
+  count: number,
+  content: Fragment,
+): boolean {
+  const index = $start.index();
+  if (!$start.parent.canReplace(index, index + count, content)) return false;
+  const end = $start.posAtIndex(index + count);
+  return !tr.maybeStep(
+    new ReplaceStep($start.pos, end, new Slice(content, 0, 0)),
+  ).failed;
+}
 
-  const depth = ancestorDepth(state, ["blockquote", "callout", "toggle"]);
-  if (depth === undefined) return false;
+function childBlocks(
+  node: ProseMirrorNode,
+  start: number,
+  end?: number,
+): Fragment {
+  return Fragment.fromArray(node.content.content.slice(start, end));
+}
+
+function listSlice(
+  list: ProseMirrorNode,
+  start: number,
+  end: number,
+): ProseMirrorNode | null {
+  if (start === end) return null;
+  const content = childBlocks(list, start, end);
+  return list.type.name === "ordered_list" && start > 0
+    ? list.type.create(
+        { ...list.attrs, order: list.attrs.order + start },
+        content,
+      )
+    : list.copy(content);
+}
+
+function liftCurrentBlock(
+  state: EditorState,
+  tr: Transaction,
+  itemDepth: number,
+): boolean {
+  const { $from } = state.selection;
+  const listDepth = itemDepth - 1;
+  const list = $from.node(listDepth);
+  const item = $from.node(itemDepth);
+  const listPos = $from.before(listDepth);
+  const index = $from.index(listDepth);
+  const leading = listSlice(list, 0, index);
+  const trailing = listSlice(list, index + 1, list.childCount);
+  const replacement = Fragment.from(leading)
+    .append(item.content)
+    .append(Fragment.from(trailing));
+  if (!replaceBlocks(tr, tr.doc.resolve(listPos), 1, replacement)) return false;
+  const cursor =
+    listPos + (leading?.nodeSize ?? 0) + $from.pos - $from.start(itemDepth);
+  tr.setSelection(TextSelection.create(tr.doc, cursor));
+  return true;
+}
+
+function promoteEmptyListItem(
+  state: EditorState,
+  tr: Transaction,
+  itemDepth: number,
+  outerItemDepth: number,
+): boolean {
+  const { $from } = state.selection;
+  const listDepth = itemDepth - 1;
+  const list = $from.node(listDepth);
+  const index = $from.index(listDepth);
+  const trailing = listSlice(list, index + 1, list.childCount);
+
+  // Following siblings stay nested under the promoted item, as with liftListItem.
+  const outerItem = $from.node(outerItemDepth);
+  const promoted = outerItem.type.create(
+    outerItem.type.name === "task_item" ? { checked: false } : null,
+    Fragment.from(state.schema.nodes.paragraph.create()).append(
+      Fragment.from(trailing),
+    ),
+  );
+
+  let retained = listSlice(list, 0, index);
+  for (let depth = listDepth - 1; depth >= outerItemDepth; depth -= 1) {
+    const parent = $from.node(depth);
+    const childIndex = $from.index(depth);
+    const content = childBlocks(parent, 0, childIndex)
+      .append(Fragment.from(retained))
+      .append(childBlocks(parent, childIndex + 1));
+    // An intervening block (such as a toggle) can require a body after the lift.
+    retained = parent.type.createAndFill(parent.attrs, content, parent.marks);
+    if (!retained) return false;
+  }
+  if (!retained) return false;
+  const pos = $from.before(outerItemDepth);
+  const replacement = Fragment.fromArray([retained, promoted]);
+  if (!replaceBlocks(tr, tr.doc.resolve(pos), 1, replacement)) return false;
+  tr.setSelection(TextSelection.create(tr.doc, pos + retained.nodeSize + 2));
+  return true;
+}
+
+function exitEmptyContainer(tr: Transaction, $from: ResolvedPos): boolean {
+  const depth = $from.depth - 1;
   const wrapper = $from.node(depth);
-  const wrapperPos = $from.before(depth);
-  tr.replaceWith(wrapperPos, wrapperPos + wrapper.nodeSize, wrapper.content);
-  const cursor = wrapperPos + $from.pos - $from.start(depth);
-  tr.setSelection(TextSelection.near(tr.doc.resolve(cursor), 1));
+  const index = $from.index(depth);
+  const isToggle = wrapper.type.name === "toggle";
+  if (isToggle && index !== wrapper.childCount - 1) return false;
+
+  const before = childBlocks(wrapper, 0, index);
+  const after = childBlocks(wrapper, index + 1);
+  const leading = before.size
+    ? wrapper.copy(before)
+    : isToggle
+      ? wrapper
+      : null;
+  const trailing = after.size ? wrapper.copy(after) : null;
+  const pos = $from.before(depth);
+  const replacement = Fragment.from(leading)
+    .append(Fragment.from($from.parent))
+    .append(Fragment.from(trailing));
+  if (!replaceBlocks(tr, tr.doc.resolve(pos), 1, replacement)) return false;
+  tr.setSelection(
+    TextSelection.create(tr.doc, pos + (leading?.nodeSize ?? 0) + 1),
+  );
   return true;
 }
 
@@ -311,27 +424,46 @@ function applyEnter(state: EditorState, tr: Transaction): boolean {
   )
     return insertParagraphAfter(state, tr);
   if (state.selection instanceof GapCursor) {
-    const paragraph = state.schema.nodes.paragraph.create();
-    tr.insert(state.selection.from, paragraph);
+    if (!replaceBlocks(tr, $from, 0, Fragment.from(paragraph.create())))
+      return false;
     tr.setSelection(
-      TextSelection.create(tr.doc, state.selection.from + 1),
+      TextSelection.create(tr.doc, $from.pos + 1),
     ).scrollIntoView();
     return true;
   }
   if ($from.parent.type.spec.code) return applyCodeEnter(state, tr);
   if (applyMarkdownBlockOnEnter(state, tr)) return true;
 
-  const listDepth = ancestorDepth(state, ["list_item", "task_item"]);
-  if (listDepth !== undefined && $from.depth === listDepth + 1) {
-    const item = $from.node(listDepth);
+  const parentDepth = $from.depth - 1;
+  const parent = $from.depth > 0 ? $from.node(parentDepth) : undefined;
+  if (
+    state.selection.empty &&
+    $from.parent.type === paragraph &&
+    !$from.parent.content.size &&
+    parent &&
+    containers.includes(parent.type.name) &&
+    exitEmptyContainer(tr, $from)
+  )
+    return true;
+
+  if (parent && listItemNames.includes(parent.type.name)) {
     if (
       state.selection.empty &&
-      item.content.size === $from.parent.nodeSize &&
+      $from.parent.isTextblock &&
+      parent.childCount === 1 &&
       !$from.parent.content.size
-    )
-      return liftCurrentBlock(state, tr);
+    ) {
+      const outerItemDepth = ancestorDepth(
+        state,
+        listItemNames,
+        parentDepth - 2,
+      );
+      return outerItemDepth === undefined
+        ? liftCurrentBlock(state, tr, parentDepth)
+        : promoteEmptyListItem(state, tr, parentDepth, outerItemDepth);
+    }
     const typesAfter = [
-      item.type === task_item
+      parent.type === task_item
         ? { type: task_item, attrs: { checked: false } }
         : null,
       $from.parent.type === heading ? { type: paragraph } : null,
@@ -361,27 +493,128 @@ function applySoftBreak(state: EditorState, tr: Transaction): boolean {
   return true;
 }
 
+function lastTextblockEnd(
+  node: ProseMirrorNode,
+  end: number,
+): number | undefined {
+  if (node.isTextblock) return end - 1;
+  if (node.isAtom) return undefined;
+  let childEnd = end - 1;
+  for (let index = node.childCount - 1; index >= 0; index -= 1) {
+    const child = node.child(index);
+    const found = lastTextblockEnd(child, childEnd);
+    if (found !== undefined) return found;
+    childEnd -= child.nodeSize;
+  }
+  return undefined;
+}
+
+function backspaceAtBlockStart(tr: Transaction, $from: ResolvedPos): boolean {
+  const current = $from.parent;
+  const $boundary = tr.doc.resolve($from.before());
+  const previous = $boundary.nodeBefore;
+  if (!previous) return true;
+  if (previous.isAtom) {
+    if (!current.content.size) replaceBlocks(tr, $boundary, 1, Fragment.empty);
+    if (NodeSelection.isSelectable(previous)) {
+      tr.setSelection(
+        NodeSelection.create(tr.doc, $boundary.pos - previous.nodeSize),
+      );
+    }
+    return true;
+  }
+
+  let end: number | undefined;
+  if (
+    previous.isTextblock ||
+    containers.includes(previous.type.name) ||
+    lists.includes(previous.type.name)
+  ) {
+    end = lastTextblockEnd(previous, $boundary.pos);
+  } else if (
+    $from.depth === 1 &&
+    previous.type.name === "table" &&
+    !current.content.size
+  ) {
+    const lastCell = previous.lastChild?.lastChild;
+    if (lastCell) end = lastTextblockEnd(lastCell, $boundary.pos - 2);
+  }
+  if (end === undefined) return true;
+
+  const $end = tr.doc.resolve(end);
+  // Keep all inline nodes and marks. Incompatible textblocks are a no-op.
+  if (!$end.parent.canReplace($end.index(), $end.index(), current.content))
+    return true;
+  if (!replaceBlocks(tr, $boundary, 1, Fragment.empty)) return true;
+  if (current.content.size)
+    tr.step(new ReplaceStep(end, end, new Slice(current.content, 0, 0)));
+  tr.setSelection(TextSelection.create(tr.doc, end));
+  return true;
+}
+
+function backspaceAtFirstChild(tr: Transaction, $from: ResolvedPos): boolean {
+  const depth = $from.depth - 1;
+  const wrapper = $from.node(depth);
+  const rest = childBlocks(wrapper, 1);
+  const replacement = Fragment.fromArray(
+    rest.size ? [$from.parent, wrapper.copy(rest)] : [$from.parent],
+  );
+  const pos = $from.before(depth);
+  if (!replaceBlocks(tr, tr.doc.resolve(pos), 1, replacement)) return true;
+  tr.setSelection(TextSelection.create(tr.doc, pos + 1));
+  return true;
+}
+
+function deleteSelectedBlock(state: EditorState, tr: Transaction): boolean {
+  const { selection } = state;
+  if (
+    !(selection instanceof NodeSelection) ||
+    !selection.node.isBlock ||
+    (!selection.node.isAtom && selection.node.type.name !== "toggle")
+  )
+    return false;
+  const { $from } = selection;
+  const index = $from.index();
+  const replacement = $from.parent.canReplace(index, index + 1)
+    ? Fragment.empty
+    : Fragment.from(state.schema.nodes.paragraph.create());
+  if (replaceBlocks(tr, $from, 1, replacement))
+    tr.setSelection(Selection.near(tr.doc.resolve($from.pos)));
+  return true;
+}
+
 function applyBackspace(state: EditorState, tr: Transaction): boolean {
+  if (state.selection instanceof NodeSelection)
+    return deleteSelectedBlock(state, tr);
   const { $from, empty } = state.selection;
-  if (!empty || $from.parentOffset !== 0) return false;
+  if (!empty || !$from.parent.isTextblock || $from.parentOffset !== 0)
+    return false;
   const { heading, paragraph } = state.schema.nodes;
   if ($from.parent.type === heading) {
     tr.setNodeMarkup($from.before(), paragraph);
     return true;
   }
+
+  const parentDepth = $from.depth - 1;
+  const parent = $from.node(parentDepth).type.name;
+  if (
+    containers.includes(parent) ||
+    listItemNames.includes(parent) ||
+    tableCells.includes(parent)
+  ) {
+    if ($from.index(parentDepth) > 0) return backspaceAtBlockStart(tr, $from);
+    if (parent === "toggle" || tableCells.includes(parent)) return true;
+    if (listItemNames.includes(parent))
+      return liftCurrentBlock(state, tr, parentDepth);
+    return backspaceAtFirstChild(tr, $from);
+  }
+
   if ($from.parent.type.spec.code && !$from.parent.content.size) {
     tr.setNodeMarkup($from.before(), paragraph);
     return true;
   }
-  if (liftCurrentBlock(state, tr)) return true;
   if ($from.parent.type !== paragraph) return false;
-  if ($from.depth === 1 && $from.index(0) > 0) {
-    const boundary = $from.before();
-    const previous = tr.doc.resolve(boundary).nodeBefore;
-    if (previous?.isAtom) tr.delete(boundary - previous.nodeSize, boundary);
-    else if (canJoin(tr.doc, boundary)) tr.join(boundary);
-  }
-  return true;
+  return $from.depth !== 1 || backspaceAtBlockStart(tr, $from);
 }
 
 function listIndent(
@@ -389,7 +622,7 @@ function listIndent(
   tr: Transaction,
   reverse: boolean,
 ): boolean {
-  const itemDepth = ancestorDepth(state, ["list_item", "task_item"]);
+  const itemDepth = ancestorDepth(state, listItemNames);
   if (itemDepth === undefined) return false;
   const listDepth = itemDepth - 1;
   const $from = state.selection.$from;
@@ -488,7 +721,7 @@ function applyTab(
     }
     return true;
   }
-  if (ancestorDepth(state, ["list_item", "task_item"]) !== undefined)
+  if (ancestorDepth(state, listItemNames) !== undefined)
     return listIndent(state, tr, reverse);
   tr.insertText(reverse ? "" : "\t");
   return true;
@@ -508,10 +741,22 @@ export function runKeyAction(
   }
   const tr = state.tr;
   let handled = false;
-  if (key === "Enter") handled = applyEnter(state, tr);
-  else if (key === "Shift-Enter") handled = applySoftBreak(state, tr);
-  else if (key === "Backspace") handled = applyBackspace(state, tr);
-  else if (key === "Tab") handled = applyTab(state, tr, false);
+  if (
+    key === "Enter" ||
+    key === "Shift-Enter" ||
+    key === "Backspace" ||
+    key === "Delete"
+  ) {
+    try {
+      if (key === "Enter") handled = applyEnter(state, tr);
+      else if (key === "Shift-Enter") handled = applySoftBreak(state, tr);
+      else if (key === "Backspace") handled = applyBackspace(state, tr);
+      else handled = deleteSelectedBlock(state, tr);
+    } catch {
+      // Discard any partial transaction from an inapplicable transform.
+      return true;
+    }
+  } else if (key === "Tab") handled = applyTab(state, tr, false);
   else if (key === "Shift-Tab") handled = applyTab(state, tr, true);
   else if (key === "Mod-Enter" && state.selection.$from.parent.type.spec.code)
     handled = insertParagraphAfter(state, tr);
@@ -555,32 +800,30 @@ export function createEditorKeymap(): Plugin {
           );
         }
         if (mod && !["Enter", "a"].includes(event.key)) return false;
-        const selection = view.state.selection;
-        if (
-          view.editable &&
-          !mod &&
-          !event.shiftKey &&
-          (event.key === "Delete" || event.key === "Backspace") &&
-          selection instanceof NodeSelection &&
-          selection.node.type.name === "toggle"
-        ) {
-          view.dispatch(view.state.tr.deleteSelection().scrollIntoView());
-          return true;
-        }
+        if (!view.editable) return false;
+        const { $from } = view.state.selection;
         const key = `${mod ? "Mod-" : ""}${event.shiftKey ? "Shift-" : ""}${event.key}`;
         if (
           key === "Backspace" &&
           (undoMarkdownInput(view) || returnToToggleSummary(view))
         )
           return true;
-        let handled = false;
+        const firstParagraph =
+          key === "Backspace" &&
+          $from.depth === 1 &&
+          $from.index(0) === 0 &&
+          $from.parent.type.name === "paragraph";
+        let dispatched = false;
         const accepted = runKeyAction(key, view.state, (tr) => {
-          handled = true;
-          view.dispatch(tr);
+          dispatched = true;
+          view.dispatch(tr.scrollIntoView());
         });
         return (
-          handled ||
-          (accepted && view.state.selection.$from.parent.type.spec.code)
+          dispatched ||
+          (accepted &&
+            (key === "Backspace"
+              ? !firstParagraph
+              : $from.parent.type.spec.code === true))
         );
       },
       handleTextInput(view, from, to, text, defaultInput) {

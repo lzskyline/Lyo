@@ -144,3 +144,28 @@
   block: code_block
   position: end
   expected: {block: code_block, changed: false}
+# AC-024-07 exercises the second child of the container.
+- id: blockquote-exit-trailing-empty
+  key: Enter
+  block: blockquote
+  previous: 前段
+  position: empty
+  expected: {block: blockquote, childCount: 1, sibling: paragraph}
+- id: blockquote-merge-second-paragraph
+  key: Backspace
+  block: blockquote
+  previous: 前段
+  position: start
+  expected: {block: blockquote, childCount: 1, text: 前段内容}
+- id: callout-exit-trailing-empty
+  key: Enter
+  block: callout
+  previous: 前段
+  position: empty
+  expected: {block: callout, childCount: 1, sibling: paragraph}
+- id: callout-merge-second-paragraph
+  key: Backspace
+  block: callout
+  previous: 前段
+  position: start
+  expected: {block: callout, childCount: 1, text: 前段内容}

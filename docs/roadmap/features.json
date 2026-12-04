@@ -587,6 +587,70 @@
         "date": "2026-12-04"
       },
       "notes": "收敛 backlog B-1～B-6（2026-12-04）"
+    },
+    {
+      "id": "F-024",
+      "title": "容器块 Enter/Backspace 行为修正（引用/高亮块/折叠块/列表/表格）（Phase E）",
+      "phase": "P3",
+      "spec": "docs/specs/024-container-enter-backspace.md",
+      "status": "done",
+      "evidence": {
+        "executor": "codex/icodeproxy/gpt-6.2-sol",
+        "commands": [
+          "just verify",
+          "node scripts/harness/check-specs.mjs --verify-ac F-024"
+        ],
+        "summary": "Container Enter/Backspace rewrite in keymap.ts: empty-paragraph Enter exits one level from blockquote/callout/toggle (keeps tone/summary), nested empty list item promotes to parent sibling; Backspace at non-first child joins previous block keeping marks, first child only lifts itself out of quote/callout, toggle summary/table cell protected; atoms selected first then deleted; top-level paragraphs merge into previous container/list last textblock; transforms guarded by canReplace + try/catch (no TransformError); keymatrix exhaustive validity/undo sweep; 196 Vitest + 73 Rust + 5 fuzz + 10/10 harness + Vite build",
+        "date": "2026-12-04"
+      },
+      "depends_on": ["F-023"],
+      "acceptance": [
+        "AC-024-01",
+        "AC-024-02",
+        "AC-024-03",
+        "AC-024-04",
+        "AC-024-05",
+        "AC-024-06",
+        "AC-024-07"
+      ],
+      "notes": "用户反馈引用块无法回车退出、Backspace 解除整个引用；主控探针审计另发现 Backspace 抛 TransformError、删除 diagram、丢 toggle summary（2026-12-04）"
+    },
+    {
+      "id": "F-025",
+      "title": "代码块回车、折叠块交互与样式、图片块可用、标题图标（Phase E）",
+      "phase": "P3",
+      "spec": "docs/specs/025-code-toggle-image-icons.md",
+      "status": "planned",
+      "depends_on": ["F-024"],
+      "acceptance": [
+        "AC-025-01",
+        "AC-025-02",
+        "AC-025-03",
+        "AC-025-04",
+        "AC-025-05",
+        "AC-025-06",
+        "AC-025-07"
+      ],
+      "notes": "用户反馈代码块两空行误退出、折叠块样式突兀、/图片不可用、H2/H3 图标异常；主控截图核实另发现 cas: 图片无法渲染、粘贴图片变附件（2026-12-04）"
+    },
+    {
+      "id": "F-026",
+      "title": "中文输入法下提示框与斜杠菜单、统一颜色面板、表格工具栏（Phase E）",
+      "phase": "P3",
+      "spec": "docs/specs/026-ime-color-table-toolbar.md",
+      "status": "planned",
+      "depends_on": [
+        "F-025"
+      ],
+      "acceptance": [
+        "AC-026-01",
+        "AC-026-02",
+        "AC-026-03",
+        "AC-026-04",
+        "AC-026-05",
+        "AC-026-06"
+      ],
+      "notes": "用户反馈提示框输入中文样式消失、颜色面板色块不统一、表格单元格背景按钮无提示且弹层遮挡/滚动条；主控复现斜杠菜单 IME 查询关闭（2026-12-04）"
     }
   ],
   "backlog": [

@@ -10,8 +10,12 @@ import { GapCursor } from "../packages/editor/node_modules/prosemirror-gapcursor
 import {
   DOMParser,
   DOMSerializer,
+  type Node as ProseMirrorNode,
 } from "../packages/editor/node_modules/prosemirror-model";
-import { NodeSelection } from "../packages/editor/node_modules/prosemirror-state";
+import {
+  NodeSelection,
+  type Transaction,
+} from "../packages/editor/node_modules/prosemirror-state";
 import { EditorView } from "../packages/editor/node_modules/prosemirror-view";
 import {
   convertBlock,
@@ -201,7 +205,7 @@ describe("F-005 AC-005-02 markdown", () => {
 describe("F-005 AC-005-03 key matrix", () => {
   it("contains and executes every fixture case", async () => {
     const cases = readKeyMatrix();
-    expect(cases).toHaveLength(29);
+    expect(cases).toHaveLength(33);
     for (const testCase of cases) {
       if (testCase.expected.focus) {
         const mounted = mountLyoEditor({
@@ -239,8 +243,10 @@ describe("F-005 AC-005-03 key matrix", () => {
         schema: editorSchema,
         doc: testCase.doc,
       });
-      const start = state.selection.from;
-      const size = state.selection.$from.parent.content.size;
+      const start = testCase.previous
+        ? 2 + testCase.doc.child(0).child(0).nodeSize
+        : state.selection.from;
+      const size = state.doc.resolve(start).parent.content.size;
       const offset =
         testCase.position === "end"
           ? size
@@ -264,6 +270,14 @@ describe("F-005 AC-005-03 key matrix", () => {
         expect(first?.type.name).toBe("paragraph");
       if (testCase.expected.block && !testCase.expected.listExit)
         expect(first?.type.name).toBe(testCase.expected.block);
+      if (testCase.expected.sibling)
+        expect(state.doc.maybeChild(1)?.type.name).toBe(
+          testCase.expected.sibling,
+        );
+      if (testCase.expected.childCount !== undefined)
+        expect(first?.childCount).toBe(testCase.expected.childCount);
+      if (testCase.expected.text !== undefined)
+        expect(first?.textContent).toBe(testCase.expected.text);
       if (testCase.expected.nextBlock) {
         let foundNext = false;
         state.doc.descendants((node) => {
@@ -404,6 +418,436 @@ function paragraphs(...lines: string[]) {
   );
 }
 
+describe("F-024 container key actions", () => {
+  const node = (
+    type: string,
+    children: ProseMirrorNode[] = [],
+    attrs: Record<string, unknown> | null = null,
+  ) => editorSchema.node(type, attrs, children);
+  const doc = (...children: ProseMirrorNode[]) => node("doc", children);
+  const p = (value = "") =>
+    node("paragraph", value ? [editorSchema.text(value)] : []);
+  const item = (...children: ProseMirrorNode[]) => node("list_item", children);
+  const quote = (...children: ProseMirrorNode[]) =>
+    node("blockquote", children);
+  const callout = (...children: ProseMirrorNode[]) =>
+    node("callout", children, { tone: "blue", icon: "💡" });
+  const toggle = (...children: ProseMirrorNode[]) =>
+    node("toggle", children, { open: true, summary: "标题" });
+  const table = (...cells: ProseMirrorNode[]) =>
+    node("table", [node("table_row", cells)]);
+  const atoms = [
+    node("diagram", [], { engine: "mermaid", source: "flowchart TD; A --> B" }),
+    node("file_attachment", [], {
+      id: "file",
+      name: "file.txt",
+      mime: "text/plain",
+      size: 4,
+    }),
+    node("image", [], { src: "assets/image.png", alt: "图片" }),
+    node("horizontal_rule"),
+    node("math_block", [], { source: "x^2" }),
+    node("unknown_block", [], { original_type: "future", raw: "opaque" }),
+  ];
+
+  function caret(
+    document: ProseMirrorNode,
+    block: ProseMirrorNode,
+    offset: number,
+  ) {
+    let position: number | undefined;
+    document.descendants((child, pos) => {
+      if (child === block) position = pos + 1 + offset;
+      return position === undefined;
+    });
+    if (position === undefined) throw new Error("Missing textblock");
+    return EditorState.create({
+      doc: document,
+      selection: TextSelection.create(document, position),
+    });
+  }
+
+  function action(key: string, state: EditorState) {
+    let next = state;
+    expect(
+      runKeyAction(key, state, (tr) => {
+        next = state.apply(tr);
+      }),
+    ).toBe(true);
+    next.doc.check();
+    return next;
+  }
+
+  it.each([
+    ["blockquote", quote],
+    ["callout", callout],
+    ["toggle", toggle],
+  ] as const)(
+    "AC-024-01 exits a trailing empty paragraph in %s after two Enters",
+    (_name, wrap) => {
+      const content = p("abc");
+      const state = action("Enter", caret(doc(wrap(content)), content, 3));
+      expect(state.doc.eq(doc(wrap(p("abc"), p())))).toBe(true);
+      const exited = action("Enter", state);
+      expect(exited.doc.eq(doc(wrap(p("abc")), p()))).toBe(true);
+      expect(exited.selection.$from.parent).toBe(exited.doc.lastChild);
+    },
+  );
+
+  it("AC-024-01 handles sole and middle empty children and exits only one nesting level", () => {
+    for (const wrap of [quote, callout, toggle]) {
+      const empty = p();
+      const sole = action("Enter", caret(doc(wrap(empty)), empty, 0));
+      expect(
+        sole.doc.eq(wrap === toggle ? doc(toggle(p()), p()) : doc(p())),
+      ).toBe(true);
+      expect(sole.selection.$from.parent).toBe(sole.doc.lastChild);
+
+      const middle = action(
+        "Enter",
+        caret(doc(wrap(p("a"), empty, p("b"))), empty, 0),
+      );
+      const expected =
+        wrap === toggle
+          ? doc(toggle(p("a"), p(), p(), p("b")))
+          : doc(wrap(p("a")), p(), wrap(p("b")));
+      expect(middle.doc.eq(expected)).toBe(true);
+      const target =
+        wrap === toggle ? middle.doc.child(0).child(2) : middle.doc.child(1);
+      expect(middle.selection.$from.parent).toBe(target);
+    }
+
+    const empty = p();
+    const nested = action(
+      "Enter",
+      caret(
+        doc(node("bullet_list", [item(p("项"), quote(p("引用"), empty))])),
+        empty,
+        0,
+      ),
+    );
+    const parent = nested.doc.child(0).child(0);
+    expect(parent.eq(item(p("项"), quote(p("引用")), p()))).toBe(true);
+    expect(nested.selection.$from.parent).toBe(parent.lastChild);
+  });
+
+  it("AC-024-02 joins non-first children in wrappers, list items and table cells, preserving marks and the caret", () => {
+    const wrappers = [
+      quote,
+      callout,
+      toggle,
+      (...children: ProseMirrorNode[]) =>
+        node("bullet_list", [item(...children)]),
+      (...children: ProseMirrorNode[]) =>
+        node("task_list", [node("task_item", children, { checked: true })]),
+      (...children: ProseMirrorNode[]) => table(node("table_cell", children)),
+      (...children: ProseMirrorNode[]) => table(node("table_header", children)),
+    ];
+    const marked = editorSchema.text("def", [editorSchema.marks.bold.create()]);
+    for (const wrap of wrappers) {
+      for (const current of [p(), node("paragraph", [marked])]) {
+        const result = action(
+          "Backspace",
+          caret(doc(wrap(p("abc"), current)), current, 0),
+        );
+        const merged = node("paragraph", [
+          editorSchema.text("abc"),
+          ...current.content.content,
+        ]);
+        expect(result.doc.eq(doc(wrap(merged)))).toBe(true);
+        expect(result.selection.$from.parent.eq(merged)).toBe(true);
+        expect(result.selection.$from.parentOffset).toBe(3);
+      }
+    }
+
+    const current = p("d");
+    const nested = doc(
+      quote(
+        p("a"),
+        node("bullet_list", [item(callout(p("b"), p("c"), atoms[0]))]),
+        current,
+      ),
+    );
+    const result = action("Backspace", caret(nested, current, 0));
+    const expected = doc(
+      quote(
+        p("a"),
+        node("bullet_list", [item(callout(p("b"), p("cd"), atoms[0]))]),
+      ),
+    );
+    expect(result.doc.eq(expected)).toBe(true);
+    expect(result.selection.$from.parentOffset).toBe(1);
+  });
+
+  it("AC-024-03 lifts only the first block and protects toggle summaries and cells", () => {
+    const first = p("a");
+    for (const wrap of [quote, callout]) {
+      const lifted = action(
+        "Backspace",
+        caret(doc(wrap(first, p("b"))), first, 0),
+      );
+      expect(lifted.doc.eq(doc(p("a"), wrap(p("b"))))).toBe(true);
+      expect(lifted.selection.$from.parent).toBe(lifted.doc.firstChild);
+      expect(
+        action("Backspace", caret(doc(wrap(first)), first, 0)).doc.eq(
+          doc(p("a")),
+        ),
+      ).toBe(true);
+    }
+
+    for (const first of [p(), p("a")]) {
+      for (const block of [
+        toggle(first, p("b")),
+        table(node("table_cell", [first, p("b")])),
+        table(node("table_header", [first])),
+      ]) {
+        const state = caret(doc(block), first, 0);
+        const result = action("Backspace", state);
+        expect(result).toBe(state);
+      }
+    }
+
+    const nested = doc(node("bullet_list", [item(quote(first, p("b")))]));
+    expect(
+      action("Backspace", caret(nested, first, 0)).doc.eq(
+        doc(node("bullet_list", [item(p("a"), quote(p("b")))])),
+      ),
+    ).toBe(true);
+  });
+
+  it.each(atoms.map((atom) => [atom.type.name, atom] as const))(
+    "AC-024-04 selects %s on the first Backspace and deletes it on a second keypress",
+    (_type, atom) => {
+      for (const current of [p(), p("仍在")]) {
+        const state = caret(doc(atom, current), current, 0);
+        const result = action("Backspace", state);
+        expect(
+          result.doc.eq(current.content.size ? state.doc : doc(atom)),
+        ).toBe(true);
+        expect(result.selection).toBeInstanceOf(NodeSelection);
+        expect(result.selection.from).toBe(0);
+        expect(result.selection.to).toBe(atom.nodeSize);
+        for (const key of ["Backspace", "Delete"])
+          expect(action(key, result).doc.eq(doc(current))).toBe(true);
+      }
+
+      const empty = p();
+      const nested = action(
+        "Backspace",
+        caret(doc(quote(atom, empty)), empty, 0),
+      );
+      expect(nested.doc.eq(doc(quote(atom)))).toBe(true);
+      expect(nested.selection.from).toBe(1);
+      expect(action("Delete", nested).doc.eq(doc(quote(p())))).toBe(true);
+    },
+  );
+
+  it("AC-024-05 joins the last descendant textblock, and enters the last table cell only from an empty paragraph", () => {
+    const code = (value: string) =>
+      node("code_block", [editorSchema.text(value)], { language: "text" });
+    const wrappers = [
+      quote,
+      callout,
+      toggle,
+      (...children: ProseMirrorNode[]) =>
+        node("bullet_list", [item(p("先")), item(callout(...children))]),
+      (...children: ProseMirrorNode[]) =>
+        node("ordered_list", [item(...children)], { order: 3 }),
+      (...children: ProseMirrorNode[]) =>
+        node("task_list", [node("task_item", children, { checked: true })]),
+      (...children: ProseMirrorNode[]) =>
+        table(
+          node("table_header", [p("表头")]),
+          node("table_cell", [p("同格首段"), ...children]),
+        ),
+      (...children: ProseMirrorNode[]) => code(children[0].textContent),
+    ];
+    for (const wrap of wrappers) {
+      for (const current of [p(), p("d")]) {
+        const previous = wrap(p("abc"));
+        const state = caret(doc(previous, current), current, 0);
+        const result = action("Backspace", state);
+        if (previous.type.name === "table" && current.content.size) {
+          expect(result).toBe(state);
+        } else {
+          const merged = `abc${current.textContent}`;
+          expect(result.doc.eq(doc(wrap(p(merged))))).toBe(true);
+          expect(result.selection.$from.parent.textContent).toBe(merged);
+          expect(result.selection.$from.parentOffset).toBe(3);
+        }
+      }
+    }
+
+    const heading = node("heading", [editorSchema.text("标题")], { level: 2 });
+    const previous = quote(p("引用"));
+    expect(
+      action("Backspace", caret(doc(previous, heading), heading, 0)).doc.eq(
+        doc(previous, p("标题")),
+      ),
+    ).toBe(true);
+    const softBreak = node("paragraph", [node("hard_break")]);
+    const incompatible = caret(doc(code("abc"), softBreak), softBreak, 0);
+    expect(action("Backspace", incompatible)).toBe(incompatible);
+  });
+
+  it("AC-024-06 promotes empty nested items after the outer item and keeps surrounding siblings", () => {
+    const empty = p();
+    const numbered = (...children: ProseMirrorNode[]) =>
+      node("ordered_list", children, { order: 3 });
+    const inner = numbered(item(p("前")), item(empty), item(p("后")));
+    const nested = caret(
+      doc(numbered(item(p("父"), inner), item(p("外")))),
+      empty,
+      0,
+    );
+    const promoted = action("Enter", nested);
+    expect(
+      promoted.doc.eq(
+        doc(
+          numbered(
+            item(p("父"), numbered(item(p("前")))),
+            item(p(), node("ordered_list", [item(p("后"))], { order: 5 })),
+            item(p("外")),
+          ),
+        ),
+      ),
+    ).toBe(true);
+    expect(promoted.selection.$from.parent).toBe(
+      promoted.doc.child(0).child(1).firstChild,
+    );
+
+    const checked = (...children: ProseMirrorNode[]) =>
+      node("task_item", children, { checked: true });
+    const tasks = (...children: ProseMirrorNode[]) =>
+      node("task_list", children);
+    const nestedTasks = tasks(checked(empty));
+    const taskResult = action(
+      "Enter",
+      caret(doc(tasks(checked(p("父"), nestedTasks))), empty, 0),
+    );
+    expect(
+      taskResult.doc.eq(doc(tasks(checked(p("父")), node("task_item", [p()])))),
+    ).toBe(true);
+    const mixedResult = action(
+      "Enter",
+      caret(doc(numbered(item(p("父"), toggle(nestedTasks)))), empty, 0),
+    );
+    expect(
+      mixedResult.doc.eq(doc(numbered(item(p("父"), toggle(p())), item(p())))),
+    ).toBe(true);
+
+    const topLevel = action(
+      "Enter",
+      caret(doc(numbered(item(p("前")), item(empty), item(p("后")))), empty, 0),
+    );
+    expect(
+      topLevel.doc.eq(
+        doc(
+          numbered(item(p("前"))),
+          p(),
+          node("ordered_list", [item(p("后"))], { order: 5 }),
+        ),
+      ),
+    ).toBe(true);
+    expect(topLevel.selection.$from.parent).toBe(topLevel.doc.child(1));
+  });
+
+  it("AC-024-07 checks all textblock cursor positions with four keys and reverses each edit in one transaction", () => {
+    const sample = doc(
+      node("heading", [editorSchema.text("heading")]),
+      p("---"),
+      p("$$"),
+      quote(p("quote"), p(), callout(p("nested"), p()), p("tail")),
+      callout(p("callout"), p(), p("tail")),
+      toggle(p(), p("toggle"), p()),
+      p("after"),
+      node("bullet_list", [
+        item(
+          p("bullet"),
+          p("second"),
+          node("ordered_list", [item(p("nested")), item(p())]),
+        ),
+      ]),
+      p(),
+      node("task_list", [
+        node("task_item", [p("task"), p()]),
+        node("task_item", [p()]),
+      ]),
+      p("after"),
+      table(
+        node("table_header", [p("header")]),
+        node("table_cell", [p("cell"), p("second")]),
+      ),
+      p(),
+      node("code_block", [editorSchema.text("  code\n\n")]),
+      p(),
+      ...atoms.flatMap((atom) => [atom, p()]),
+    );
+    sample.check();
+    sample.descendants((block, pos) => {
+      if (!block.isTextblock) return;
+      for (const offset of [
+        0,
+        Math.floor(block.content.size / 2),
+        block.content.size,
+      ]) {
+        for (const key of ["Enter", "Backspace", "Delete", "Shift-Enter"]) {
+          const context = `${key} on ${block.type.name} at ${pos}+${offset}`;
+          const state = EditorState.create({
+            doc: sample,
+            selection: TextSelection.create(sample, pos + 1 + offset),
+          });
+          const transactions: Transaction[] = [];
+          expect(
+            () => runKeyAction(key, state, (tr) => transactions.push(tr)),
+            context,
+          ).not.toThrow();
+          expect(transactions.length, context).toBeLessThanOrEqual(1);
+          for (const tr of transactions) {
+            expect(() => state.apply(tr).doc.check(), context).not.toThrow();
+            const undo = EditorState.create({ doc: tr.doc }).tr;
+            for (let index = tr.steps.length - 1; index >= 0; index -= 1)
+              undo.step(tr.steps[index].invert(tr.docs[index]));
+            expect(undo.doc.eq(sample), context).toBe(true);
+          }
+        }
+      }
+    });
+  });
+
+  it("AC-024-07 undoes a container exit and a merge through the mounted editor's Loro history", async () => {
+    vi.spyOn(EditorView.prototype, "coordsAtPos").mockReturnValue(
+      fixtureRect(30, 20, 10, 20) as DOMRect,
+    );
+    const snapshot = doc(callout(p("abc"), p()));
+    const mounted = mountLyoEditor({
+      docId: "container-undo",
+      initialSnapshot: snapshot.toJSON(),
+    });
+    await hydrate();
+    const view = mounted.view();
+    const position = 2 + p("abc").nodeSize;
+    const initial = view.state.doc;
+    act(() => {
+      select(view, position);
+      expect(press(view, "Enter").defaultPrevented).toBe(true);
+    });
+    expect(view.state.doc.childCount).toBe(2);
+    act(() => press(view, "z", { ctrlKey: true }));
+    await hydrate();
+    expect(view.state.doc.eq(initial)).toBe(true);
+
+    act(() => {
+      select(view, position);
+      expect(press(view, "Backspace").defaultPrevented).toBe(true);
+    });
+    expect(view.state.doc.firstChild?.childCount).toBe(1);
+    act(() => press(view, "z", { ctrlKey: true }));
+    await hydrate();
+    expect(view.state.doc.eq(initial)).toBe(true);
+  });
+});
+
 const disposals: (() => void)[] = [];
 
 function mountView(
@@ -540,7 +984,7 @@ describe("F-007 live EditorView regressions", () => {
     expect(view.state.selection.$from.parentOffset).toBe(0);
   });
 
-  it("joins at a paragraph boundary, deletes a preceding atom and lets selected text fall through", () => {
+  it("joins at a paragraph boundary, selects a preceding atom and lets selected text fall through", () => {
     const view = mountView(paragraphs("上一段", "", "下一段"));
     select(view, view.state.doc.child(0).nodeSize + 1);
     expect(press(view, "Backspace").defaultPrevented).toBe(true);
@@ -553,6 +997,9 @@ describe("F-007 live EditorView regressions", () => {
     view.dispatch(view.state.tr.insert(0, rule));
     select(view, rule.nodeSize + 1);
     expect(press(view, "Backspace").defaultPrevented).toBe(true);
+    expect(view.state.doc.firstChild?.eq(rule)).toBe(true);
+    expect(view.state.selection).toBeInstanceOf(NodeSelection);
+    expect(press(view, "Delete").defaultPrevented).toBe(true);
     expect(view.state.doc.firstChild?.type.name).toBe("paragraph");
     expect(press(view, "Backspace").defaultPrevented).toBe(false);
     select(view, 1, view.state.doc.content.size - 1);

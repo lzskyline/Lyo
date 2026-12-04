@@ -2,6 +2,10 @@
 
 > 仅滚动保留最近 20 条，更早记录留在 git 历史。
 
+- **2026-12-04** | 主控：Claude Opus 5.5 | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-024
+  - 容器块 Enter/Backspace 修正（`F-024`）：引用/高亮块/折叠块内空段落回车退出一层（保留属性与折叠标题），嵌套空列表项回车提升一级；非首段行首 Backspace 合并到前一块且保留格式，首段只移出自身而非解除整个容器；前方原子块（图表/附件/分隔线）先选中再删除；顶层段落可合并进前方列表/容器末段；所有变换经 `canReplace` 校验并兜底，不再抛 TransformError。
+  - 主控审查 diff 无阻塞问题，复跑 `just verify`（196 Vitest + 73 Rust + 5 fuzz + 10/10 harness + Vite build）、`check-specs --verify-ac F-024` 全绿。
+  - 下一步：F-025（代码块回车、折叠块样式、图片块、标题图标），随后 F-026（输入法斜杠菜单/提示框、统一色块、表格工具栏）。
 - **2026-12-04** | 主控：Claude Opus 5.5 | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-023
   - 清理 backlog B-1～B-6（`F-023`）：Markdown 粘贴支持 GFM 管道表格（对齐行、省略首尾竖线、列数补齐/截断、`\|` 转义），代码围栏按 CommonMark 规则解析并保留内部空行；状态栏区分远端 Schema 更新导致的只读（「只读 · 需更新 Lyo」+ 提示），不再误报同步失败；「移动到」排除自身与后代并按层级缩进，环形数据安全；导出目录记忆到 `lyo-export-dir`，默认目录不再为 `.`；Koofr 快照上传复用已保存账号与 WebDAV 地址（`upload_snapshot_to_koofr(Option<…>)`，与同步共用客户端构造），UI 支持「使用其他账号」；块移动统一为终点索引语义并新增 `Mod-Shift-↑/↓`。
   - 主控审查 diff 无阻塞问题，复跑 `just verify`（180 Vitest + 73 Rust + 5 fuzz + 10/10 harness + Vite build）、`check-specs --verify-ac F-023` 全绿，`just release mac` 重新签名。
@@ -105,7 +109,3 @@
   - 主控复跑门禁：`just verify`、`check-specs --verify-ac F-003`、`storage_ac` 全绿。
   - 下一步：编写 Spec 004 并推进 `F-004`（中文 FTS5 搜索、双链反链、AI 分块与 CAS 附件库）。
 
-- **2026-12-02** | 主控：Gemini 4 Neon | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-002
-  - 完成 P0.5 四项高风险技术验证 Spike 并锁定 ADR-0002 / 0007 / 0008 / 0009：Loro 表格 200/200 收敛（0.007ms P95）；Mermaid（281.9ms）与 PlantUML（144.6ms 冷 / 29.5ms 热）零外网纯离线渲染；Rust 内嵌 Typst 中文+合并表格+SVG+目录书签 PDF（894.5ms，防注入）；bundled SQLite FTS5 Trigram+jieba 退路方案 10,000 篇 100% 召回、8.043ms P95（零 unsafe）。
-  - 主控复跑门禁：`just verify`（17/17 Vitest + Rust nextest + 10/10 harness + clippy + cargo-deny + tsc + Vite build）、`check-specs --verify-ac F-002` 全绿。
-  - 下一步：进入 P1，同步编写 Spec 003 与 Spec 005，利用独立 worktree 并行委派 `F-003`（`lyo-core` 本地存储与页面树）与 `F-005`（飞书级块编辑器）。
