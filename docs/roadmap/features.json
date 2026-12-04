@@ -1024,7 +1024,7 @@
       "title": "自动同步（保存后推送 / 定时双向 / 启动拉取）",
       "phase": "P3",
       "spec": "docs/specs/041-auto-sync.md",
-      "status": "in_progress",
+      "status": "done",
       "depends_on": ["F-040", "F-007", "F-013"],
       "acceptance": [
         "AC-041-01",
@@ -1032,8 +1032,17 @@
         "AC-041-03",
         "AC-041-04"
       ],
-      "evidence": null,
-      "notes": "当前只有同步对话框的手动「立即双向同步」（packages/ui/src/index.tsx:960-973 runSync，唯一调用点 :2639），全仓无定时器或后台任务，不点按钮就永远不同步。"
+      "evidence": {
+        "executor": "codex/icodeproxy/gpt-6.2-sol",
+        "commands": [
+          "just check",
+          "just verify",
+          "node scripts/harness/check-specs.mjs --verify-ac F-041"
+        ],
+        "summary": "实现：packages/ui/src/index.tsx 新增 performSync(automatic)（syncInFlight 单飞 + syncQueued 尾部合并、自动路径守卫 enabled/hidden/syncReady、失败只置 syncFailed 且仅手动 rethrow）、scheduleAutoSync（仅在 applyDocumentUpdateBytes 成功后 300ms 去抖）、启动拉取 + 5 分钟 setInterval + visibilitychange 补拉、lyo-auto-sync 本地设置开关（默认开）、胶囊 aria-live=polite 与「同步中」状态。主控审查补丁：委派版把启动拉取与轮询放在同一 effect（deps 含 opening/syncConfig），每次 refresh/切页都会重建 5 分钟定时器导致节奏被重置；改为派生 syncConfigured 并拆成两个 effect，轮询 deps 仅 [autoSyncEnabled, performSync]，并新增 AC-041-02 定时器节奏用例（改回旧 deps 即失败）。回归：tests/ui-foundation.test.ts 的同步失败用例因启动自动拉取消费掉一次性 mockRejectedValueOnce 而失败，只改测试把该 mock 移到断言「已同步」之后。运行时实测（无头 Chrome + CDP，fiber 取 props.bridge 计数）12 项全通过：未配对 0 次、配对后启动拉取 1 次、单次编辑保存后 1 次、关闭开关后 0 次且 localStorage=off/aria-pressed=false、重新开启恢复 1 次、hidden 期间 0 次且恢复可见补拉 1 次、连击 4 次仅 1 次。全量门禁 330 Vitest / 82 Rust nextest / 5 fuzz / Vite build 通过。",
+        "date": "2026-12-05"
+      },
+      "notes": "当前只有同步对话框的手动「立即双向同步」（packages/ui/src/index.tsx:960-973 runSync，唯一调用点 :2639），全仓无定时器或后台任务，不点按钮就永远不同步。实现由 GPT-6.2 Sol 委派完成，主控审查 diff 后补了定时器节奏缺陷与两处测试，并复跑全量门禁。preview 限制：InMemoryHostBridge.triggerSync() 不清空 outbox，胶囊在 preview 恒为 pending｜N 项待同步；5 分钟轮询节奏由假定时器单测覆盖，未做 5 分钟实跑。无头 Chrome 验收需固定 visibilityState 并丢弃真实 visibilitychange（应用在 hidden 时按设计暂停自动同步），且后台定时器节流会把 300ms 去抖拉长到约 1.1s。"
     },
     {
       "id": "F-042",

@@ -6,12 +6,15 @@ import { act, createElement } from "../apps/lyo-app/node_modules/react";
 import { build } from "../apps/lyo-app/node_modules/vite";
 import type { commands } from "../packages/bindings/src";
 import { createLoroSession } from "../packages/editor/src";
+import type { SyncRunSummary } from "../packages/host-bridge/src";
 import {
   InMemoryHostBridge,
   TauriHostBridge,
 } from "../packages/host-bridge/src";
 import type { LyoWorkspaceApp } from "../packages/ui/src";
 import { DocumentSave } from "../packages/ui/src/document-save";
+
+const AUTO_SYNC_INTERVAL_MS = 5 * 60_000;
 
 const newReplica = () => createLoroSession().doc;
 const memory = () => new InMemoryHostBridge(newReplica);
@@ -524,6 +527,10 @@ describe("F-018 dialogs & overlays", () => {
       dialog,
       transferTrigger,
       openTransfer,
+      unmount: async () => {
+        await cleanup?.();
+        cleanup = undefined;
+      },
     };
   }
 
@@ -1336,6 +1343,177 @@ describe("F-018 dialogs & overlays", () => {
     await ui.click(ui.button("忽略", ui.get('[role="status"]', region)));
     expect(dismiss).toHaveBeenCalledExactlyOnceWith("dismiss");
     expect(ui.host.querySelector(".lyo-toast")).toBeNull();
+  });
+  it("AC-041-01 debounces saves, merges edits, protects one in-flight sync, and isolates failures", async () => {
+    vi.useFakeTimers();
+    const bridge = memory();
+    const page = await bridge.createPage(null, "自动同步");
+    await bridge.recordPageOpened(page);
+    await bridge.pairVps("https://sync.lyo.local", "pair", "Mac");
+    const payload = await updateText(bridge, page, "正文", "seed");
+    const trigger = vi.spyOn(bridge, "triggerSync");
+    const apply = vi.spyOn(bridge, "applyDocumentUpdateBytes");
+    let update: ((read: () => Uint8Array) => void) | undefined;
+    const ui = await mount(bridge, ({ onLocalUpdate }) => {
+      update = onLocalUpdate;
+      return createElement("div");
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    trigger.mockClear();
+    update?.(() => payload);
+    update?.(() => payload);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(trigger).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(299);
+    expect(trigger).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(trigger).toHaveBeenCalledTimes(1);
+
+    let resolve: ((value: SyncRunSummary) => void) | undefined;
+    trigger.mockImplementation(
+      () =>
+        new Promise((done) => {
+          resolve = done;
+        }),
+    );
+    update?.(() => payload);
+    await vi.advanceTimersByTimeAsync(600);
+    expect(trigger).toHaveBeenCalledTimes(2);
+    update?.(() => payload);
+    await vi.advanceTimersByTimeAsync(600);
+    expect(trigger).toHaveBeenCalledTimes(2);
+    resolve?.({
+      vps_healthy: true,
+      koofr_healthy: false,
+      pushed: 1,
+      pulled: 0,
+      read_only: false,
+      detail: "同步完成",
+    });
+    await vi.advanceTimersByTimeAsync(600);
+    expect(apply.mock.calls.length).toBeGreaterThanOrEqual(2);
+    await ui.unmount();
+  });
+
+  it("AC-041-02 performs startup and interval pulls, pauses hidden pages, and persists the switch", async () => {
+    vi.useFakeTimers();
+    const bridge = memory();
+    const page = await bridge.createPage(null, "定时同步");
+    await bridge.recordPageOpened(page);
+    await bridge.pairVps("https://sync.lyo.local", "pair", "Mac");
+    const trigger = vi.spyOn(bridge, "triggerSync");
+    const ui = await mount(bridge);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(trigger).toHaveBeenCalledTimes(1);
+    trigger.mockClear();
+    await vi.advanceTimersByTimeAsync(AUTO_SYNC_INTERVAL_MS);
+    expect(trigger).toHaveBeenCalledTimes(1);
+    Object.defineProperty(ui.window.document, "visibilityState", {
+      configurable: true,
+      value: "hidden",
+    });
+    await vi.advanceTimersByTimeAsync(AUTO_SYNC_INTERVAL_MS);
+    expect(trigger).toHaveBeenCalledTimes(1);
+    Object.defineProperty(ui.window.document, "visibilityState", {
+      configurable: true,
+      value: "visible",
+    });
+    ui.window.document.dispatchEvent(new ui.window.Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(trigger).toHaveBeenCalledTimes(2);
+    await ui.click(ui.get(".lyo-sync-pill"));
+    await ui.click(ui.button("自动同步：开启", ui.dialog()));
+    trigger.mockClear();
+    await vi.advanceTimersByTimeAsync(AUTO_SYNC_INTERVAL_MS * 2);
+    expect(trigger).not.toHaveBeenCalled();
+    await ui.unmount();
+    await vi.advanceTimersByTimeAsync(AUTO_SYNC_INTERVAL_MS);
+    expect(trigger).not.toHaveBeenCalled();
+  });
+
+  it("AC-041-02 keeps the interval cadence when a refresh or page switch happens", async () => {
+    vi.useFakeTimers();
+    const bridge = memory();
+    const first = await bridge.createPage(null, "页一");
+    const second = await bridge.createPage(null, "页二");
+    await bridge.recordPageOpened(first);
+    await bridge.pairVps("https://sync.lyo.local", "pair", "Mac");
+    const trigger = vi.spyOn(bridge, "triggerSync");
+    const ui = await mount(bridge);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(trigger).toHaveBeenCalledTimes(1);
+    trigger.mockClear();
+    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    // Switching pages refreshes the tree, status and sync config; that must
+    // not restart the five minute timer.
+    await ui.click(ui.get(`[data-context-page="${second}"] .lyo-nav-label`));
+    await vi.advanceTimersByTimeAsync(400);
+    trigger.mockClear();
+    await vi.advanceTimersByTimeAsync(3 * 60_000 - 400 + 1_000);
+    expect(trigger).toHaveBeenCalledTimes(1);
+    await ui.unmount();
+  });
+
+  it("AC-041-03 keeps unconfigured sync local, exposes live status, and retries failures on the next interval", async () => {
+    vi.useFakeTimers();
+    const bridge = memory();
+    const page = await bridge.createPage(null, "离线同步");
+    await bridge.recordPageOpened(page);
+    const trigger = vi.spyOn(bridge, "triggerSync");
+    const ui = await mount(bridge);
+    await vi.advanceTimersByTimeAsync(AUTO_SYNC_INTERVAL_MS * 2);
+    expect(trigger).not.toHaveBeenCalled();
+    const pill = ui.get(".lyo-sync-pill");
+    expect(pill.getAttribute("aria-live")).toBe("polite");
+    expect(pill.textContent).toContain("仅本地保存");
+    await bridge.pairVps("https://sync.lyo.local", "pair", "Mac");
+    await ui.click(pill);
+    await ui.click(ui.button("立即本地快照"));
+    // Pairing makes the vault configured, so the startup pull that stayed
+    // pending while unconfigured runs once here.
+    await vi.advanceTimersByTimeAsync(0);
+    expect(trigger).toHaveBeenCalledTimes(1);
+    trigger.mockClear();
+    trigger.mockRejectedValueOnce(new Error("离线"));
+    await ui.click(ui.button("立即双向同步", ui.dialog()));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(trigger).toHaveBeenCalledTimes(1);
+    expect(pill.dataset.state).toBe("error");
+    trigger.mockImplementation(async () => ({
+      vps_healthy: true,
+      koofr_healthy: false,
+      pushed: 0,
+      pulled: 1,
+      read_only: false,
+      detail: "同步完成",
+    }));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(trigger).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(AUTO_SYNC_INTERVAL_MS);
+    expect(trigger).toHaveBeenCalledTimes(2);
+    await ui.unmount();
+  });
+
+  it("AC-041-04 keeps the manual sync entry point and save queue regression coverage", async () => {
+    vi.useFakeTimers();
+    const bridge = memory();
+    const page = await bridge.createPage(null, "回归");
+    await bridge.recordPageOpened(page);
+    await bridge.pairVps("https://sync.lyo.local", "pair", "Mac");
+    const trigger = vi.spyOn(bridge, "triggerSync");
+    const ui = await mount(bridge);
+    trigger.mockClear();
+    await ui.click(ui.get(".lyo-sync-pill"));
+    await ui.click(ui.button("立即双向同步", ui.dialog()));
+    expect(trigger).toHaveBeenCalledTimes(1);
+    const save = new DocumentSave(async ({ bytes }) => {
+      expect(bytes).toEqual(new Uint8Array([9]));
+    }, vi.fn());
+    save.enqueue(new Uint8Array([9]));
+    await save.flush();
+    expect(save.pending).toBe(false);
+    await ui.unmount();
   });
 });
 

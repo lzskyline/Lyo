@@ -128,8 +128,23 @@ const savedTheme = (): Theme => {
 const savedWidth = (): Width =>
   localStorage.getItem("lyo-width") === "wide" ? "wide" : "standard";
 const exportDirKey = "lyo-export-dir";
+const AUTO_SYNC_INTERVAL_MS = 5 * 60_000;
+const AUTO_SYNC_DEBOUNCE_MS = 300;
+const autoSyncKey = "lyo-auto-sync";
 const readonlySyncTitle =
   "其他设备使用了更新版本的文档格式，本机暂停上传，请更新 Lyo";
+
+function savedAutoSync() {
+  return localStorage.getItem(autoSyncKey) !== "off";
+}
+
+function syncReady(config: SyncConfigView | null, vault: VaultStatus | null) {
+  return Boolean(
+    config &&
+      (config.vps_paired || config.koofr_configured) &&
+      vault?.sync_state !== "read_only",
+  );
+}
 
 /** Structural equality for the small records the host refreshes on a save. */
 function sameJson(a: unknown, b: unknown) {
@@ -311,6 +326,8 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
   const [bulkAlerts, setBulkAlerts] = useState<BulkDeleteAlertView[]>([]);
   const [syncRun, setSyncRun] = useState<SyncRunSummary | null>(null);
   const [syncFailed, setSyncFailed] = useState(false);
+  const [syncRunning, setSyncRunning] = useState(false);
+  const [autoSyncEnabled, setAutoSyncEnabled] = useState(savedAutoSync);
   const [theme, setTheme] = useState<Theme>(savedTheme);
   const [width, setWidth] = useState<Width>(savedWidth);
   const [dark, setDark] = useState(
@@ -349,6 +366,21 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
   const rightToggleRef = useRef<HTMLButtonElement>(null);
   const rightPanelRef = useRef<HTMLElement>(null);
   const saves = useRef<{ docId: string; queue: DocumentSave } | null>(null);
+  const syncInFlight = useRef<Promise<void> | null>(null);
+  const syncQueued = useRef(false);
+  const autoSaveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
+  const autoSyncTimer = useRef<ReturnType<typeof setInterval> | undefined>(
+    undefined,
+  );
+  const autoSyncEnabledRef = useRef(autoSyncEnabled);
+  const syncConfigRef = useRef<SyncConfigView | null>(syncConfig);
+  const statusRef = useRef<VaultStatus | null>(status);
+  const autoStartupAttempted = useRef(false);
+  autoSyncEnabledRef.current = autoSyncEnabled;
+  syncConfigRef.current = syncConfig;
+  statusRef.current = status;
   const docId = doc?.meta.doc_id;
   const report = useCallback((problem: unknown) => {
     setError(problem instanceof Error ? problem.message : String(problem));
@@ -453,6 +485,58 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
     [bridge],
   );
 
+  const performSync = useCallback(
+    async (automatic: boolean) => {
+      if (
+        automatic &&
+        (!autoSyncEnabledRef.current ||
+          document.visibilityState === "hidden" ||
+          !syncReady(syncConfigRef.current, statusRef.current))
+      ) {
+        return;
+      }
+      const existing = syncInFlight.current;
+      if (existing) {
+        syncQueued.current = true;
+        return existing;
+      }
+      setSyncRunning(true);
+      const flight = (async () => {
+        try {
+          const result = await bridge.triggerSync();
+          setSyncFailed(
+            !result.read_only && !result.vps_healthy && !result.koofr_healthy,
+          );
+          setSyncRun(result);
+          await refresh();
+        } catch (problem) {
+          setSyncFailed(true);
+          if (!automatic) throw problem;
+        } finally {
+          setSyncRunning(false);
+          syncInFlight.current = null;
+          if (syncQueued.current) {
+            syncQueued.current = false;
+            setTimeout(() => void performSync(true), AUTO_SYNC_DEBOUNCE_MS);
+          }
+        }
+      })();
+      syncInFlight.current = flight;
+      return flight;
+    },
+    [bridge, refresh],
+  );
+
+  const scheduleAutoSync = useCallback(() => {
+    if (!autoSyncEnabledRef.current) return;
+    clearTimeout(autoSaveTimer.current);
+    autoSaveTimer.current = setTimeout(() => {
+      autoSaveTimer.current = undefined;
+      if (document.visibilityState === "hidden") return;
+      void performSync(true);
+    }, AUTO_SYNC_DEBOUNCE_MS);
+  }, [performSync]);
+
   const openPage = useCallback(
     async (id: string, titleFocus?: TitleFocus) => {
       const request = ++transition.current;
@@ -477,6 +561,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
         active.current = id;
         const queue = new DocumentSave(async ({ bytes, batch }) => {
           await bridge.applyDocumentUpdateBytes(id, bytes, batch, "local");
+          scheduleAutoSync();
           safely(
             Promise.all([
               remember(id),
@@ -505,7 +590,15 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
         if (request === transition.current) setOpening(false);
       }
     },
-    [bridge, refresh, refreshContext, remember, report, safely],
+    [
+      bridge,
+      refresh,
+      refreshContext,
+      remember,
+      report,
+      safely,
+      scheduleAutoSync,
+    ],
   );
 
   useLayoutEffect(() => {
@@ -567,6 +660,14 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
   useEffect(() => {
     localStorage.setItem("lyo-width", width);
   }, [width]);
+
+  useEffect(() => {
+    localStorage.setItem(autoSyncKey, autoSyncEnabled ? "on" : "off");
+    if (!autoSyncEnabled) {
+      clearTimeout(autoSaveTimer.current);
+      autoSaveTimer.current = undefined;
+    }
+  }, [autoSyncEnabled]);
 
   useEffect(() => {
     document.title = docId ? pageTitle({ title }) : "Lyo";
@@ -711,12 +812,49 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
     window.addEventListener("blur", flush);
     window.addEventListener("beforeunload", onUnload);
     return () => {
+      clearTimeout(autoSaveTimer.current);
+      autoSaveTimer.current = undefined;
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("blur", flush);
       window.removeEventListener("beforeunload", onUnload);
       if (close) void close.then((unbind) => unbind()).catch(() => {});
     };
   }, [registerCloseGuard, safely]);
+
+  // Pairing state as a value, so effects below do not restart whenever a
+  // refresh hands back a new config object with identical contents.
+  const syncConfigured = Boolean(
+    syncConfig && (syncConfig.vps_paired || syncConfig.koofr_configured),
+  );
+
+  // Startup pull: once, as soon as the pairing state is known.
+  useEffect(() => {
+    if (opening || !syncConfigured || !autoSyncEnabled) return;
+    if (autoStartupAttempted.current) return;
+    autoStartupAttempted.current = true;
+    void performSync(true);
+  }, [autoSyncEnabled, opening, performSync, syncConfigured]);
+
+  // Fixed-cadence pull plus the catch-up on becoming visible. The timer must
+  // keep its cadence across refreshes and page switches, so it only depends on
+  // the switch and the stable runner; performSync itself skips unconfigured,
+  // read-only and hidden states.
+  useEffect(() => {
+    if (!autoSyncEnabled) return;
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void performSync(true);
+    };
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") void performSync(true);
+    }, AUTO_SYNC_INTERVAL_MS);
+    autoSyncTimer.current = timer;
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      clearInterval(timer);
+      if (autoSyncTimer.current === timer) autoSyncTimer.current = undefined;
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [autoSyncEnabled, performSync]);
 
   const saveBody = useCallback(
     (readUpdate: () => Uint8Array) => {
@@ -958,20 +1096,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
     safely(operation().finally(() => setBusy(false)));
   };
 
-  const runSync = async () => {
-    let result: SyncRunSummary;
-    try {
-      result = await bridge.triggerSync();
-    } catch (problem) {
-      setSyncFailed(true);
-      throw problem;
-    }
-    setSyncFailed(
-      !result.read_only && !result.vps_healthy && !result.koofr_healthy,
-    );
-    setSyncRun(result);
-    await refresh();
-  };
+  const runSync = () => performSync(false);
 
   const tree = useMemo(() => {
     const byParent = new Map<string | null, PageEntry[]>();
@@ -1212,6 +1337,9 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
   if (status?.sync_state === "read_only") {
     syncState = "readonly";
     syncLabel = "只读 · 需更新 Lyo";
+  } else if (syncRunning) {
+    syncState = "syncing";
+    syncLabel = "同步中";
   } else if (configured && (syncFailed || status?.sync_state === "error")) {
     syncState = "error";
     syncLabel = "同步失败";
@@ -1629,6 +1757,8 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
           type="button"
           className="lyo-sync-pill"
           data-state={syncState}
+          aria-live="polite"
+          aria-label={syncLabel}
           title={syncTitle}
           onClick={(event) => {
             event.currentTarget.focus();
@@ -2068,6 +2198,8 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
           syncState={syncState}
           syncTitle={syncTitle}
           syncRun={syncRun}
+          autoSyncEnabled={autoSyncEnabled}
+          setAutoSyncEnabled={setAutoSyncEnabled}
           busy={busy}
           error={error}
           confirm={confirm}
@@ -2532,6 +2664,8 @@ function SyncDialog({
   syncState,
   syncTitle,
   syncRun,
+  autoSyncEnabled,
+  setAutoSyncEnabled,
   busy,
   error,
   confirm,
@@ -2548,6 +2682,8 @@ function SyncDialog({
   syncState: string;
   syncTitle: string | undefined;
   syncRun: SyncRunSummary | null;
+  autoSyncEnabled: boolean;
+  setAutoSyncEnabled: (value: boolean) => void;
   busy: boolean;
   error: string;
   confirm: (operation: () => Promise<void>) => void;
@@ -2650,6 +2786,15 @@ function SyncDialog({
             立即双向同步
           </button>
         </div>
+        <button
+          type="button"
+          className="lyo-btn"
+          data-variant="ghost"
+          aria-pressed={autoSyncEnabled}
+          onClick={() => setAutoSyncEnabled(!autoSyncEnabled)}
+        >
+          自动同步：{autoSyncEnabled ? "开启" : "关闭"}
+        </button>
         {!syncConfig?.vps_paired && syncState !== "readonly" && (
           <p className="lyo-banner">
             尚未配对 VPS，当前仅本机保存。{" "}

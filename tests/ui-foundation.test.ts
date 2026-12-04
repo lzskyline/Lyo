@@ -999,13 +999,15 @@ describe("F-019 native shell", () => {
         sync_state: "synced",
         pending_outbox: 0,
       });
-      vi.spyOn(bridge, "triggerSync").mockRejectedValueOnce(
-        new Error("同步连接不可用"),
-      );
     });
     try {
       const pill = ui.select(".lyo-sync-pill");
+      // F-041 pulls once on startup because a backup target is configured, so
+      // that automatic run has to settle before the manual failure is armed.
       expect(pill.textContent).toBe("已同步");
+      vi.spyOn(ui.bridge, "triggerSync").mockRejectedValueOnce(
+        new Error("同步连接不可用"),
+      );
       await ui.click(pill);
       await ui.click(ui.select(".lyo-sync-hero button"));
       expect(pill.textContent).toBe("同步失败");
