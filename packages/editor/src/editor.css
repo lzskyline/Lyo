@@ -89,7 +89,7 @@
 
 .lyo-editor .ProseMirror :is(ul, ol) {
   margin: 0 0 var(--lyo-paragraph-gap);
-  padding-inline-start: var(--lyo-space-6);
+  padding-inline-start: var(--lyo-size-list-indent);
 }
 
 .lyo-editor .ProseMirror ul {
@@ -98,6 +98,52 @@
 
 .lyo-editor .ProseMirror ol {
   list-style: decimal;
+}
+
+.lyo-editor
+  .ProseMirror
+  :is(ul, ol)
+  > :is(li, li[data-type="task-item"] > div)
+  > :is(ul:not([data-type="task-list"]), ol) {
+  margin-block: 0;
+  border-inline-start: calc(var(--lyo-space-half) / 2) solid
+    var(--lyo-border-hairline);
+}
+
+.lyo-editor
+  .ProseMirror
+  :is(ul, ol)
+  > :is(li, li[data-type="task-item"] > div)
+  > ul:not([data-type="task-list"]) {
+  list-style: circle;
+}
+
+.lyo-editor
+  .ProseMirror
+  :is(ul, ol)
+  > :is(li, li[data-type="task-item"] > div)
+  > ol {
+  list-style: lower-alpha;
+}
+
+.lyo-editor
+  .ProseMirror
+  :is(ul, ol)
+  > :is(li, li[data-type="task-item"] > div)
+  > :is(ul, ol)
+  > :is(li, li[data-type="task-item"] > div)
+  > ul:not([data-type="task-list"]) {
+  list-style: square;
+}
+
+.lyo-editor
+  .ProseMirror
+  :is(ul, ol)
+  > :is(li, li[data-type="task-item"] > div)
+  > :is(ul, ol)
+  > :is(li, li[data-type="task-item"] > div)
+  > ol {
+  list-style: lower-roman;
 }
 
 .lyo-editor .ProseMirror li {
@@ -679,6 +725,10 @@
   min-block-size: var(--lyo-space-6);
 }
 
+.lyo-editor__shell .lyo-gutter button {
+  transition: background-color var(--lyo-duration-fast);
+}
+
 .lyo-pill button:hover,
 .lyo-table-bar button:hover,
 .lyo-editor__shell .lyo-gutter button:hover {
@@ -793,10 +843,41 @@
 
 .lyo-gutter {
   position: absolute;
+  top: 0;
+  left: 0;
   z-index: var(--lyo-z-gutter);
   display: inline-flex;
   gap: 0;
   inline-size: var(--lyo-size-gutter);
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.lyo-gutter[data-visible="true"] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.lyo-gutter[data-ready="true"] {
+  transition:
+    transform var(--lyo-duration-base) var(--lyo-ease-out),
+    opacity var(--lyo-duration-fast) var(--lyo-ease-standard);
+}
+
+.lyo-gutter[data-ready="true"]:where([data-follow="true"]) {
+  transition-property: opacity;
+}
+
+.lyo-gutter[data-jump="true"] {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lyo-gutter[data-ready="true"],
+  .lyo-editor__shell .lyo-gutter button {
+    transition: none;
+  }
 }
 
 .lyo-editor__shell .lyo-editor__block-handle[draggable="true"] {

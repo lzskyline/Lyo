@@ -186,6 +186,7 @@
 #let lyo-size-icon-btn = "28px"
 #let lyo-size-toolbar = "36px"
 #let lyo-size-gutter = "48px"
+#let lyo-size-list-indent = "20px"
 #let lyo-size-doc-pad-inline = "56px"
 #let lyo-size-dialog-md = "560px"
 #let lyo-size-dialog-lg = "680px"

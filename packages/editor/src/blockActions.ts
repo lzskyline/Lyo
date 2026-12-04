@@ -3,7 +3,11 @@ import {
   type NodeType,
   type Node as ProseMirrorNode,
 } from "prosemirror-model";
-import type { EditorState, Transaction } from "prosemirror-state";
+import {
+  type EditorState,
+  TextSelection,
+  type Transaction,
+} from "prosemirror-state";
 import { StepMap } from "prosemirror-transform";
 import type { SemanticColor } from "../../doc-schema/src/generated/schema";
 import { normalizeSemanticColor } from "./schema";
@@ -135,6 +139,16 @@ export function setBlockSemanticColorTransaction(
       tone: normalized,
     });
   }
+  return colorBlockContent(state, node, offset, normalized, background);
+}
+
+function colorBlockContent(
+  state: EditorState,
+  node: ProseMirrorNode,
+  offset: number,
+  normalized: SemanticColor,
+  background: boolean,
+): Transaction {
   const markType = state.schema.marks[background ? "bg_color" : "text_color"];
   if (!markType || node.content.size === 0) return state.tr;
   const from = offset + 1;
@@ -146,6 +160,144 @@ export function setBlockSemanticColorTransaction(
 
 const listTypes = new Set(["bullet_list", "ordered_list", "task_list"]);
 const textWrappers = new Set(["blockquote", "callout", "toggle"]);
+
+export function isBlockList(node: ProseMirrorNode): boolean {
+  return listTypes.has(node.type.name);
+}
+
+export function listItemAt(state: EditorState, pos: number) {
+  if (!Number.isInteger(pos) || pos < 0 || pos >= state.doc.content.size)
+    return null;
+  const at = state.doc.resolve(pos);
+  const node = at.nodeAfter;
+  if (
+    !node ||
+    (node.type.name !== "list_item" && node.type.name !== "task_item") ||
+    at.textOffset ||
+    !isBlockList(at.parent)
+  )
+    return null;
+  return { at, node, parent: at.parent, index: at.index() };
+}
+
+export function deleteBlockTransactionAtPos(
+  state: EditorState,
+  pos: number,
+): Transaction | null {
+  const item = listItemAt(state, pos);
+  if (!item) return null;
+  if (item.parent.childCount > 1)
+    return state.tr.delete(pos, pos + item.node.nodeSize);
+  // Remove the empty list and keep its containing item or document valid.
+  const before = item.at.before();
+  const after = before + item.parent.nodeSize;
+  const outside = state.doc.resolve(before);
+  const index = outside.index();
+  return outside.parent.canReplace(index, index + 1)
+    ? state.tr.delete(before, after)
+    : state.tr.replaceWith(
+        before,
+        after,
+        state.schema.nodes.paragraph.create(),
+      );
+}
+
+export function duplicateBlockTransactionAtPos(
+  state: EditorState,
+  pos: number,
+): Transaction | null {
+  const item = listItemAt(state, pos);
+  return item ? state.tr.insert(pos + item.node.nodeSize, item.node) : null;
+}
+
+export function moveBlockTransactionAtPos(
+  state: EditorState,
+  pos: number,
+  delta: -1 | 1,
+): Transaction | null {
+  const item = listItemAt(state, pos);
+  const sibling = item?.parent.maybeChild(item.index + delta);
+  if (!item || !sibling) return null;
+  const start = delta < 0 ? pos - sibling.nodeSize : pos;
+  const end = start + item.node.nodeSize + sibling.nodeSize;
+  const tr = state.tr.replaceWith(
+    start,
+    end,
+    delta < 0 ? [item.node, sibling] : [sibling, item.node],
+  );
+  const { selection } = state;
+  if (selection.from >= start && selection.to <= end) {
+    const boundary = delta < 0 ? pos : pos + item.node.nodeSize;
+    const withinFirst = selection.to <= boundary && selection.from < boundary;
+    const withinSecond = selection.from >= boundary;
+    if (withinFirst || withinSecond) {
+      const shift = withinFirst ? end - boundary : start - boundary;
+      tr.setSelection(
+        selection.getBookmark().map(StepMap.offset(shift)).resolve(tr.doc),
+      );
+    }
+  }
+  return tr;
+}
+
+export function setBlockSemanticColorTransactionAtPos(
+  state: EditorState,
+  pos: number,
+  color: SemanticColor | string,
+  background = false,
+): Transaction | null {
+  const item = listItemAt(state, pos);
+  return item
+    ? colorBlockContent(
+        state,
+        item.node,
+        pos,
+        normalizeSemanticColor(color),
+        background,
+      )
+    : null;
+}
+
+export function insertBlockTransactionAtPos(
+  state: EditorState,
+  pos: number,
+  before = false,
+): Transaction | null {
+  const item = listItemAt(state, pos);
+  if (!item) return null;
+  const paragraph = state.schema.nodes.paragraph.create();
+  const sibling = item.node.type.createChecked(null, paragraph);
+  const offset = before ? pos : pos + item.node.nodeSize;
+  const tr = state.tr.insert(offset, sibling);
+  return tr.setSelection(TextSelection.create(tr.doc, offset + 2));
+}
+
+export function copyBlockLinkAtPos(
+  state: EditorState,
+  pos: number,
+  docId: string,
+): string | null {
+  const item = listItemAt(state, pos);
+  if (!item) return null;
+  const { at } = item;
+  if (at.depth % 2 === 0) return null;
+  const path: number[] = [];
+  for (let depth = 1; depth <= at.depth; depth += 2) {
+    const list = at.node(depth);
+    if (!isBlockList(list)) return null;
+    let index = at.index(depth);
+    if (depth > 1) {
+      const enclosingItem = at.node(depth - 1);
+      // Sibling sublists beneath one item share the same ordinal space.
+      for (let n = 0; n < at.index(depth - 1); n++) {
+        const previous = enclosingItem.child(n);
+        if (isBlockList(previous)) index += previous.childCount;
+      }
+    }
+    path.push(index);
+  }
+  return `${copyBlockLink(state, at.index(0), docId)}-item-${path.join("-")}`;
+}
 
 function convertText(
   node: ProseMirrorNode,
@@ -176,6 +328,77 @@ function convertText(
   return target.validContent(node.content)
     ? target.createChecked(attrs, node.content)
     : null;
+}
+
+export function convertBlockTransactionAtPos(
+  state: EditorState,
+  pos: number,
+  type: string,
+  attrs?: Record<string, unknown>,
+): Transaction | null {
+  const item = listItemAt(state, pos);
+  const target = blockType(state, type);
+  if (!item || !target) return null;
+  const { at, node, parent, index } = item;
+  if (type === "list_item" || type === "task_item") {
+    if (!target.validContent(node.content)) return null;
+    const replacement = target.createChecked(attrs ?? node.attrs, node.content);
+    return parent.canReplace(index, index + 1, Fragment.from(replacement))
+      ? state.tr.replaceWith(pos, pos + node.nodeSize, replacement)
+      : null;
+  }
+  if (target === parent.type) return state.tr;
+  const converted: ProseMirrorNode[] = [];
+  if (target.isTextblock) {
+    for (const child of node.content.content) {
+      const block = isBlockList(child)
+        ? child
+        : convertText(child, target, attrs);
+      if (!block) return null;
+      converted.push(block);
+    }
+    if (converted.every(isBlockList)) return null;
+  } else if (listTypes.has(type)) {
+    const itemType =
+      state.schema.nodes[type === "task_list" ? "task_item" : "list_item"];
+    converted.push(
+      target.createChecked(
+        attrs,
+        itemType.createChecked(node.attrs, node.content),
+      ),
+    );
+  } else if (textWrappers.has(type)) {
+    converted.push(target.createChecked(attrs, node.content));
+  } else {
+    return null;
+  }
+  // Split around the converted item to preserve document order and numbering.
+  const children = parent.content.content;
+  if (index > 0)
+    converted.unshift(
+      parent.copy(Fragment.fromArray(children.slice(0, index))),
+    );
+  if (index + 1 < children.length) {
+    const tailAttrs =
+      parent.type.name === "ordered_list"
+        ? { ...parent.attrs, order: Number(parent.attrs.order) + index + 1 }
+        : parent.attrs;
+    converted.push(
+      parent.type.createChecked(tailAttrs, children.slice(index + 1)),
+    );
+  }
+  const replacement = Fragment.fromArray(converted);
+  const before = at.before();
+  const outside = state.doc.resolve(before);
+  if (
+    !outside.parent.canReplace(
+      outside.index(),
+      outside.index() + 1,
+      replacement,
+    )
+  )
+    return null;
+  return state.tr.replaceWith(before, before + parent.nodeSize, replacement);
 }
 
 export function convertBlockTransaction(

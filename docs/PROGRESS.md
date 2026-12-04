@@ -2,6 +2,12 @@
 
 > 仅滚动保留最近 20 条，更早记录留在 git 历史。
 
+- **2026-12-04** | 主控：Claude Opus 5.5 | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-034
+  - 丝滑过渡（`F-034`）：手柄由条件渲染改为常驻挂载 + `transform: translate3d()` 定位，跨行过渡取 `--lyo-duration-base`/`--lyo-ease-out`（180ms）、淡入淡出取 `--lyo-duration-fast`（120ms），首帧先落位再启用过渡避免从 (0,0) 飞入，位移超过可视高度一半时当次关闭过渡，减少动态效果下无过渡；命中逻辑新增 `scroll`(capture)+`resize`+rAF，滚动时用缓存指针坐标重算并沿用 200ms 宽限期回退。
+  - 列表缩进与子块手柄：新增 `ui.size.list-indent`=20px，嵌套由 24px 叠加收敛为每层约 21px（含 1px token 色竖向引导线），无序标记 `disc/circle/square`、有序 `decimal/lower-alpha/lower-roman`，待办列表外观不变；命中目标扩展为 `{topIndex, itemPos}` 并对三类列表递归定位到具体列表项，`blockActions` 新增基于位置的变体（删除含子列表、同级副本、**同父列表内**上移/下移且首末位禁用、转换为保持原父列表并保留后段有序编号、颜色作用于项内容范围、复制块链接带 `-item-` 路径），`+`/`Alt` 插入与右键菜单同样作用于子项。
+  - 主控审查 diff 无阻塞问题（顺带修正自己用 Python 重写 `features.json` 造成的整文件重排，改为 26 行最小增量），独立复跑 `just check`、`just verify`（266 Vitest + 81 Rust + 5 fuzz + 10/10 harness + Vite build，退出码 0）、`check-specs --verify-ac F-034` 全绿。原生 Tauri WKWebView 待用户实机复验。
+  - 下一步：等待用户实机验收手感；backlog 余 B-7～B-10。
+
 - **2026-12-04** | 主控：Claude Opus 5.5 | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-033（首跑跟进）
   - 云端首跑在 verify 失败：GitHub macOS runner 上 100 行 Excel 粘贴 130ms 超出 50ms 预算（B-8）。
   - 新增 LYO_PERF_BUDGET_SCALE（默认 1、非法值报错），9 条 TS/Rust 墙钟预算断言统一乘系数，CI 设 4；pnpm/action-setup 升级 v6 消除 Node 20 弃用警告。
@@ -90,9 +96,3 @@
   - 逐行审查拦截并经返工修复 10 项细节（消除错误 `ui-` token 前缀、去掉顶栏重复字标与 256px 空白、修复收起侧栏空轨道与 12px 树行错位、主画布补 `.lyo-scroll`、替换 240ms 整按钮闪烁为 1.6s 圆点微脉冲、修复大纲层级 0/1/2 CSS、补全 `menuitem`/`separator` 与合法 `content: attr(data-tooltip) / ""`、将单测升级为真实 JSDOM 交互测试）。
   - 主控复跑门禁：`generate.mjs --check`、`check-specs --verify-ac F-016`、`just verify`（103 Vitest + 65 Rust + 10/10 harness + Vite build）全绿。
   - 下一步：编写 `docs/specs/017-editor-floating-ux.md` 并推进 `F-017`（飞书级所见即所得编辑器悬浮层、键盘 Slash 菜单与全块级排版精修）。
-
-- **2026-12-03** | 主控：Gemini 4 Neon | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-013
-  - 完成 P3 收官里程碑 `F-013`（容灾备份闭环、`verify-recovery` 演练、客户端同步与健康页、macOS 打包配方）：扩展 `lyo-sync-server` 纯 CLI `snapshot`（`VACUUM INTO` + `integrity_check`）与 `health --verify-blobs`；落地 `deploy/scripts/{backup.sh,weekly-drill.sh}`（标准化 `server.db + blobs` 暂存目录、`restic` 保留策略、`rclone sync --backup-dir` 与脱敏心跳告警）；落地真实端到端 `just verify-recovery`（真实 `rclone serve webdav` + `restic` + 清库恢复 + SQLite/CAS/远端镜像中文内容校验）；在桌面端落地 `HttpVpsTransport`（支持 `min_client_version` 只读闸门）、完整 `HttpWebDavClient`（带 `/dav/Koofr` 路径前缀 `PROPFIND` 与 404 映射）、`0600` 同步配置、7 条零漂移 `tauri-specta` 同步与大批量删除撤销 IPC 及桌面端同步设置/大批量删除横幅 UI；落地 `just release mac` 自签 `Lyo.app` 与 `UpdateManifest`、`tests/smoke/release-mac.md`、`docs/release/CHANGELOG.md`。
-  - 高风险审查拦截并返工修复 7 项缺陷：`pair_vps` 同步更新本地 `VaultStorage::set_device_id` 及纯 Koofr 回退、WebDAV `PROPFIND` 前缀与 percent-encoding/404 映射、`backup.sh`/`weekly-drill.sh` 标准化恢复目录、`HttpVpsTransport::health()` `min_client_version` 只读识别、`updates-latest.json` `i64` 时间戳与 `com.lyo.app`、`backup.sh` 空库 `blobs` 防御建目录，以及替换占位测试为真实 `backup.sh`/`weekly-drill.sh` 心跳与双通道端到端回归测试。
-  - 主控复跑门禁：`just verify`（91 Vitest + 65 Rust + 64 组多端 Fuzz + 10/10 harness + Vite build）、`just verify-recovery`、`cargo deny check`、`check-specs --verify-ac F-013` 全绿；已更新 `ADR-0010`/`ADR-0012`。
-  - 下一步：全部 P1–P3 核心功能已达成（13/15），立即启动本地最新桌面端截取高清实机画面（浅色/深色/同步面板），单次调用 Claude Opus 5.5 制定现代飞书级所见即所得 UI/UX 全面优化方案，委派 GPT-6.2 Sol 落地并执行最终 macOS 生产打包交付。

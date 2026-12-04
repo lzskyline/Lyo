@@ -47,18 +47,31 @@ import {
 } from "react";
 import {
   convertBlockTransaction,
+  convertBlockTransactionAtPos,
   copyBlockLink,
+  copyBlockLinkAtPos,
   deleteBlockTransaction,
+  deleteBlockTransactionAtPos,
   duplicateBlockTransaction,
+  duplicateBlockTransactionAtPos,
+  insertBlockTransactionAtPos,
+  isBlockList,
+  listItemAt,
   moveBlockTransaction,
+  moveBlockTransactionAtPos,
   setBlockSemanticColorTransaction,
+  setBlockSemanticColorTransactionAtPos,
 } from "./blockActions";
 import {
+  type BlockHandleHit,
+  type BlockHandleTarget,
   blockHandleLeaveDelay,
   blockHandleLeft,
   blockHandlePosition,
-  blockIndexAtY,
+  blockHandleTargetAtDOM,
+  blockHandleTargetAtY,
   hoveredBlockHandlePosition,
+  listItemHandlePosition,
   posAtCoords,
 } from "./blockHandle";
 import { createCalloutView, protectCompositionContainers } from "./calloutView";
@@ -907,6 +920,19 @@ function selectedBlockIndex(state?: EditorState): number {
   return Math.min(state.selection.$from.index(0), state.doc.childCount - 1);
 }
 
+function selectedBlockTarget(view?: EditorView | null): BlockHandleTarget {
+  const topIndex = selectedBlockIndex(view?.state);
+  if (!view) return { topIndex };
+  const { $from } = view.state.selection;
+  let itemPos: number | undefined;
+  for (let depth = 1; depth <= $from.depth; depth += 2) {
+    if (!isBlockList($from.node(depth))) break;
+    if (depth === $from.depth && !$from.nodeAfter) break;
+    itemPos = depth === $from.depth ? $from.pos : $from.before(depth + 1);
+  }
+  return { topIndex, itemPos };
+}
+
 function blockColorSupported(
   node: ProseMirrorNode | null | undefined,
   kind: "text" | "background",
@@ -965,6 +991,26 @@ const conversionOptions: ReadonlyArray<{
   { type: "callout", icon: "callout", label: "提示框" },
 ] as const;
 
+function convertTarget(
+  state: EditorState,
+  { topIndex, itemPos }: BlockHandleTarget,
+  { type, attrs }: (typeof conversionOptions)[number],
+) {
+  return itemPos === undefined
+    ? convertBlockTransaction(state, topIndex, type, attrs)
+    : convertBlockTransactionAtPos(state, itemPos, type, attrs);
+}
+
+function copyTargetLink(
+  state: EditorState,
+  { topIndex, itemPos }: BlockHandleTarget,
+  docId: string,
+) {
+  return itemPos === undefined
+    ? copyBlockLink(state, topIndex, docId)
+    : copyBlockLinkAtPos(state, itemPos, docId);
+}
+
 export function LyoEditor({
   docId,
   initialSnapshot,
@@ -1013,22 +1059,27 @@ export function LyoEditor({
   const [colorPopover, setColorPopover] = useState<
     "text" | "background" | "cell" | null
   >(null);
-  const [hoverHandle, setHoverHandle] =
-    useState<ReturnType<typeof blockHandlePosition>>(null);
-  const [menuIndex, setMenuIndex] = useState<number | null>(null);
-  const menu = menuIndex !== null;
+  const [hoverHandle, setHoverHandle] = useState<
+    (BlockHandleHit & BlockHandleTarget & { follow: boolean }) | null
+  >(null);
+  const [menuTarget, setMenuTarget] = useState<
+    (BlockHandleTarget & { position: BlockHandleHit | null }) | null
+  >(null);
+  const menu = menuTarget !== null;
   const [submenu, setSubmenu] = useState<"convert" | "color" | null>(null);
   const [blockActive, setBlockActive] = useState(0);
   const [subActive, setSubActive] = useState(0);
   const [selecting, setSelecting] = useState(false);
   const [tableScrolled, setTableScrolled] = useState(false);
   const [, redraw] = useState(0);
+  const gutter = useRef<HTMLDivElement>(null);
   const gutterButton = useRef<HTMLButtonElement>(null);
   const blockMenu = useRef<HTMLDivElement>(null);
   const submenuTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const colorTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const cellColorButton = useRef<HTMLButtonElement>(null);
-  const hoveredBlock = useRef<number | null>(null);
+  const hoveredBlock = useRef<BlockHandleTarget | null>(null);
+  const lastPointer = useRef<{ x: number; y: number } | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const activeIndexRef = useRef(0);
   const menuIdRef = useRef(`lyo-menu-${Math.random().toString(36).slice(2)}`);
@@ -1049,13 +1100,14 @@ export function LyoEditor({
     queueRef.current = queue;
     setTrigger(undefined);
     setColorPopover(null);
-    setMenuIndex(null);
+    setMenuTarget(null);
     setSubmenu(null);
     setHoverHandle(null);
     setComposing(false);
     setSelecting(false);
     setTableScrolled(false);
     hoveredBlock.current = null;
+    lastPointer.current = null;
     results.current = undefined;
     const state = EditorState.create({
       schema,
@@ -1305,7 +1357,9 @@ export function LyoEditor({
           const state = view.state;
           const hasSelection = !state.selection.empty;
           const index = Array.from(view.dom.children).indexOf(block);
-          const node = state.doc.maybeChild(index);
+          if (index < 0 || index >= state.doc.childCount) return true;
+          const target = blockHandleTargetAtDOM(view, event.target, index);
+          const node = state.doc.child(index);
           const items: ContextMenuItem[] = clipboardMenuItems.map((item) => ({
             ...item,
             enabled:
@@ -1330,12 +1384,20 @@ export function LyoEditor({
               { id: "link", label: "链接", checked: markActive(view, "link") },
             );
           }
-          const conversions = conversionOptions.slice(0, -1);
+          const conversions = conversionOptions
+            .slice(0, -1)
+            .filter(
+              (option) =>
+                target.itemPos === undefined ||
+                convertTarget(state, target, option),
+            );
           if (node) {
             items.push({ id: "block-separator", label: "", separator: true });
             if (
               view.editable &&
-              conversions.some(({ type }) => type === node.type.name)
+              (target.itemPos === undefined
+                ? conversions.some(({ type }) => type === node.type.name)
+                : conversions.length > 0)
             )
               items.push({
                 id: "convert",
@@ -1371,9 +1433,8 @@ export function LyoEditor({
                 if (id === "selectAll" || id === "copy" || view.editable)
                   document.execCommand?.(id);
               } else if (id === "copy-block") {
-                return navigator.clipboard?.writeText(
-                  copyBlockLink(state, index, docId),
-                );
+                const link = copyTargetLink(state, target, docId);
+                if (link) return navigator.clipboard?.writeText(link);
               } else if (view.editable) {
                 if (id === "bold" || id === "code") toggleMark(view, id);
                 else if (id === "link") {
@@ -1384,14 +1445,14 @@ export function LyoEditor({
                     ? conversions[Number(id.slice(8))]
                     : undefined;
                   const tr = option
-                    ? convertBlockTransaction(
-                        view.state,
-                        index,
-                        option.type,
-                        option.attrs,
-                      )
+                    ? convertTarget(view.state, target, option)
                     : id === "delete-block"
-                      ? deleteBlockTransaction(view.state, index)
+                      ? target.itemPos === undefined
+                        ? deleteBlockTransaction(view.state, index)
+                        : deleteBlockTransactionAtPos(
+                            view.state,
+                            target.itemPos,
+                          )
                       : undefined;
                   if (tr?.docChanged) view.dispatch(tr);
                 }
@@ -1609,7 +1670,7 @@ export function LyoEditor({
         ) {
           if (transaction.docChanged) {
             clearTimeout(submenuTimer.current);
-            setMenuIndex(null);
+            setMenuTarget(null);
             setSubmenu(null);
             setBlockActive(0);
             setSubActive(0);
@@ -1842,11 +1903,57 @@ export function LyoEditor({
       (currentView.state.selection.empty ||
         currentView.state.selection instanceof CellSelection),
   );
-  const handlePosition =
-    hoverHandle ??
-    (currentView
-      ? blockHandlePosition(currentView, currentView.state.selection.from)
-      : null);
+  const selectionTarget = selectedBlockTarget(currentView);
+  const handlePosition = menuTarget
+    ? menuTarget.position
+    : (hoverHandle ??
+      (currentView &&
+        (selectionTarget.itemPos === undefined
+          ? blockHandlePosition(currentView, currentView.state.selection.from)
+          : listItemHandlePosition(currentView, selectionTarget.itemPos))));
+  const handleVisible = Boolean(
+    handlePosition && (menu || (!composing && !trigger && !shouldShowPill)),
+  );
+  const handleTop = handlePosition?.top;
+  const handleLeft = handlePosition?.left;
+  const previousHandle = useRef<{
+    element: HTMLDivElement;
+    top: number;
+    left: number;
+  } | null>(null);
+  useLayoutEffect(() => {
+    const element = gutter.current;
+    if (
+      readOnly ||
+      !element ||
+      handleTop === undefined ||
+      handleLeft === undefined
+    )
+      return;
+    const win = element.ownerDocument.defaultView;
+    if (!win) return;
+    const previous = previousHandle.current;
+    if (previous?.element === element) {
+      const shellHeight =
+        element.parentElement?.getBoundingClientRect().height ?? 0;
+      const distance = Math.hypot(
+        handleTop - previous.top,
+        handleLeft - previous.left,
+      );
+      if (distance > Math.min(shellHeight, win.innerHeight) / 2)
+        element.dataset.jump = "true";
+    }
+    previousHandle.current = { element, top: handleTop, left: handleLeft };
+    if (element.dataset.ready === "true" && element.dataset.jump !== "true")
+      return;
+    // Commit the instant position before restoring transitions.
+    element.getBoundingClientRect();
+    const frame = win.requestAnimationFrame(() => {
+      delete element.dataset.jump;
+      element.dataset.ready = "true";
+    });
+    return () => win.cancelAnimationFrame(frame);
+  }, [handleTop, handleLeft, readOnly]);
   const pillView = currentView;
   const tableView = currentView;
   const cellColor = showTableBar ? tableBackground(tableView) : undefined;
@@ -1872,32 +1979,62 @@ export function LyoEditor({
     clearTimeout(colorTimer.current);
     setColorPopover((current) => (current === "cell" ? null : current));
   }, [showTableBar]);
-  const blockIndex = menuIndex ?? selectedBlockIndex(currentView?.state);
-  const blockNode = currentView?.state.doc.maybeChild(blockIndex);
+  const blockTarget = menuTarget ?? selectionTarget;
+  const { topIndex: blockIndex, itemPos } = blockTarget;
+  const listItem =
+    itemPos === undefined || !currentView
+      ? null
+      : listItemAt(currentView.state, itemPos);
+  const blockNode =
+    itemPos === undefined
+      ? currentView?.state.doc.maybeChild(blockIndex)
+      : listItem?.node;
+  const handleTarget = hoverHandle ?? selectionTarget;
   const toggleHandle =
-    currentView?.state.doc.maybeChild(hoveredBlock.current ?? blockIndex)?.type
-      .name === "toggle";
+    handleTarget.itemPos === undefined &&
+    currentView?.state.doc.maybeChild(handleTarget.topIndex)?.type.name ===
+      "toggle";
+  const menuConversions =
+    !menu || itemPos === undefined
+      ? conversionOptions
+      : conversionOptions.filter(
+          (option) =>
+            currentView &&
+            convertTarget(currentView.state, blockTarget, option),
+        );
   const convertible = Boolean(
     blockNode &&
-      conversionOptions.some((option) => option.type === blockNode.type.name),
+      (listItem
+        ? menuConversions.length
+        : conversionOptions.some(
+            (option) => option.type === blockNode.type.name,
+          )),
   );
   const swatchKinds = convertible
     ? (["text", "background"] as const)
     : (["background"] as const);
   const blockDom = () => {
     const view = viewRef.current;
-    if (!view || menuIndex === null || menuIndex >= view.state.doc.childCount)
+    if (
+      !view ||
+      !menuTarget ||
+      menuTarget.topIndex >= view.state.doc.childCount
+    )
       return null;
     let pos = 0;
-    for (let index = 0; index < menuIndex; index++)
+    for (
+      let index = 0;
+      menuTarget.itemPos === undefined && index < menuTarget.topIndex;
+      index++
+    )
       pos += view.state.doc.child(index).nodeSize;
-    const node = view.nodeDOM(pos);
+    const node = view.nodeDOM(menuTarget.itemPos ?? pos);
     return node instanceof HTMLElement ? node : null;
   };
 
   const closeBlockMenu = useCallback(() => {
     clearTimeout(submenuTimer.current);
-    setMenuIndex(null);
+    setMenuTarget(null);
     setSubmenu(null);
     setBlockActive(0);
     setSubActive(0);
@@ -2135,12 +2272,11 @@ export function LyoEditor({
   const runBlockAction = (
     action: (
       state: EditorState,
-      index: number,
     ) => import("prosemirror-state").Transaction | null,
   ) => {
     const view = viewRef.current;
     if (!view || readOnly) return;
-    const transaction = action(view.state, blockIndex);
+    const transaction = action(view.state);
     if (transaction) view.dispatch(transaction);
     view.focus();
     closeBlockMenu();
@@ -2151,12 +2287,20 @@ export function LyoEditor({
   ) => {
     const view = viewRef.current;
     if (!view || readOnly) return;
-    const transaction = setBlockSemanticColorTransaction(
-      view.state,
-      blockIndex,
-      color,
-      background,
-    );
+    const transaction =
+      itemPos === undefined
+        ? setBlockSemanticColorTransaction(
+            view.state,
+            blockIndex,
+            color,
+            background,
+          )
+        : setBlockSemanticColorTransactionAtPos(
+            view.state,
+            itemPos,
+            color,
+            background,
+          );
     if (transaction) view.dispatch(transaction);
     view.focus();
     closeBlockMenu();
@@ -2164,7 +2308,19 @@ export function LyoEditor({
   const insertGutterBlock = (before = false) => {
     const view = viewRef.current;
     if (!view || readOnly) return;
-    const index = hoveredBlock.current ?? selectedBlockIndex(view.state);
+    const target =
+      menuTarget ?? hoveredBlock.current ?? selectedBlockTarget(view);
+    if (target.itemPos !== undefined) {
+      const tr = insertBlockTransactionAtPos(
+        view.state,
+        target.itemPos,
+        before,
+      );
+      if (tr) view.dispatch(tr.insertText("/"));
+      view.focus();
+      return;
+    }
+    const index = target.topIndex;
     const node = view.state.doc.child(index);
     let offset = 0;
     for (let current = 0; current < index; current += 1)
@@ -2284,42 +2440,56 @@ export function LyoEditor({
       icon: "link",
       separator: true,
       action: () => {
-        if (currentView)
-          void navigator.clipboard
-            ?.writeText(copyBlockLink(currentView.state, blockIndex, docId))
-            .catch(() => {});
+        const link =
+          currentView && copyTargetLink(currentView.state, blockTarget, docId);
+        if (link) void navigator.clipboard?.writeText(link).catch(() => {});
         closeBlockMenu();
       },
     },
     {
       label: "创建副本",
       icon: "duplicate",
-      action: () => runBlockAction(duplicateBlockTransaction),
+      action: () =>
+        runBlockAction((state) =>
+          itemPos === undefined
+            ? duplicateBlockTransaction(state, blockIndex)
+            : duplicateBlockTransactionAtPos(state, itemPos),
+        ),
     },
     {
       label: "上移",
       icon: "arrow-up",
-      disabled: blockIndex === 0,
+      disabled: listItem ? listItem.index === 0 : blockIndex === 0,
       action: () =>
-        runBlockAction((state, index) =>
-          moveBlockTransaction(state, index, index - 1),
+        runBlockAction((state) =>
+          itemPos === undefined
+            ? moveBlockTransaction(state, blockIndex, blockIndex - 1)
+            : moveBlockTransactionAtPos(state, itemPos, -1),
         ),
     },
     {
       label: "下移",
       icon: "arrow-down",
-      disabled:
-        !currentView || blockIndex === currentView.state.doc.childCount - 1,
+      disabled: listItem
+        ? listItem.index === listItem.parent.childCount - 1
+        : !currentView || blockIndex === currentView.state.doc.childCount - 1,
       action: () =>
-        runBlockAction((state, index) =>
-          moveBlockTransaction(state, index, index + 1),
+        runBlockAction((state) =>
+          itemPos === undefined
+            ? moveBlockTransaction(state, blockIndex, blockIndex + 1)
+            : moveBlockTransactionAtPos(state, itemPos, 1),
         ),
     },
     {
       label: "删除",
       icon: "trash",
       separator: true,
-      action: () => runBlockAction(deleteBlockTransaction),
+      action: () =>
+        runBlockAction((state) =>
+          itemPos === undefined
+            ? deleteBlockTransaction(state, blockIndex)
+            : deleteBlockTransactionAtPos(state, itemPos),
+        ),
     },
   ];
   useLayoutEffect(() => {
@@ -2345,8 +2515,11 @@ export function LyoEditor({
     if (!view || !editor || !shell || readOnly || composing || trigger || menu)
       return;
     const document = editor.ownerDocument;
+    const win = document.defaultView;
+    if (!win) return;
     let blockDoc: ProseMirrorNode | undefined;
     let blockOffsets: number[] = [];
+    let frame = 0;
     let leaveTimer: ReturnType<typeof setTimeout> | undefined;
     const leave = () => {
       if (hoveredBlock.current === null || leaveTimer !== undefined) return;
@@ -2356,9 +2529,7 @@ export function LyoEditor({
         setHoverHandle(null);
       }, blockHandleLeaveDelay);
     };
-    const move = (event: PointerEvent) => {
-      if (event.pointerType === "touch") return;
-      const { clientX, clientY } = event;
+    const update = (clientX: number, clientY: number, follow: boolean) => {
       const editorRect = editor.getBoundingClientRect();
       const shellRect = shell.getBoundingClientRect();
       const boundary = visibleBoundary(editor);
@@ -2382,39 +2553,75 @@ export function LyoEditor({
           blockOffsets.push(offset);
         });
       }
-      const blockAt = (index: number) => view.nodeDOM(blockOffsets[index]);
-      const index = blockIndexAtY(
-        blockOffsets.length,
-        (index) => {
-          const block = blockAt(index);
-          return block instanceof Element
-            ? block.getBoundingClientRect()
-            : editorRect;
-        },
+      const target = blockHandleTargetAtY(
+        view,
+        blockOffsets,
+        editorRect,
         clientY,
       );
-      if (index === null) return;
-      const block = blockAt(index);
-      if (!(block instanceof Element)) return;
-      const hit = hoveredBlockHandlePosition(view, blockOffsets[index], block);
-      hoveredBlock.current = index;
+      const offset = target && blockOffsets[target.topIndex];
+      const block = offset === null ? null : view.nodeDOM(offset);
+      if (!target || offset === null || !(block instanceof Element)) {
+        leave();
+        return;
+      }
+      const item =
+        target.itemPos === undefined
+          ? null
+          : listItemHandlePosition(view, target.itemPos);
+      if (!item) target.itemPos = undefined;
+      const hit = item ?? hoveredBlockHandlePosition(view, offset, block);
+      hoveredBlock.current = target;
       setHoverHandle((previous) =>
         previous?.pos === hit.pos &&
         previous.top === hit.top &&
         previous.left === hit.left &&
-        previous.height === hit.height
+        previous.height === hit.height &&
+        previous.topIndex === target.topIndex &&
+        previous.itemPos === target.itemPos &&
+        previous.follow === follow
           ? previous
-          : hit,
+          : { ...hit, ...target, follow },
       );
     };
+    const move = (event: PointerEvent) => {
+      if (event.pointerType === "touch") return;
+      lastPointer.current = { x: event.clientX, y: event.clientY };
+      if (
+        event.target instanceof Node &&
+        gutter.current?.contains(event.target)
+      ) {
+        clearTimeout(leaveTimer);
+        leaveTimer = undefined;
+        return;
+      }
+      update(event.clientX, event.clientY, false);
+    };
+    const schedule = () => {
+      if (!lastPointer.current || frame) return;
+      frame = win.requestAnimationFrame(() => {
+        frame = 0;
+        const pointer = lastPointer.current;
+        if (pointer) update(pointer.x, pointer.y, true);
+      });
+    };
+    const exit = () => {
+      lastPointer.current = null;
+      leave();
+    };
     document.addEventListener("pointermove", move, true);
-    document.documentElement.addEventListener("pointerleave", leave);
-    document.defaultView?.addEventListener("blur", leave);
+    document.documentElement.addEventListener("pointerleave", exit);
+    win.addEventListener("blur", exit);
+    win.addEventListener("scroll", schedule, true);
+    win.addEventListener("resize", schedule);
     return () => {
       clearTimeout(leaveTimer);
+      win.cancelAnimationFrame(frame);
       document.removeEventListener("pointermove", move, true);
-      document.documentElement.removeEventListener("pointerleave", leave);
-      document.defaultView?.removeEventListener("blur", leave);
+      document.documentElement.removeEventListener("pointerleave", exit);
+      win.removeEventListener("blur", exit);
+      win.removeEventListener("scroll", schedule, true);
+      win.removeEventListener("resize", schedule);
     };
   }, [docId, initialSnapshot, readOnly, composing, trigger, menu]);
 
@@ -2680,78 +2887,78 @@ export function LyoEditor({
               ))}
         </div>
       )}
-      {!readOnly &&
-        !composing &&
-        !trigger &&
-        !shouldShowPill &&
-        handlePosition && (
-          <div
-            className="lyo-gutter"
-            style={{
-              insetBlockStart: handlePosition.top,
-              insetInlineStart: handlePosition.left,
-            }}
+      {!readOnly && (
+        <div
+          className="lyo-gutter"
+          ref={gutter}
+          data-visible={handleVisible}
+          data-follow={!menu && hoverHandle?.follow ? "true" : undefined}
+          aria-hidden={!handleVisible}
+          style={{
+            transform: handlePosition
+              ? `translate3d(${handlePosition.left}px, ${handlePosition.top}px, 0)`
+              : undefined,
+          }}
+        >
+          <button
+            type="button"
+            aria-label="插入块"
+            tabIndex={handleVisible ? undefined : -1}
+            data-tooltip="插入块"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={(event) => insertGutterBlock(event.altKey)}
           >
-            <button
-              type="button"
-              aria-label="插入块"
-              data-tooltip="插入块"
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={(event) => insertGutterBlock(event.altKey)}
-            >
-              <Icon name="plus" />
-            </button>
-            <button
-              className="lyo-editor__block-handle"
-              type="button"
-              onMouseDown={(event) => {
-                if (!toggleHandle) event.preventDefault();
-              }}
-              ref={gutterButton}
-              aria-haspopup="menu"
-              aria-expanded={menu}
-              draggable={toggleHandle}
-              onDragStart={(event) => {
-                const index =
-                  hoveredBlock.current ??
-                  selectedBlockIndex(viewRef.current?.state);
-                const target = selectToggleBlock(index);
-                if (!target) {
-                  event.preventDefault();
-                  return;
-                }
-                const { view, selection } = target;
-                const { dom, text, slice } = view.serializeForClipboard(
-                  selection.content(),
-                );
-                event.dataTransfer.setData("text/html", dom.innerHTML);
-                event.dataTransfer.setData("text/plain", text);
-                event.dataTransfer.effectAllowed = "copyMove";
-                view.dragging = { slice, move: !event.altKey };
-              }}
-              onDragEnd={() => {
-                const view = viewRef.current;
-                if (view) view.dragging = null;
-              }}
-              onClick={() => {
-                if (menu) {
-                  closeBlockMenu();
-                  viewRef.current?.focus();
-                  return;
-                }
-                const index =
-                  hoveredBlock.current ??
-                  selectedBlockIndex(viewRef.current?.state);
-                selectToggleBlock(index);
-                setMenuIndex(index);
-              }}
-              aria-label="块操作"
-              data-tooltip="块操作"
-            >
-              <Icon name="grip" />
-            </button>
-          </div>
-        )}
+            <Icon name="plus" />
+          </button>
+          <button
+            className="lyo-editor__block-handle"
+            type="button"
+            onMouseDown={(event) => {
+              if (!toggleHandle) event.preventDefault();
+            }}
+            ref={gutterButton}
+            aria-haspopup="menu"
+            aria-expanded={menu}
+            tabIndex={handleVisible ? undefined : -1}
+            draggable={toggleHandle}
+            onDragStart={(event) => {
+              const target =
+                toggleHandle && selectToggleBlock(handleTarget.topIndex);
+              if (!target) {
+                event.preventDefault();
+                return;
+              }
+              const { view, selection } = target;
+              const { dom, text, slice } = view.serializeForClipboard(
+                selection.content(),
+              );
+              event.dataTransfer.setData("text/html", dom.innerHTML);
+              event.dataTransfer.setData("text/plain", text);
+              event.dataTransfer.effectAllowed = "copyMove";
+              view.dragging = { slice, move: !event.altKey };
+            }}
+            onDragEnd={() => {
+              const view = viewRef.current;
+              if (view) view.dragging = null;
+            }}
+            onClick={() => {
+              if (menu) {
+                closeBlockMenu();
+                viewRef.current?.focus();
+                return;
+              }
+              const target = hoveredBlock.current ?? selectionTarget;
+              if (target.itemPos === undefined)
+                selectToggleBlock(target.topIndex);
+              setMenuTarget({ ...target, position: handlePosition ?? null });
+            }}
+            aria-label="块操作"
+            data-tooltip="块操作"
+          >
+            <Icon name="grip" />
+          </button>
+        </div>
+      )}
       {menu && !readOnly && (
         <div
           className="lyo-menu lyo-editor__block-menu"
@@ -2815,19 +3022,19 @@ export function LyoEditor({
                   }}
                 >
                   {submenu === "convert"
-                    ? conversionOptions.map((option, index) => {
+                    ? menuConversions.map((option, index) => {
                         const active =
-                          blockNode?.type.name === option.type &&
+                          (listItem?.parent.type.name ??
+                            blockNode?.type.name) === option.type &&
                           (option.type !== "heading" ||
                             blockNode?.attrs.level === option.attrs?.level);
                         const disabled =
                           !active &&
                           currentView &&
-                          !convertBlockTransaction(
+                          !convertTarget(
                             currentView.state,
-                            blockIndex,
-                            option.type,
-                            option.attrs,
+                            blockTarget,
+                            option,
                           );
                         return (
                           <button
@@ -2841,13 +3048,8 @@ export function LyoEditor({
                             disabled={Boolean(disabled)}
                             onPointerEnter={() => setSubActive(index)}
                             onClick={() =>
-                              runBlockAction((state, index) =>
-                                convertBlockTransaction(
-                                  state,
-                                  index,
-                                  option.type,
-                                  option.attrs,
-                                ),
+                              runBlockAction((state) =>
+                                convertTarget(state, blockTarget, option),
                               )
                             }
                           >

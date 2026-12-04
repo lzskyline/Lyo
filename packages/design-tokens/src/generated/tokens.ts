@@ -187,6 +187,7 @@ export const tokens = {
   "size-icon-btn": "28px",
   "size-toolbar": "36px",
   "size-gutter": "48px",
+  "size-list-indent": "20px",
   "size-doc-pad-inline": "56px",
   "size-dialog-md": "560px",
   "size-dialog-lg": "680px",

@@ -837,6 +837,32 @@
         "date": "2026-12-04"
       },
       "notes": "用户要求推送到 GitHub 后云端自动编译 Release：main 推送更新滚动预发布 main-latest，v* tag 发布正式版；mac arm64 app + mac/linux 同步服务端（2026-12-04）"
+    },
+    {
+      "id": "F-034",
+      "title": "丝滑过渡与列表缩进/子块手柄打磨（Phase E）",
+      "phase": "P3",
+      "spec": "docs/specs/034-smooth-motion-list-indent.md",
+      "status": "done",
+      "depends_on": ["F-031", "F-017"],
+      "acceptance": [
+        "AC-034-01",
+        "AC-034-02",
+        "AC-034-03",
+        "AC-034-04",
+        "AC-034-05"
+      ],
+      "evidence": {
+        "executor": "codex/icodeproxy/gpt-6.2-sol",
+        "commands": [
+          "just check",
+          "just verify",
+          "node scripts/harness/check-specs.mjs --verify-ac F-034"
+        ],
+        "summary": "手柄改为常驻挂载 + transform 定位，过渡取 --lyo-duration-base/--lyo-ease-out，淡入淡出取 --lyo-duration-fast，首帧不飞入、长距离关闭过渡、reduced-motion 无过渡；命中逻辑新增 scroll(capture)+resize+rAF，滚动时用缓存指针坐标重算并沿用 200ms 宽限期回退。命中目标扩展为 {topIndex, itemPos}，对 bullet_list/ordered_list/task_list 递归定位到具体 list_item/task_item；blockActions 新增基于位置的变体（删除含子列表、同级副本、同父列表内上移/下移且首末位禁用、转换为保持原父列表、颜色作用于项内容范围、复制块链接带 -item- 路径），+ / Alt 插入与右键菜单同样作用于子项。新增 ui.size.list-indent token（20px），嵌套缩进由 24px 叠加收敛为每层约 21px；无序标记 disc/circle/square、有序 decimal/lower-alpha/lower-roman，嵌套列表加 token 色竖向引导线，待办列表外观不变。",
+        "date": "2026-12-04"
+      },
+      "notes": "用户 2026-12-04 反馈：缺少平滑过渡（滚动与跨行切换左侧图标无过渡移动），列表缩进范围过大，且子列表左侧缺失块选择图标与能力（参考 wolai）。主控完成 wolai REA（解包 app.asar + Service Worker 缓存 CSS）并定稿 spec 034。"
     }
   ],
   "backlog": [

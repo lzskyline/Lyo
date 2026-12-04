@@ -23,13 +23,25 @@ import { EditorView } from "../packages/editor/node_modules/prosemirror-view";
 import {
   convertBlock,
   convertBlockTransaction,
+  convertBlockTransactionAtPos,
+  copyBlockLinkAtPos,
   deleteBlock,
+  deleteBlockTransactionAtPos,
   duplicateBlock,
+  duplicateBlockTransactionAtPos,
+  insertBlockTransactionAtPos,
   moveBlock,
   moveBlockTransaction,
+  moveBlockTransactionAtPos,
   setBlockSemanticColorTransaction,
+  setBlockSemanticColorTransactionAtPos,
 } from "../packages/editor/src/blockActions";
-import { blockIndexAtY } from "../packages/editor/src/blockHandle";
+import {
+  blockHandleLeaveDelay,
+  blockHandleTargetAtY,
+  blockIndexAtY,
+  listItemHandlePosition,
+} from "../packages/editor/src/blockHandle";
 import {
   codeCaretEligible,
   codeCaretSide,
@@ -1165,6 +1177,391 @@ function mountLyoEditor(props: LyoEditorProps) {
 async function hydrate() {
   await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
 }
+
+describe("F-034 gutter motion and nested lists", () => {
+  const {
+    doc,
+    paragraph,
+    list_item,
+    bullet_list,
+    ordered_list,
+    task_item,
+    task_list,
+  } = editorSchema.nodes;
+  const p = (text: string) => paragraph.create(null, editorSchema.text(text));
+  const li = (text: string, ...children: ProseMirrorNode[]) =>
+    list_item.create(null, [p(text), ...children]);
+  const css = () =>
+    readFileSync(resolve("packages/editor/src/editor.css"), "utf8");
+  const positionOf = (tree: ProseMirrorNode, text: string) => {
+    let position: number | undefined;
+    tree.descendants((node, pos) => {
+      if (node.type.name === "list_item" || node.type.name === "task_item") {
+        if (node.firstChild?.textContent === text) position = pos;
+      }
+    });
+    if (position === undefined) throw new Error(`Missing item ${text}`);
+    return position;
+  };
+  const pointer = (target: Element, x: number, y: number) =>
+    act(() => {
+      target.dispatchEvent(
+        new MouseEvent("pointermove", {
+          bubbles: true,
+          clientX: x,
+          clientY: y,
+        }),
+      );
+    });
+  const gutterOf = (host: HTMLElement) => {
+    const gutter = host.querySelector<HTMLElement>(".lyo-gutter");
+    if (!gutter) throw new Error("Gutter missing");
+    return gutter;
+  };
+  const nextFrame = () =>
+    act(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
+
+  it("AC-034-01 AC-034-05 keeps one gutter mounted, positions before enabling token transitions and skips long jumps", async () => {
+    vi.spyOn(EditorView.prototype, "coordsAtPos").mockImplementation(
+      (pos) => new DOMRect(100, pos === 1 ? 10 : 280, 0, 20),
+    );
+    const mounted = mountLyoEditor({
+      docId: "f034-motion",
+      initialSnapshot: paragraphs("甲", "乙").toJSON(),
+    });
+    await hydrate();
+    const view = mounted.view();
+    const gutter = gutterOf(mounted.host);
+    act(() => select(view, 1));
+    vi.spyOn(
+      view.dom.parentElement as HTMLElement,
+      "getBoundingClientRect",
+    ).mockReturnValue(new DOMRect(100, 0, 600, 310));
+    vi.spyOn(
+      gutter.parentElement as HTMLElement,
+      "getBoundingClientRect",
+    ).mockReturnValue(new DOMRect(100, 0, 600, 310));
+    expect(gutter.style.transform).toMatch(/^translate3d\(/);
+    expect(gutter.style.insetBlockStart).toBe("");
+    await nextFrame();
+    expect(gutter.dataset.ready).toBe("true");
+    act(() => select(view, 4));
+    expect(gutter.dataset.jump).toBe("true");
+    expect(gutter.style.transform).toBe("translate3d(-56px, 280px, 0)");
+    await nextFrame();
+    expect(gutter.dataset.jump).toBeUndefined();
+
+    act(() => {
+      const tr = view.state.tr.insertText("/", 4, 5);
+      view.dispatch(tr.setSelection(TextSelection.create(tr.doc, 5)));
+    });
+    expect(gutter.dataset.visible).toBe("false");
+    expect(gutter.getAttribute("aria-hidden")).toBe("true");
+    expect(gutter.querySelector("button")?.tabIndex).toBe(-1);
+    expect(gutterOf(mounted.host)).toBe(gutter);
+    expect(css()).toMatch(
+      /transform var\(--lyo-duration-base\) var\(--lyo-ease-out\),\s*opacity var\(--lyo-duration-fast\) var\(--lyo-ease-standard\)/,
+    );
+    expect(css()).toMatch(
+      /\.lyo-gutter\s*\{[^}]*opacity: 0;\s*pointer-events: none;/,
+    );
+    expect(css()).toMatch(
+      /\.lyo-gutter\[data-visible="true"\]\s*\{[^}]*opacity: 1;/,
+    );
+    expect(css()).toMatch(
+      /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.lyo-gutter\[data-ready="true"\][^{}]*\{\s*transition: none/,
+    );
+  });
+
+  it("AC-034-02 re-hits on captured scroll and resize, then returns to the selection after the leave delay", async () => {
+    let scroll = 0;
+    let clippedTop = 0;
+    const mounted = mountLyoEditor({
+      docId: "f034-scroll",
+      initialSnapshot: paragraphs("甲", "乙", "丙").toJSON(),
+    });
+    await hydrate();
+    const view = mounted.view();
+    const host = view.dom.parentElement as HTMLElement;
+    const shell = host.parentElement as HTMLElement;
+    mounted.host.style.overflow = "auto";
+    vi.spyOn(mounted.host, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, clippedTop, 700, 200),
+    );
+    for (const element of [host, shell])
+      vi.spyOn(element, "getBoundingClientRect").mockImplementation(
+        () => new DOMRect(100, -scroll, 600, 210),
+      );
+    [...view.dom.children].forEach((block, index) => {
+      vi.spyOn(block, "getBoundingClientRect").mockImplementation(
+        () => new DOMRect(100, index * 45 - scroll, 600, 36),
+      );
+    });
+    vi.spyOn(view, "coordsAtPos").mockImplementation(
+      (pos) => new DOMRect(100, Math.floor((pos - 1) / 3) * 45 - scroll, 0, 20),
+    );
+    act(() => select(view, 1));
+    const gutter = gutterOf(mounted.host);
+    pointer(view.dom, 108, 25);
+    expect(gutter.style.transform).toBe("translate3d(-56px, 0px, 0)");
+    scroll = 45;
+    mounted.host.dispatchEvent(new Event("scroll"));
+    await nextFrame();
+    expect(gutter.style.transform).toBe("translate3d(-56px, 45px, 0)");
+    expect(gutter.dataset.follow).toBe("true");
+    expect(gutter.dataset.visible).toBe("true");
+    scroll = 90;
+    window.dispatchEvent(new Event("resize"));
+    await nextFrame();
+    expect(gutter.style.transform).toBe("translate3d(-56px, 90px, 0)");
+    clippedTop = 30;
+    window.dispatchEvent(new Event("resize"));
+    await nextFrame();
+    expect(gutter.style.transform).toBe("translate3d(-56px, 90px, 0)");
+    await act(
+      () =>
+        new Promise<void>((done) => setTimeout(done, blockHandleLeaveDelay)),
+    );
+    expect(gutter.style.transform).toBe("translate3d(-56px, 0px, 0)");
+  });
+
+  it("AC-034-03 resolves the innermost list hit and positions from its first line", () => {
+    const tree = doc.create(null, [
+      p("正文"),
+      bullet_list.create(null, [
+        li("父", bullet_list.create(null, [li("子"), li("第二项")])),
+      ]),
+    ]);
+    const view = mountView(tree);
+    const parent = positionOf(tree, "父");
+    const child = positionOf(tree, "子");
+    const second = positionOf(tree, "第二项");
+    const topList = tree.child(0).nodeSize;
+    const nestedList = child - 1;
+    const editor = view.dom.parentElement as HTMLElement;
+    editor.className = "lyo-editor";
+    editor.parentElement?.classList.add("lyo-editor__shell");
+    disposals.push(() =>
+      editor.parentElement?.classList.remove("lyo-editor__shell"),
+    );
+    vi.spyOn(
+      editor.parentElement as HTMLElement,
+      "getBoundingClientRect",
+    ).mockReturnValue(new DOMRect(100, 10, 500, 200));
+    for (const [pos, left, top, height] of [
+      [0, 100, 10, 25],
+      [topList, 100, 40, 120],
+      [parent, 120, 40, 120],
+      [nestedList, 120, 74, 75],
+      [child, 141, 74, 30],
+      [child + 1, 141, 76, 28],
+      [second, 141, 108, 30],
+    ]) {
+      vi.spyOn(
+        view.nodeDOM(pos) as Element,
+        "getBoundingClientRect",
+      ).mockReturnValue(new DOMRect(left, top, 400, height));
+    }
+    const hit = (y: number) =>
+      blockHandleTargetAtY(view, [0, topList], new DOMRect(), y);
+    expect(hit(14)).toEqual({ topIndex: 0, itemPos: undefined });
+    expect(hit(50)).toEqual({ topIndex: 1, itemPos: parent });
+    expect(hit(80)).toEqual({ topIndex: 1, itemPos: child });
+    expect(hit(122)).toEqual({ topIndex: 1, itemPos: second });
+    expect(listItemHandlePosition(view, child)).toMatchObject({
+      pos: child,
+      left: -36,
+      top: 66,
+    });
+    const nodeDOM = view.nodeDOM.bind(view);
+    vi.spyOn(view, "nodeDOM").mockImplementation((pos) =>
+      pos === nestedList ? null : nodeDOM(pos),
+    );
+    expect(hit(122)).toEqual({ topIndex: 1, itemPos: parent });
+  });
+
+  it("AC-034-03 edits only the targeted sibling list and preserves content and numbering on conversion", () => {
+    const deep = bullet_list.create(null, [li("孙")]);
+    const ordered = ordered_list.create({ order: 7 }, [
+      li("甲", deep),
+      li("乙"),
+      li("丙"),
+    ]);
+    const tree = doc.create(null, [
+      p("前"),
+      bullet_list.create(null, [li("父", ordered), li("另一个父项")]),
+      p("后"),
+    ]);
+    const state = EditorState.create({ doc: tree });
+    const [first, middle, last] = ["甲", "乙", "丙"].map((name) =>
+      positionOf(tree, name),
+    );
+    const contents = (tr: Transaction | null) => {
+      if (!tr) throw new Error("List transaction missing");
+      tr.doc.check();
+      return tr.doc.child(1).child(0);
+    };
+    const texts = (node: ProseMirrorNode) =>
+      node.content.content.map((child) => child.textContent);
+    expect(moveBlockTransactionAtPos(state, first, -1)).toBeNull();
+    expect(moveBlockTransactionAtPos(state, last, 1)).toBeNull();
+    expect(
+      texts(contents(moveBlockTransactionAtPos(state, middle, -1)).child(1)),
+    ).toEqual(["乙", "甲孙", "丙"]);
+    expect(
+      texts(contents(moveBlockTransactionAtPos(state, middle, 1)).child(1)),
+    ).toEqual(["甲孙", "丙", "乙"]);
+    expect(
+      texts(contents(duplicateBlockTransactionAtPos(state, first)).child(1)),
+    ).toEqual(["甲孙", "甲孙", "乙", "丙"]);
+    expect(
+      texts(contents(deleteBlockTransactionAtPos(state, first)).child(1)),
+    ).toEqual(["乙", "丙"]);
+    expect(
+      contents(deleteBlockTransactionAtPos(state, positionOf(tree, "孙")))
+        .child(1)
+        .child(0).childCount,
+    ).toBe(1);
+    const converted = contents(
+      convertBlockTransactionAtPos(state, middle, "heading", { level: 2 }),
+    );
+    expect(texts(converted)).toEqual(["父", "甲孙", "乙", "丙"]);
+    expect(converted.child(1).attrs.order).toBe(7);
+    expect(converted.child(2).type.name).toBe("heading");
+    expect(converted.child(2).attrs.level).toBe(2);
+    expect(converted.child(3).attrs.order).toBe(9);
+    const lifted = contents(
+      convertBlockTransactionAtPos(state, positionOf(tree, "孙"), "paragraph"),
+    );
+    expect(lifted.child(1).child(0).child(1).type.name).toBe("paragraph");
+    const changedList = contents(
+      convertBlockTransactionAtPos(state, middle, "task_list"),
+    );
+    expect(changedList.child(2).firstChild?.type.name).toBe("task_item");
+    expect(copyBlockLinkAtPos(state, middle, "笔记/1")).toBe(
+      "lyo://%E7%AC%94%E8%AE%B0%2F1#block-1-item-0-1",
+    );
+    for (const [background, name] of [
+      [false, "text_color"],
+      [true, "bg_color"],
+    ] as const) {
+      const list = contents(
+        setBlockSemanticColorTransactionAtPos(state, first, "blue", background),
+      ).child(1);
+      const item = list.child(0);
+      expect(item.child(0).firstChild?.marks[0]).toMatchObject({
+        type: { name },
+        attrs: { color: "blue" },
+      });
+      expect(
+        item.child(1).child(0).child(0).firstChild?.marks[0].type.name,
+      ).toBe(name);
+      expect(list.child(1).firstChild?.firstChild?.marks).toEqual([]);
+    }
+    expect(
+      texts(contents(insertBlockTransactionAtPos(state, middle)).child(1)),
+    ).toEqual(["甲孙", "乙", "", "丙"]);
+    expect(
+      texts(
+        contents(insertBlockTransactionAtPos(state, middle, true)).child(1),
+      ),
+    ).toEqual(["甲孙", "", "乙", "丙"]);
+  });
+
+  it.each([false, true])(
+    "AC-034-03 routes right-click and Alt=%s insertion through a nested task item",
+    async (altKey) => {
+      const showContextMenu = vi
+        .fn<NonNullable<LyoEditorProps["showContextMenu"]>>()
+        .mockResolvedValue("delete-block");
+      const tree = doc.create(null, [
+        bullet_list.create(null, [
+          li(
+            "父",
+            task_list.create(null, [
+              task_item.create({ checked: true }, p("甲")),
+              task_item.create(null, p("乙")),
+            ]),
+          ),
+        ]),
+      ]);
+      const mounted = mountLyoEditor({
+        docId: `f034-task-${altKey}`,
+        initialSnapshot: tree.toJSON(),
+        showContextMenu,
+      });
+      await hydrate();
+      const view = mounted.view();
+      const itemPos = positionOf(view.state.doc, "甲");
+      act(() => select(view, itemPos + 2));
+      const gutter = gutterOf(mounted.host);
+      act(() =>
+        gutter
+          .querySelector('button[aria-label="块操作"]')
+          ?.dispatchEvent(new MouseEvent("click", { bubbles: true })),
+      );
+      const up =
+        mounted.host.querySelector<HTMLButtonElement>(
+          '[role="menuitem"][aria-label="上移"]',
+        ) ??
+        Array.from(
+          mounted.host.querySelectorAll<HTMLButtonElement>(
+            ".lyo-editor__block-row",
+          ),
+        ).find((button) => button.textContent?.trim() === "上移");
+      expect(up?.disabled).toBe(true);
+      act(() =>
+        gutter
+          .querySelector('button[aria-label="插入块"]')
+          ?.dispatchEvent(new MouseEvent("click", { bubbles: true, altKey })),
+      );
+      const list = () => view.state.doc.child(0).child(0).child(1);
+      expect(list().child(altKey ? 0 : 1).textContent).toBe("/");
+      expect(list().child(altKey ? 1 : 0).attrs.checked).toBe(true);
+      expect(mounted.host.querySelector(".lyo-slash")).not.toBeNull();
+      expect(gutter.dataset.visible).toBe("false");
+      await act(async () => {
+        const item = view.nodeDOM(positionOf(view.state.doc, "甲")) as Element;
+        item.querySelector("p")?.dispatchEvent(
+          new MouseEvent("contextmenu", {
+            bubbles: true,
+            cancelable: true,
+            clientX: 30,
+            clientY: 30,
+          }),
+        );
+      });
+      expect(showContextMenu).toHaveBeenCalled();
+      expect(list().textContent).toBe("/乙");
+    },
+  );
+
+  it("AC-034-04 uses a list-indent token, depth markers and a task-safe hairline", () => {
+    const styles = css();
+    const token = JSON.parse(
+      readFileSync(resolve("packages/design-tokens/tokens.json"), "utf8"),
+    );
+    expect(token.ui.size["list-indent"]).toBe("20px");
+    expect(styles).toContain(
+      "padding-inline-start: var(--lyo-size-list-indent)",
+    );
+    for (const type of [
+      "disc",
+      "circle",
+      "square",
+      "decimal",
+      "lower-alpha",
+      "lower-roman",
+    ])
+      expect(styles).toContain(`list-style: ${type};`);
+    expect(styles).toMatch(
+      /:is\(ul:not\(\[data-type="task-list"\]\), ol\)\s*\{\s*margin-block: 0;\s*border-inline-start: [^;]*var\(--lyo-border-hairline\)/,
+    );
+    expect(styles).toMatch(
+      /ul\[data-type="task-list"\]\s*\{\s*list-style: none;\s*padding-inline-start: 0;/,
+    );
+  });
+});
 
 describe("F-031 code caret and block handle hover", () => {
   it("AC-031-01 AC-031-04 AC-032-01 finds collapsed carets on all code lines", () => {
