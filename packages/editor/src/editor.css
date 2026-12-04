@@ -36,7 +36,11 @@
 }
 
 .lyo-editor .ProseMirror p {
-  margin: 0 0 var(--lyo-paragraph-gap);
+  margin: 0 0 var(--lyo-space-paragraph-nested);
+}
+
+.lyo-editor .ProseMirror > p {
+  margin-block-end: var(--lyo-paragraph-gap);
 }
 
 .lyo-editor .ProseMirror :is(h1, h2, h3, h4) {
@@ -76,7 +80,7 @@
 
 .lyo-editor .ProseMirror blockquote {
   margin: 0 0 var(--lyo-paragraph-gap);
-  padding: 2px 0 2px var(--lyo-space-4);
+  padding: var(--lyo-space-half) 0 var(--lyo-space-half) var(--lyo-space-4);
   border-inline-start: 3px solid var(--lyo-border-strong);
   color: var(--lyo-fg-secondary);
 }
@@ -266,64 +270,57 @@
   color: var(--lyo-semantic-purple-text);
 }
 
+.lyo-editor
+  .ProseMirror
+  :is(
+    [data-bg-color="default"],
+    [data-bg-color="gray"],
+    [data-bg-color="red"],
+    [data-bg-color="orange"],
+    [data-bg-color="yellow"],
+    [data-bg-color="green"],
+    [data-bg-color="blue"],
+    [data-bg-color="purple"]
+  ) {
+  border-radius: var(--lyo-radius-2);
+  padding-block: var(--lyo-space-px);
+  box-decoration-break: clone;
+}
+
 .lyo-editor .ProseMirror [data-bg-color="default"] {
   background: var(--lyo-semantic-default-bg);
-  border-radius: 2px;
-  padding-block: 1px;
-  box-decoration-break: clone;
 }
 
 .lyo-editor .ProseMirror [data-bg-color="gray"] {
   background: var(--lyo-semantic-gray-bg);
-  border-radius: 2px;
-  padding-block: 1px;
-  box-decoration-break: clone;
 }
 
 .lyo-editor .ProseMirror [data-bg-color="red"] {
   background: var(--lyo-semantic-red-bg);
-  border-radius: 2px;
-  padding-block: 1px;
-  box-decoration-break: clone;
 }
 
 .lyo-editor .ProseMirror [data-bg-color="orange"] {
   background: var(--lyo-semantic-orange-bg);
-  border-radius: 2px;
-  padding-block: 1px;
-  box-decoration-break: clone;
 }
 
 .lyo-editor .ProseMirror [data-bg-color="yellow"] {
   background: var(--lyo-semantic-yellow-bg);
-  border-radius: 2px;
-  padding-block: 1px;
-  box-decoration-break: clone;
 }
 
 .lyo-editor .ProseMirror [data-bg-color="green"] {
   background: var(--lyo-semantic-green-bg);
-  border-radius: 2px;
-  padding-block: 1px;
-  box-decoration-break: clone;
 }
 
 .lyo-editor .ProseMirror [data-bg-color="blue"] {
   background: var(--lyo-semantic-blue-bg);
-  border-radius: 2px;
-  padding-block: 1px;
-  box-decoration-break: clone;
 }
 
 .lyo-editor .ProseMirror [data-bg-color="purple"] {
   background: var(--lyo-semantic-purple-bg);
-  border-radius: 2px;
-  padding-block: 1px;
-  box-decoration-break: clone;
 }
 
 .lyo-editor .ProseMirror :not(pre) > code {
-  padding: 2px var(--lyo-space-1);
+  padding: var(--lyo-space-half) var(--lyo-space-1);
   border-radius: var(--lyo-radius-xs);
   background: var(--lyo-surface-subtle);
   box-shadow: inset 0 0 0 1px var(--lyo-border-hairline);
@@ -379,19 +376,19 @@
 }
 
 .lyo-editor .ProseMirror tr:first-child > :first-child {
-  border-start-start-radius: calc(var(--lyo-radius-md) - 1px);
+  border-start-start-radius: calc(var(--lyo-radius-md) - var(--lyo-space-px));
 }
 
 .lyo-editor .ProseMirror tr:first-child > :last-child {
-  border-start-end-radius: calc(var(--lyo-radius-md) - 1px);
+  border-start-end-radius: calc(var(--lyo-radius-md) - var(--lyo-space-px));
 }
 
 .lyo-editor .ProseMirror tr:last-child > :first-child {
-  border-end-start-radius: calc(var(--lyo-radius-md) - 1px);
+  border-end-start-radius: calc(var(--lyo-radius-md) - var(--lyo-space-px));
 }
 
 .lyo-editor .ProseMirror tr:last-child > :last-child {
-  border-end-end-radius: calc(var(--lyo-radius-md) - 1px);
+  border-end-end-radius: calc(var(--lyo-radius-md) - var(--lyo-space-px));
 }
 
 .lyo-editor .ProseMirror th {
@@ -456,17 +453,21 @@
 .lyo-editor .ProseMirror li[data-type="task-item"] {
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr);
-  column-gap: 10px;
+  column-gap: var(--lyo-space-task-gap);
   align-items: start;
 }
 
 .lyo-editor .ProseMirror li[data-type="task-item"] > input {
-  inline-size: 16px;
-  block-size: 16px;
+  inline-size: var(--lyo-size-task-checkbox);
+  block-size: var(--lyo-size-task-checkbox);
   padding: 0;
   margin: 0;
   margin-block-start: calc(
-    (var(--lyo-line-height-body) * var(--lyo-font-size-body) - 16px) /
+    (
+      var(--lyo-line-height-body) *
+      var(--lyo-font-size-body) -
+      var(--lyo-size-task-checkbox)
+    ) /
     2
   );
   box-sizing: border-box;
@@ -486,8 +487,8 @@
 
 .lyo-editor .ProseMirror li[data-type="task-item"] > input:checked::after {
   content: "";
-  inline-size: 5px;
-  block-size: 9px;
+  inline-size: var(--lyo-size-task-check-width);
+  block-size: var(--lyo-size-task-check-height);
   border: solid var(--lyo-fg-on-accent);
   border-width: 0 1.5px 1.5px 0;
   transform: translateY(-1px) rotate(45deg);
@@ -501,9 +502,10 @@
 
 .lyo-editor .ProseMirror [data-type="callout"] {
   --lyo-callout-bg: var(--lyo-tint-gray);
+  --lyo-callout-ink: var(--lyo-semantic-gray-text);
   --lyo-callout-ring: color-mix(
     in srgb,
-    var(--lyo-semantic-gray-text) 16%,
+    var(--lyo-callout-ink) 16%,
     transparent
   );
   position: relative;
@@ -519,67 +521,34 @@
   margin-block-end: 0;
 }
 
-.lyo-editor .ProseMirror [data-type="callout"][data-tone="gray"] {
-  --lyo-callout-bg: var(--lyo-tint-gray);
-  --lyo-callout-ring: color-mix(
-    in srgb,
-    var(--lyo-semantic-gray-text) 16%,
-    transparent
-  );
-}
-
 .lyo-editor .ProseMirror [data-type="callout"][data-tone="red"] {
   --lyo-callout-bg: var(--lyo-tint-red);
-  --lyo-callout-ring: color-mix(
-    in srgb,
-    var(--lyo-semantic-red-text) 16%,
-    transparent
-  );
+  --lyo-callout-ink: var(--lyo-semantic-red-text);
 }
 
 .lyo-editor .ProseMirror [data-type="callout"][data-tone="orange"] {
   --lyo-callout-bg: var(--lyo-tint-orange);
-  --lyo-callout-ring: color-mix(
-    in srgb,
-    var(--lyo-semantic-orange-text) 16%,
-    transparent
-  );
+  --lyo-callout-ink: var(--lyo-semantic-orange-text);
 }
 
 .lyo-editor .ProseMirror [data-type="callout"][data-tone="yellow"] {
   --lyo-callout-bg: var(--lyo-tint-yellow);
-  --lyo-callout-ring: color-mix(
-    in srgb,
-    var(--lyo-semantic-yellow-text) 16%,
-    transparent
-  );
+  --lyo-callout-ink: var(--lyo-semantic-yellow-text);
 }
 
 .lyo-editor .ProseMirror [data-type="callout"][data-tone="green"] {
   --lyo-callout-bg: var(--lyo-tint-green);
-  --lyo-callout-ring: color-mix(
-    in srgb,
-    var(--lyo-semantic-green-text) 16%,
-    transparent
-  );
+  --lyo-callout-ink: var(--lyo-semantic-green-text);
 }
 
 .lyo-editor .ProseMirror [data-type="callout"][data-tone="blue"] {
   --lyo-callout-bg: var(--lyo-tint-blue);
-  --lyo-callout-ring: color-mix(
-    in srgb,
-    var(--lyo-semantic-blue-text) 16%,
-    transparent
-  );
+  --lyo-callout-ink: var(--lyo-semantic-blue-text);
 }
 
 .lyo-editor .ProseMirror [data-type="callout"][data-tone="purple"] {
   --lyo-callout-bg: var(--lyo-tint-purple);
-  --lyo-callout-ring: color-mix(
-    in srgb,
-    var(--lyo-semantic-purple-text) 16%,
-    transparent
-  );
+  --lyo-callout-ink: var(--lyo-semantic-purple-text);
 }
 
 .lyo-editor .ProseMirror [data-type="toggle"] {

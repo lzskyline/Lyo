@@ -10,7 +10,7 @@
   --lyo-font-size-body: 15px;
   --lyo-font-size-mobile-body: 16px;
   --lyo-line-height-body: 1.7;
-  --lyo-paragraph-gap: 6px;
+  --lyo-paragraph-gap: 10px;
   --lyo-heading-1: 26px;
   --lyo-heading-2: 22px;
   --lyo-heading-3: 18px;
@@ -19,7 +19,7 @@
   --lyo-font-macos: PingFang SC, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif;
   --lyo-font-windows: Microsoft YaHei UI, Segoe UI, Roboto, sans-serif;
   --lyo-font-android: Noto Sans CJK, Roboto, sans-serif;
-  --lyo-font-code: JetBrains Mono, SF Mono, Consolas, monospace;
+  --lyo-font-code: JetBrains Mono, SFMono-Regular, Menlo, Consolas, monospace;
   --lyo-semantic-default-text: #1F2329;
   --lyo-semantic-default-bg: #FFFFFF;
   --lyo-semantic-gray-text: #646A73;
@@ -86,6 +86,7 @@
   --lyo-shadow-md: 0 6px 16px #1F232914, 0 1px 3px #1F23290F, 0 0 0 1px #1F232914;
   --lyo-shadow-lg: 0 18px 48px #1F23291F, 0 4px 12px #1F232914, 0 0 0 1px #1F232914;
   --lyo-shadow-drawer: -12px 0 32px #1F232914, -1px 0 0 #1F232914;
+  --lyo-radius-2: 2px;
   --lyo-radius-xs: 4px;
   --lyo-radius-sm: 6px;
   --lyo-radius-md: 8px;
@@ -102,7 +103,10 @@
   --lyo-space-10: 40px;
   --lyo-space-12: 48px;
   --lyo-space-16: 64px;
+  --lyo-space-px: 1px;
   --lyo-space-half: 2px;
+  --lyo-space-paragraph-nested: 6px;
+  --lyo-space-task-gap: 10px;
   --lyo-type-11: 11px;
   --lyo-type-12: 12px;
   --lyo-type-13: 13px;
@@ -187,6 +191,9 @@
   --lyo-size-icon-btn: 28px;
   --lyo-size-toolbar: 36px;
   --lyo-size-gutter: 48px;
+  --lyo-size-task-checkbox: 16px;
+  --lyo-size-task-check-width: 5px;
+  --lyo-size-task-check-height: 9px;
   --lyo-size-list-indent: 20px;
   --lyo-size-doc-pad-inline: 56px;
   --lyo-size-dialog-md: 560px;

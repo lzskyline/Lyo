@@ -31,6 +31,121 @@ const homeSource = read("packages/ui/src/HomeView.tsx");
 const editorCss = read("packages/editor/src/editor.css");
 const iconsSource = read("packages/design-tokens/src/icons.ts");
 
+describe("F-035 visual polish", () => {
+  it("AC-035-01 renders four distinct table insertion icons with the shared stroke style", () => {
+    const directions = [
+      "row-above",
+      "row-below",
+      "col-left",
+      "col-right",
+    ] as const;
+    expect(new Set(directions.map((name) => iconPaths[name])).size).toBe(4);
+    for (const name of directions) {
+      const svg = iconMarkup(name);
+      expect(svg).toContain('viewBox="0 0 16 16"');
+      expect(svg).toContain('stroke-width="1.5"');
+      expect(svg).toContain('stroke-linecap="round"');
+      expect(svg).toContain('stroke-linejoin="round"');
+    }
+  });
+
+  it("AC-035-02 transitions only the active color and shadow properties with fast motion tokens", () => {
+    const rules = new Map(
+      [...css.matchAll(/^([^\s\n][^\n]*?) \{([^{}]+)\}/gm)].map(
+        ([, selector, block]) => [selector, block],
+      ),
+    );
+    const motion = "var(--lyo-duration-fast) var(--lyo-ease-standard)";
+    for (const [selector, properties] of [
+      [".lyo-tree-row", ["background-color"]],
+      [".lyo-icon-btn", ["color", "background-color"]],
+      [".lyo-menu-item", ["background-color"]],
+      [".lyo-crumb", ["background-color", "color"]],
+      [".lyo-home-row td", ["background-color"]],
+      ['.lyo-workspace .lyo-tabs [role="tab"]', ["color", "box-shadow"]],
+    ] as const) {
+      const transition = rules
+        .get(selector)
+        ?.match(/transition:\s*([^;]+);/)?.[1];
+      expect(transition?.split(",").map((value) => value.trim())).toEqual(
+        properties.map((property) => `${property} ${motion}`),
+      );
+    }
+    expect(css).not.toMatch(/transition:\s*all\b/);
+  });
+
+  it("AC-035-03 animates the desktop grid tracks and keeps closed floating panels out of layout", () => {
+    expect(css).toMatch(
+      /grid-template-columns: var\(--lyo-shell-left\) minmax\(0, 1fr\) var\(\s*--lyo-shell-right\s*\);/,
+    );
+    expect(css).toMatch(
+      /transition: grid-template-columns var\(--lyo-duration-base\)\s+var\(--lyo-ease-standard\);/,
+    );
+    for (const panel of ["left", "right"]) {
+      expect(css).toContain(`--lyo-shell-${panel}: 0px;`);
+      expect(css).toContain(`.lyo-${panel}[hidden] {`);
+      expect(css).toContain(
+        `.lyo-workspace[data-${panel}="closed"] .lyo-${panel} {\n    display: none;`,
+      );
+    }
+    expect(css).toMatch(/\.lyo-left \{[^}]*overflow: hidden;/);
+    expect(css).toMatch(/\.lyo-right\[hidden\] \{[^}]*overflow: hidden;/);
+  });
+
+  it("AC-035-04 reserves the full block handle offset at narrow widths", () => {
+    expect(css.match(/\.lyo-document-body\s*\{[^}]*\}/g)).toEqual([
+      expect.stringContaining("var(--lyo-size-doc-pad-inline)"),
+    ]);
+    expect(Number.parseFloat(tokens["size-doc-pad-inline"])).toBe(
+      Number.parseFloat(tokens["size-gutter"]) +
+        Number.parseFloat(tokens["space-2"]),
+    );
+  });
+
+  it("AC-035-05 shares highlight and callout styling and tokenizes decoration dimensions", () => {
+    expect(editorCss.match(/box-decoration-break: clone;/g)).toHaveLength(1);
+    expect(editorCss).toContain("border-radius: var(--lyo-radius-2);");
+    expect(editorCss).toContain("padding-block: var(--lyo-space-px);");
+    expect(editorCss.match(/--lyo-callout-ring:/g)).toHaveLength(1);
+    expect(editorCss.match(/--lyo-callout-bg:/g)).toHaveLength(7);
+    expect(editorCss).toMatch(
+      /--lyo-callout-ring: color-mix\(\s*in srgb,\s*var\(--lyo-callout-ink\) 16%,\s*transparent\s*\);/,
+    );
+    expect(editorCss).not.toMatch(
+      /(?:radius|padding[\w-]*|margin[\w-]*|gap):[^;{}]*\dpx/,
+    );
+    expect(editorCss).toContain("column-gap: var(--lyo-space-task-gap);");
+    expect(editorCss).toContain("inline-size: var(--lyo-size-task-checkbox);");
+    expect(editorCss).toContain("block-size: var(--lyo-size-task-checkbox);");
+    expect(editorCss).toContain(
+      "inline-size: var(--lyo-size-task-check-width);",
+    );
+    expect(editorCss).toContain(
+      "block-size: var(--lyo-size-task-check-height);",
+    );
+  });
+
+  it("AC-035-06 gives top-level paragraphs 10px spacing and uses the macOS code font fallbacks", () => {
+    expect(tokens["paragraph-gap"]).toBe("10px");
+    expect(tokens["space-paragraph-nested"]).toBe("6px");
+    expect(editorCss).toMatch(
+      /\.lyo-editor \.ProseMirror p \{[^}]*margin: 0 0 var\(--lyo-space-paragraph-nested\);/,
+    );
+    expect(editorCss).toMatch(
+      /\.lyo-editor \.ProseMirror > p \{[^}]*margin-block-end: var\(--lyo-paragraph-gap\);/,
+    );
+    expect(tokens["font-code"]).toBe(
+      "JetBrains Mono, SFMono-Regular, Menlo, Consolas, monospace",
+    );
+  });
+
+  it("AC-035-07 applies the global reduced motion override to the workspace and its controls", () => {
+    expect(css).toMatch(
+      /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\*,\s*\*::before,\s*\*::after\s*\{[^}]*transition-duration: 0ms !important;/,
+    );
+  });
+});
+
 describe("F-025 editor visuals", () => {
   it("AC-025-02 overrides the workspace input selector and draws a filled toggle disclosure", () => {
     const summaryRule = editorCss.match(

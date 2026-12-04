@@ -863,6 +863,34 @@
         "date": "2026-12-04"
       },
       "notes": "用户 2026-12-04 反馈：缺少平滑过渡（滚动与跨行切换左侧图标无过渡移动），列表缩进范围过大，且子列表左侧缺失块选择图标与能力（参考 wolai）。主控完成 wolai REA（解包 app.asar + Service Worker 缓存 CSS）并定稿 spec 034。"
+    },
+    {
+      "id": "F-035",
+      "title": "视觉打磨批次（图标去重、交互过渡、侧栏动画、窄屏手柄、样式收敛、代码字体）",
+      "phase": "P3",
+      "spec": "docs/specs/035-visual-polish-batch.md",
+      "status": "done",
+      "depends_on": ["F-034", "F-016"],
+      "acceptance": [
+        "AC-035-01",
+        "AC-035-02",
+        "AC-035-03",
+        "AC-035-04",
+        "AC-035-05",
+        "AC-035-06",
+        "AC-035-07"
+      ],
+      "evidence": {
+        "executor": "codex/icodeproxy/gpt-6.2-sol",
+        "commands": [
+          "just check",
+          "just verify",
+          "node scripts/harness/check-specs.mjs --verify-ac F-035"
+        ],
+        "summary": "重画 row-above/row-below/col-left/col-right 四个表格插入图标（原两两路径相同），以加号方位区分；侧栏树行、图标按钮、菜单项、面包屑、首页行、Tab 六类交互补 --lyo-duration-fast/--lyo-ease-standard 过渡（WebKit 实测 120ms，reduced-motion 0ms）；侧栏与右栏折叠由 display:none 改为 grid-template-columns 宽度过渡（180ms），桌面端用 [hidden]+visibility 保持轨道收拢期间可见，窄屏浮层行为不变；窄屏采用方案 A 保留 56px 正文侧边距，899/720/390px 视口手柄均可命中且无横向溢出；合并 data-bg-color 的 8 份重复与 callout 8 个 tone 重复，圆角/内边距/间距改用新增 token（radius.2、space.px、space.paragraph-nested、space.task-gap、size.task-checkbox、size.task-check-width/height），深浅色计算样式逐项一致；段落间距顶层 6px→10px、嵌套保持 6px，侧栏区块标题字重 500→600；fonts.code 加入 SFMono-Regular 与 Menlo 修复 macOS 回落 Courier（B-10 关闭）。H1–H4 字号、正文行高比、页面标题字号按 wolai REA 结论保持不变。",
+        "date": "2026-12-04"
+      },
+      "notes": "主控 2026-12-04 全量视觉审查定位 7 项：图标重复（row-above/row-below、col-left/col-right 路径相同）、交互态缺过渡、侧栏折叠瞬移、窄屏手柄溢出、样式重复与硬编码、排版层级、代码字体回落。排版一项经 wolai REA 修正：H4 与正文字号接近属行业通行做法（wolai H5 与正文同字号，仅靠字重区分），故不改字号体系，只调段落间距与侧栏标题层级。"
     }
   ],
   "backlog": [
@@ -884,7 +912,10 @@
     {
       "id": "B-10",
       "title": "代码字体栈回落：JetBrains Mono 未随应用打包，WebKit 不能按名称访问 SF Mono，未安装时回落到 monospace（Courier）；考虑加入 ui-monospace 或打包字体",
-      "area": "packages/design-tokens/tokens.json (font.code)"
+      "area": "packages/design-tokens/tokens.json (font.code)",
+      "status": "resolved",
+      "resolved_by": "F-035",
+      "resolution": "fonts.code 改为 JetBrains Mono, SFMono-Regular, Menlo, Consolas, monospace；wolai REA 确认 SFMono-Regular（PostScript 名）可被 WebKit 命中，Menlo 为 macOS 预装字体族，无需打包字体。"
     }
   ]
 }
