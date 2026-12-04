@@ -2,7 +2,7 @@
 
 - **Feature**: `F-031`
 - **阶段**: P3（Opus 5.5 主控诊断与设计 / GPT-6.2 Sol 实施）
-- **状态**: 进行中
+- **状态**: 已完成
 - **依赖**: F-028（与 F-030 并行；两者都修改 `editor.css` 与 `codeBlockView.ts` 时，以后合并者负责解决冲突）
 
 ## 1. 背景与根因（主控已复现）
@@ -140,3 +140,13 @@
 - **AC-031-05**：`just check`、`just verify` 和 `node scripts/harness/check-specs.mjs --verify-ac F-031` 全部通过。
 
 ## 6. 实施记录（实施者填写）
+
+**AC-031-01**　Playwright WebKit 以 DPR 2 对比光标显示与隐藏截图。Enter 新末行、中间空行、块首空行的光标分别覆盖视口 y=158–173、136–151、114–129 px，高度均为 15 px，与有字代码行的原生光标等高。逐行输入字符取得该行的字形盒，三类空行的中心偏差均为 0 px。隐藏覆盖层后像素差分为零，输入字符后恢复原生绘制。有字行、普通段落、完全空的代码块均使用原生光标。注入 F-030 的 `display: block` 后复测结果一致。证据见 `/tmp/lyo-f031-evidence/caret-final.log` 及配套 PNG。
+
+**AC-031-02**　挂载测试覆盖失焦、只读和非折叠选区切换。WebKit 中滚动 60 px 后光标 y 从 166 移至 106，回到原位并开启换行后移至 232，缩窄窗口后移至 364。各步覆盖层位置与 `coordsAtPos(head, 1)` 一致。字体加载事件触发重测，减少动态效果时保持常亮，普通模式改变选区时从亮态开始闪烁。宽度 1 px、周期 1 s 来自设计 token。系统 WKWebView 测试窗在后台，诊断脚本固定 `document.hasFocus()` 为真，并用 AppKit `setMarkedText` / `insertText` 驱动原生组合。组合开始即恢复原生光标，保持 `<code>` 节点身份，上屏 `测试` 后 DOM 与 PM 文本一致，再按 Enter 恢复自绘。原生拼音候选窗的视觉效果待正式包实机复验。证据见 `/tmp/lyo-f031-evidence/interaction-final.log`、`/tmp/lyo-f031-evidence/wk-final.log`。
+
+**AC-031-03**　图片块 y=144.5–216.5 px，上、中、下三行从块内扫到 x 偏移 −5、−20、−40、−55 px，手柄均保持在 y=144.5。x=−70 px 位于手柄列左缘（−56 px）以外，短暂掠过或在宽限期内返回时依然保持，停留实测 201 ms 后回到选区首行 y=42.23。块间中线两侧共验证 10 个点，例如第一张图下方 y=218 归第一张、y=221 归第二张。菜单打开后，跨至下一块并等待 230 ms，手柄仍在原块。证据见 `/tmp/lyo-f031-evidence/interaction-final.log` 和 `/tmp/lyo-f031-evidence/hover-initial.log`。
+
+**AC-031-04**　Vitest 新增三项用例，覆盖换行空行判定、节点装饰与覆盖层增删、块间中线归属。29 项编辑器定向测试通过，包含键位矩阵、F-024 容器键位和 F-028 跨块选区与剪贴板回归。证据见 `/tmp/lyo-f031-evidence/editor-regressions.log`。
+
+**AC-031-05**　`just check` 和 `node scripts/harness/check-specs.mjs --verify-ac F-031` 在实施 worktree 通过。由于 `doctor` 只检查目录形式的 `.git/hooks`，用相同源码和实际共享 hooks 在临时目录以 `VITEST_MAX_FORKS=1 NEXTEST_TEST_THREADS=1 just verify` 复跑，以减少 B-8 已知的负载抖动。237 项 Vitest、80 项 Rust 测试、5 项同步 fuzz、10 项 harness 检查和 Vite 构建均通过。证据见 `/tmp/lyo-f031-evidence/check.log`、`/tmp/lyo-f031-evidence/spec-check.log`、`/tmp/lyo-f031-evidence/verify-final.log`。

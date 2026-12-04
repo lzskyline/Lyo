@@ -37,11 +37,7 @@ import {
   EditorView,
   type NodeView,
 } from "prosemirror-view";
-import type {
-  KeyboardEvent as ReactKeyboardEvent,
-  ReactNode,
-  PointerEvent as ReactPointerEvent,
-} from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import {
   useCallback,
   useEffect,
@@ -57,7 +53,14 @@ import {
   moveBlockTransaction,
   setBlockSemanticColorTransaction,
 } from "./blockActions";
-import { blockHandlePosition, posAtCoords } from "./blockHandle";
+import {
+  blockHandleLeaveDelay,
+  blockHandleLeft,
+  blockHandlePosition,
+  blockIndexAtY,
+  hoveredBlockHandlePosition,
+  posAtCoords,
+} from "./blockHandle";
 import { createCalloutView, protectCompositionContainers } from "./calloutView";
 import { normalizeClipboardPayload } from "./clipboardNormalizer";
 import {
@@ -72,6 +75,11 @@ import {
   copyButton,
   disableTextCorrection,
 } from "./codeBlockView";
+import {
+  codeCaretDecorations,
+  hasCodeCaret,
+  watchCodeCaretPosition,
+} from "./codeCaret";
 import { semanticColorLabels, semanticColors } from "./colors";
 import {
   type AttachmentActions,
@@ -1000,6 +1008,7 @@ export function LyoEditor({
   const [selectionActive, setSelectionActive] = useState(false);
   const [tableActive, setTableActive] = useState(false);
   const [composing, setComposing] = useState(false);
+  const codeCaretRef = useRef<HTMLSpanElement>(null);
   const [linkEditor, setLinkEditor] = useState<string | null>(null);
   const [colorPopover, setColorPopover] = useState<
     "text" | "background" | "cell" | null
@@ -1043,6 +1052,7 @@ export function LyoEditor({
     setMenuIndex(null);
     setSubmenu(null);
     setHoverHandle(null);
+    setComposing(false);
     setSelecting(false);
     setTableScrolled(false);
     hoveredBlock.current = null;
@@ -1207,9 +1217,13 @@ export function LyoEditor({
         pendingFileInsertions.delete(anchor);
       }
     }
+    let caretView: EditorView | null = null;
+    let caretComposing = false;
     const view = new EditorView(host, {
       state,
       editable: () => !callbacks.current.readOnly,
+      decorations: (state) =>
+        codeCaretDecorations(caretView, state, caretComposing),
       handleKeyDown(view, event) {
         if (
           event.isComposing ||
@@ -1623,20 +1637,36 @@ export function LyoEditor({
         }
       },
     });
+    caretView = view;
     viewRef.current = view;
     if (!(initialSnapshot instanceof Uint8Array))
       callbacks.current.onOutlineChange?.(outlineOf(view.state.doc));
     setTableActive(isInTable(view.state));
+    const refreshCodeCaret = () => {
+      const active = hasCodeCaret(view, caretComposing);
+      const decorated = Boolean(view.dom.querySelector("[data-caret-overlay]"));
+      if (active === decorated) return;
+      view.updateState(view.state);
+      redraw((version) => version + 1);
+    };
+    let compositionEnd: ReturnType<typeof setTimeout>;
     const onCompositionStart = () => {
+      clearTimeout(compositionEnd);
+      caretComposing = true;
+      // Restore native painting before ProseMirror starts tracking the marked text.
+      refreshCodeCaret();
+      if (codeCaretRef.current)
+        codeCaretRef.current.style.visibility = "hidden";
       setComposing(true);
       queue.compositionStart();
     };
-    let compositionEnd: ReturnType<typeof setTimeout>;
     const onCompositionEnd = () => {
       // Allow ProseMirror to read the composed text and run the input rule first.
       compositionEnd = setTimeout(() => {
         if (!view.composing) {
           queue.compositionEnd();
+          caretComposing = false;
+          refreshCodeCaret();
           setComposing(false);
         }
       }, 0);
@@ -1656,16 +1686,24 @@ export function LyoEditor({
     host.addEventListener("mousedown", startSelection);
     window.addEventListener("mouseup", endSelection);
     window.addEventListener("blur", endSelection);
-    host.addEventListener("compositionstart", onCompositionStart);
+    host.addEventListener("compositionstart", onCompositionStart, true);
     host.addEventListener("compositionend", onCompositionEnd);
+    view.dom.addEventListener("focus", refreshCodeCaret);
+    view.dom.addEventListener("blur", refreshCodeCaret);
+    window.addEventListener("focus", refreshCodeCaret);
+    window.addEventListener("blur", refreshCodeCaret);
     return () => {
       clearTimeout(compositionEnd);
       clearTimeout(colorTimer.current);
       host.removeEventListener("mousedown", startSelection);
       window.removeEventListener("mouseup", endSelection);
       window.removeEventListener("blur", endSelection);
-      host.removeEventListener("compositionstart", onCompositionStart);
+      host.removeEventListener("compositionstart", onCompositionStart, true);
       host.removeEventListener("compositionend", onCompositionEnd);
+      view.dom.removeEventListener("focus", refreshCodeCaret);
+      view.dom.removeEventListener("blur", refreshCodeCaret);
+      window.removeEventListener("focus", refreshCodeCaret);
+      window.removeEventListener("blur", refreshCodeCaret);
       loroSyncPluginKey.getState(view.state)?.docSubscription?.();
       view.destroy();
       viewRef.current = null;
@@ -1679,7 +1717,10 @@ export function LyoEditor({
   }, [docId, initialSnapshot, remoteUpdate]);
 
   useEffect(() => {
-    viewRef.current?.setProps({ editable: () => !readOnly });
+    const view = viewRef.current;
+    view?.setProps({ editable: () => !readOnly });
+    if (!readOnly && hasCodeCaret(view, false))
+      redraw((version) => version + 1);
     hostRef.current
       ?.querySelectorAll<HTMLInputElement>(".lyo-toggle__summary")
       .forEach((summary) => {
@@ -1760,6 +1801,17 @@ export function LyoEditor({
   };
 
   const currentView = viewRef.current;
+  const caretHead =
+    !readOnly && hasCodeCaret(currentView, composing)
+      ? currentView?.state.selection.head
+      : undefined;
+  const caretDoc = currentView?.state.doc;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Document updates can move the caret without changing its selection position.
+  useLayoutEffect(() => {
+    const caret = codeCaretRef.current;
+    if (caret && currentView && caretHead !== undefined)
+      return watchCodeCaretPosition(currentView, caret, caretHead);
+  }, [currentView, caretHead, caretDoc, widthMode]);
   const shouldShowPill = Boolean(
     currentView &&
       selectionActive &&
@@ -2282,40 +2334,97 @@ export function LyoEditor({
     return { view, selection };
   };
 
-  const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Follow the current editor session when its view is replaced.
+  useEffect(() => {
     const view = viewRef.current;
-    if (!view || readOnly || composing || trigger || menu) return;
-    const target = event.target as HTMLElement | null;
-    const block = target?.closest<HTMLElement>(".ProseMirror > *");
-    if (!block || !view.dom.contains(block)) return;
-    try {
-      const pos = view.posAtDOM(block, 0);
-      for (
-        let index = 0, offset = 0;
-        index < view.state.doc.childCount;
-        index++
+    const editor = hostRef.current;
+    const shell = editor?.parentElement;
+    if (!view || !editor || !shell || readOnly || composing || trigger || menu)
+      return;
+    const document = editor.ownerDocument;
+    let blockDoc: ProseMirrorNode | undefined;
+    let blockOffsets: number[] = [];
+    let leaveTimer: ReturnType<typeof setTimeout> | undefined;
+    const leave = () => {
+      if (hoveredBlock.current === null || leaveTimer !== undefined) return;
+      leaveTimer = setTimeout(() => {
+        leaveTimer = undefined;
+        hoveredBlock.current = null;
+        setHoverHandle(null);
+      }, blockHandleLeaveDelay);
+    };
+    const move = (event: PointerEvent) => {
+      if (event.pointerType === "touch") return;
+      const { clientX, clientY } = event;
+      const editorRect = editor.getBoundingClientRect();
+      const shellRect = shell.getBoundingClientRect();
+      const boundary = visibleBoundary(editor);
+      if (
+        clientX < Math.max(blockHandleLeft(editorRect), boundary.left) ||
+        clientX > Math.min(editorRect.right, boundary.right) ||
+        clientY < Math.max(shellRect.top, boundary.top) ||
+        clientY >= Math.min(shellRect.bottom, boundary.bottom)
       ) {
-        if (view.nodeDOM(offset) === block) {
-          hoveredBlock.current = index;
-          break;
-        }
-        offset += view.state.doc.child(index).nodeSize;
+        leave();
+        return;
       }
-      setHoverHandle(blockHandlePosition(view, pos));
-    } catch {
-      setHoverHandle(null);
-    }
-  };
+      clearTimeout(leaveTimer);
+      leaveTimer = undefined;
+
+      const { doc } = view.state;
+      if (doc !== blockDoc) {
+        blockDoc = doc;
+        blockOffsets = [];
+        doc.forEach((_node, offset) => {
+          blockOffsets.push(offset);
+        });
+      }
+      const blockAt = (index: number) => view.nodeDOM(blockOffsets[index]);
+      const index = blockIndexAtY(
+        blockOffsets.length,
+        (index) => {
+          const block = blockAt(index);
+          return block instanceof Element
+            ? block.getBoundingClientRect()
+            : editorRect;
+        },
+        clientY,
+      );
+      if (index === null) return;
+      const block = blockAt(index);
+      if (!(block instanceof Element)) return;
+      const hit = hoveredBlockHandlePosition(view, blockOffsets[index], block);
+      hoveredBlock.current = index;
+      setHoverHandle((previous) =>
+        previous?.pos === hit.pos &&
+        previous.top === hit.top &&
+        previous.left === hit.left &&
+        previous.height === hit.height
+          ? previous
+          : hit,
+      );
+    };
+    document.addEventListener("pointermove", move, true);
+    document.documentElement.addEventListener("pointerleave", leave);
+    document.defaultView?.addEventListener("blur", leave);
+    return () => {
+      clearTimeout(leaveTimer);
+      document.removeEventListener("pointermove", move, true);
+      document.documentElement.removeEventListener("pointerleave", leave);
+      document.defaultView?.removeEventListener("blur", leave);
+    };
+  }, [docId, initialSnapshot, readOnly, composing, trigger, menu]);
+
   return (
-    <div
-      className="lyo-editor__shell"
-      onPointerLeave={() => {
-        if (!menu) {
-          setHoverHandle(null);
-          hoveredBlock.current = null;
-        }
-      }}
-    >
+    <div className="lyo-editor__shell">
+      {caretHead !== undefined && (
+        <span
+          key={caretHead}
+          aria-hidden="true"
+          className="lyo-editor__code-caret"
+          ref={codeCaretRef}
+        />
+      )}
       {shouldShowPill && pillView && (
         <div
           className="lyo-editor__toolbar lyo-pill"
@@ -2796,7 +2905,6 @@ export function LyoEditor({
         data-doc-id={docId}
         data-read-only={readOnly ? "true" : "false"}
         ref={hostRef}
-        onPointerMove={handlePointerMove}
         data-diagram-slot={renderDiagramSlot ? "custom" : "default"}
       />
       {!readOnly && (

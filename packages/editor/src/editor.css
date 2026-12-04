@@ -1036,6 +1036,32 @@
   min-width: max-content;
 }
 
+.lyo-editor .ProseMirror .lyo-code[data-caret-overlay] > pre {
+  caret-color: transparent;
+}
+
+.lyo-editor__code-caret {
+  position: absolute;
+  z-index: var(--lyo-z-gutter);
+  visibility: hidden;
+  pointer-events: none;
+  inline-size: var(--lyo-caret-width);
+  background: var(--lyo-fg-primary);
+  animation: lyo-code-caret-blink var(--lyo-caret-blink) step-end infinite;
+}
+
+@keyframes lyo-code-caret-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lyo-editor__code-caret {
+    animation: none;
+  }
+}
+
 .lyo-diagram-block {
   position: relative;
   margin-block: var(--lyo-space-3);

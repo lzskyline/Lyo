@@ -762,7 +762,7 @@
       "title": "代码块空行光标偏高与块手柄悬停跳位（Phase E）",
       "phase": "P3",
       "spec": "docs/specs/031-code-caret-and-block-handle-hover.md",
-      "status": "in_progress",
+      "status": "done",
       "depends_on": [
         "F-028"
       ],
@@ -773,6 +773,16 @@
         "AC-031-04",
         "AC-031-05"
       ],
+      "evidence": {
+        "executor": "codex/icodeproxy/gpt-6.2-sol",
+        "commands": [
+          "just check",
+          "just verify",
+          "node scripts/harness/check-specs.mjs --verify-ac F-031"
+        ],
+        "summary": "代码空行隐藏原生光标、编辑区外覆盖层按 coordsAtPos 自绘，WebKit 实测高 15px、中心偏差 0（inline 与 F-030 块级 code 均验证）；组合输入切回原生光标。块手柄命中区含手柄列，按 clientY 中线分配块，离开 200ms 后才回退，菜单打开时冻结。主控合并 F-030 后复跑 just verify 通过（241 Vitest）。",
+        "date": "2026-12-04"
+      },
       "notes": "用户反馈代码块换行后光标偏高、与文字不居中；鼠标移到手柄与块之间时手柄跳到选区块。主控实测：WebKit 在 pre 换行空行绘制光标时上移半个行距；手柄列不在 shell 内，触发 pointerleave 后回退到选区块（2026-12-04）"
     }
   ],
