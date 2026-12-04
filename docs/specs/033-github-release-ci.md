@@ -2,7 +2,7 @@
 
 - **Feature**: `F-033`
 - **阶段**: P3（Opus 5.5 主控设计 / GPT-6.2 Sol 实施）
-- **状态**: 进行中
+- **状态**: 已完成
 - **依赖**: 无（与 F-032 并行，文件不重叠）
 
 ## 1. 背景
@@ -119,3 +119,25 @@ README 新增「下载与发布」一节，说明以下内容：
   - 云端首次实际运行由主控在推送后核验，结果记录到第 6 节。
 
 ## 6. 实施记录（实施者填写）
+
+GPT-6.2 Sol 已实施全部改动。它在最后一次全量复跑时因 iCodeProxy 余额不足中断，之后由主控 Opus 5.5 审查 diff 并亲自复跑门禁验收。
+
+- **AC-033-01**：`.github/workflows/release.yml` 包含四个 job：verify → build-mac / build-server-linux → publish。
+  - 默认权限为 `contents: read`，只有 publish 拥有 `contents: write`。
+  - 按 `release-${{ github.ref }}` 分组，新运行取消同 ref 的旧运行。
+  - `actionlint -shellcheck shellcheck` 零告警，结果见 `/tmp/lyo-f033-actionlint.log`。
+- **AC-033-02**：`release-mac.mjs` 从 `apps/lyo-app/src-tauri/tauri.conf.json` 读取版本号，并校验为 X.Y.Z 格式。
+  - `just release mac` 成功，日志见 `/tmp/lyo-f033-release-mac.log`。
+  - `Info.plist` 的 `CFBundleShortVersionString` 与 `updates-latest.json` 的版本都是 0.1.0。
+  - `codesign --verify --deep` 通过。
+- **AC-033-03**：`doctor.mjs` 只在 `CI=true` 时跳过 git hooks 检查，工具检查与 AGENTS 软链检查保持不变，由 `tests/release-ci.test.ts` 覆盖。
+  - 主控用 `CI=true VITEST_MAX_FORKS=2 NEXTEST_TEST_THREADS=2 LYO_VITEST_TEST_TIMEOUT_MS=30000` 运行 doctor 与 `just verify`，全部通过：Vitest 8 个文件、Rust 80 项、fuzz 5 项及 Vite 构建，日志见 `/tmp/lyo-f033-main-verify.log`。
+  - CI 降低并发的原因是缓解 B-8 计时抖动，没有跳过任何测试。
+- **AC-033-04**：用 mock gh 模拟 publish 的 6 个场景，全部通过：正式 tag、版本号不一致时失败、首次 main、滚动替换、孤儿 tag、已被取代的 main 提交跳过发布。
+  - 产物名为 `Lyo-<ver>-mac-arm64.zip`、`lyo-sync-server-<ver>-mac-arm64.tar.gz`、`lyo-sync-server-<ver>-linux-x86_64.tar.gz`，另有 `SHA256SUMS.txt`。
+  - 日志见 `/tmp/lyo-f033-publish.log`。
+- **AC-033-05**：README 新增「下载与发布」一节；`just check` 与 `--verify-ac F-033` 通过。
+  - 云端首次运行需推送后核验。风险点：
+    - `macos-latest` 上 brew 安装的工具版本；
+    - CI 环境下的 B-8 计时抖动；
+    - GitHub 仓库需允许 Actions 拥有写权限。

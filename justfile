@@ -35,7 +35,7 @@ check:
 check-harness:
     @node scripts/harness/check-harness.mjs
 test:
-    @node node_modules/vitest/vitest.mjs run
+    @node node_modules/vitest/vitest.mjs run --testTimeout "${LYO_VITEST_TEST_TIMEOUT_MS:-5000}"
     @cargo nextest run --workspace -E 'not binary(=f012_fuzz)'
     @just fuzz-sync 64
 fuzz-sync N="64":
