@@ -790,7 +790,7 @@
       "title": "代码块统一自绘光标（Phase E）",
       "phase": "P3",
       "spec": "docs/specs/032-code-block-unified-caret.md",
-      "status": "in_progress",
+      "status": "done",
       "depends_on": ["F-031"],
       "acceptance": [
         "AC-032-01",
@@ -799,6 +799,16 @@
         "AC-032-04",
         "AC-032-05"
       ],
+      "evidence": {
+        "executor": "codex/icodeproxy/gpt-6.2-sol",
+        "commands": [
+          "just verify",
+          "node scripts/harness/check-specs.mjs --verify-ac F-032",
+          "系统 WKWebView 快照差分测量（/tmp/lyo-caret）"
+        ],
+        "summary": "代码块内任意折叠光标统一由覆盖层自绘：宽 2px（motion.caret.width）、fg-primary、高度取 coordsAtPos 字形盒，系统 WKWebView 七场景实测 2×15 CSS px、中心偏差 +0.16px；移动/输入后实心 500ms 再闪烁，减少动态效果常亮；仅覆盖层定位成功才隐藏原生光标，失焦/只读/选区/IME 回退原生。主控复跑 just verify 通过（247 Vitest + 80 Rust + 5 fuzz）。",
+        "date": "2026-12-04"
+      },
       "notes": "用户反馈 F-031 后代码块光标仍难看。主控测量截图：系统 WKWebView（macOS 27）在代码有字行的原生光标同样整行高约 21px、上移约 4.75px，且取语法 token 颜色；F-031 只覆盖空行，且用 Playwright WebKit 测量未复现（2026-12-04）"
     },
     {

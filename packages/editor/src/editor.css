@@ -1036,7 +1036,11 @@
   min-width: max-content;
 }
 
-.lyo-editor .ProseMirror .lyo-code[data-caret-overlay] > pre {
+.lyo-editor__shell:has(> .lyo-editor__code-caret[data-positioned])
+  > .lyo-editor
+  .ProseMirror
+  .lyo-code[data-caret-overlay]
+  > pre {
   caret-color: transparent;
 }
 
@@ -1047,12 +1051,17 @@
   pointer-events: none;
   inline-size: var(--lyo-caret-width);
   background: var(--lyo-fg-primary);
-  animation: lyo-code-caret-blink var(--lyo-caret-blink) step-end infinite;
+  animation: lyo-code-caret-blink var(--lyo-caret-blink) step-end
+    var(--lyo-caret-delay) infinite;
 }
 
 @keyframes lyo-code-caret-blink {
-  50% {
+  from {
     opacity: 0;
+  }
+
+  50% {
+    opacity: 1;
   }
 }
 

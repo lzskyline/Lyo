@@ -2,6 +2,11 @@
 
 > 仅滚动保留最近 20 条，更早记录留在 git 历史。
 
+- **2026-12-04** | 主控：Claude Opus 5.5 | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-032
+  - 代码块光标仍丑：系统 WKWebView 在 pre 内所有行都按整行高绘制原生光标、上移且取 token 颜色；F-031 只覆盖空行，且 Playwright WebKit 未复现。
+  - 改为代码块内任意折叠光标统一自绘：2px、fg-primary、字形盒高度居中，移动后实心 500ms 再闪烁，减少动态效果常亮；覆盖层定位失败时回退原生光标。
+  - 主控复跑 just verify 通过（247 Vitest）；正式包原生输入法候选窗外观待实机复验。
+
 - **2026-12-04** | 主控：Claude Opus 5.5 | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-033
   - 新增 GitHub Actions 云端发布：main 推送更新滚动预发布 main-latest，v* tag 发正式版；产物为 mac arm64 app、mac/linux 同步服务端与 SHA256SUMS。
   - 版本号单一来源 tauri.conf.json；doctor 在 CI 下跳过本地 hooks；README 增加下载与 Gatekeeper 放行说明。
@@ -92,9 +97,3 @@
   - 高风险路径 diff 审查拦截并经二轮返工加固 5 项缺陷：清理遗留临时二进制、强制 `sync_cursors` 数字单调递增、补齐 Koofr `checkpoints/` 与属主 `cursors.json` 原子发布、透传可配置 `BulkDeletePolicy`、加固 `unknown_block` 经 schema-1 存储重导出往返断言与多端并发 `rowspan`/`colspan` 表格规范化及随机调度 Fuzz。
   - 主控复跑门禁：`just verify`（90 Vitest + 58 Rust 含 64 组多端 Fuzz + 10/10 harness + Vite build）、`cargo deny check`、`check-specs --verify-ac F-012` 全绿；已更新 `ADR-0005`/`ADR-0006`。
   - 下一步：编写 Spec 013 并推进 P3 收官特性 `F-013`（restic/rclone 镜像与心跳告警、`just verify-recovery` 灾难恢复演练、客户端同步设置与备份健康 UI）。
-
-- **2026-12-02** | 主控：Gemini 4 Neon | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-011
-  - 完成 `lyo-sync-proto` 与纯 CLI 同步服务端 `lyo-sync-server`（无 Web 后台）及 `deploy/` Docker Compose + Caddy 部署清单：实现 `account register`、`device add/list/revoke`、`serve`、`backup-mirror`（复用 `lyo-core` 无损重建工作区与 Markdown 镜像）与 `health`；SQLite WAL + 不可变 `updates` 触发器 + `batch_id` 幂等单调 `seq` + `min_client_version` 写闸门（HTTP `426` / WS `read_only`）；全量 HTTP/WebSocket 同步与 CAS 原子落盘。
-  - 高风险安全审查拦截并返工修复 5 项隐患：配对码/Token 升级为 `OsRng` 256-bit 真随机熵、封堵 `blob_refs` 路径穿越探测、补齐 WS 在线实时吊销断开、`put_blob` `spawn_blocking`+`sync_all`、`backup-mirror` 临时内存库重建，并补全真实 TCP 双设备 WebSocket 集成测试。
-  - 主控复跑门禁：`just verify`（90 Vitest + 49 Rust + 10/10 harness）、`cargo deny check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo build -p lyo-sync-server`、`check-specs --verify-ac F-011` 全绿；已更新 `ADR-0005` 登记依赖。
-  - 下一步：编写 Spec 012 并以 `xhigh` 委派 `F-012`（双通道同步引擎 VPS + Koofr `.lseg` 追加日志、Schema 闸门、大批量删除保护与 `lyo-sim` 多端 Proptest Fuzzing）。

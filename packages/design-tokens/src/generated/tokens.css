@@ -139,8 +139,9 @@
   --lyo-duration-fast: 120ms;
   --lyo-duration-base: 180ms;
   --lyo-duration-slow: 240ms;
-  --lyo-caret-width: 1px;
+  --lyo-caret-width: 2px;
   --lyo-caret-blink: 1s;
+  --lyo-caret-delay: 500ms;
   --lyo-ease-standard: cubic-bezier(0.2, 0, 0, 1);
   --lyo-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --lyo-ease-in: cubic-bezier(0.4, 0, 1, 1);

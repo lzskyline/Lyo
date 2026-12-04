@@ -30,7 +30,10 @@ import {
   setBlockSemanticColorTransaction,
 } from "../packages/editor/src/blockActions";
 import { blockIndexAtY } from "../packages/editor/src/blockHandle";
-import { codeEmptyLineCaret } from "../packages/editor/src/codeCaret";
+import {
+  codeCaretEligible,
+  codeCaretSide,
+} from "../packages/editor/src/codeCaret";
 import {
   clamp,
   computePosition,
@@ -1164,37 +1167,51 @@ async function hydrate() {
 }
 
 describe("F-031 code caret and block handle hover", () => {
-  it("AC-031-01 AC-031-04 finds only newline-delimited empty code lines", () => {
+  it("AC-031-01 AC-031-04 AC-032-01 finds collapsed carets on all code lines", () => {
     const { code_block: code, paragraph, doc } = editorSchema.nodes;
     const block = doc.create(null, [
       code.create(null, editorSchema.text("\nx\n\ny\n")),
       code.create(),
       paragraph.create(),
     ]);
-    for (const offset of [0, 3, 6])
+    for (const pos of [1, 2, 3, 4, 5, 6, 7, 9])
       expect(
-        codeEmptyLineCaret(
-          TextSelection.create(block, 1 + offset),
-          true,
-          false,
-        ),
+        codeCaretEligible(TextSelection.create(block, pos), true, false),
       ).toBe(true);
-    for (const pos of [2, 3, 5, 6, 9, 11])
-      expect(
-        codeEmptyLineCaret(TextSelection.create(block, pos), true, false),
-      ).toBe(false);
     expect(
-      codeEmptyLineCaret(TextSelection.create(block, 1, 2), true, false),
+      codeCaretEligible(TextSelection.create(block, 11), true, false),
+    ).toBe(false);
+    expect(codeCaretEligible(NodeSelection.create(block, 0), true, false)).toBe(
+      false,
+    );
+    expect(
+      codeCaretEligible(TextSelection.create(block, 1, 2), true, false),
     ).toBe(false);
     expect(
-      codeEmptyLineCaret(TextSelection.create(block, 1), false, false),
+      codeCaretEligible(TextSelection.create(block, 1), false, false),
     ).toBe(false);
-    expect(codeEmptyLineCaret(TextSelection.create(block, 1), true, true)).toBe(
+    expect(codeCaretEligible(TextSelection.create(block, 1), true, true)).toBe(
       false,
     );
   });
 
-  it("AC-031-02 AC-031-04 decorates the code block without inserting caret DOM into its content", async () => {
+  it("AC-032-01 prefers the following glyph at hard line starts and the preceding glyph elsewhere", () => {
+    const { code_block: code, doc } = editorSchema.nodes;
+    const block = doc.create(null, [
+      code.create(null, editorSchema.text("ab\n\ncd\n")),
+      code.create(),
+    ]);
+    expect(
+      Array.from({ length: 8 }, (_, offset) =>
+        codeCaretSide(block.resolve(1 + offset)),
+      ),
+    ).toEqual([1, -1, -1, 1, 1, -1, -1, 1]);
+    expect(codeCaretSide(block.resolve(10))).toBe(1);
+  });
+
+  // AC-032-02 and AC-032-04 use system WKWebView evidence in spec 032 §6.
+  // AC-032-05 runs through just verify and check-specs.
+  it("AC-031-02 AC-031-04 AC-032-03 decorates the code block without inserting caret DOM into its content", async () => {
     const { code_block: code, doc } = editorSchema.nodes;
     const initialSnapshot = doc
       .create(null, [code.create(null, editorSchema.text("x\n"))])

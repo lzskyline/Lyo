@@ -1603,7 +1603,10 @@ export function LyoEditor({
         view.updateState(next);
         setSelectionActive(!next.selection.empty);
         setTableActive(isInTable(next));
-        if (transaction.docChanged || !next.selection.eq(previous.selection)) {
+        if (
+          next.doc !== previous.doc ||
+          !next.selection.eq(previous.selection)
+        ) {
           if (transaction.docChanged) {
             clearTimeout(submenuTimer.current);
             setMenuIndex(null);
@@ -1806,7 +1809,7 @@ export function LyoEditor({
       ? currentView?.state.selection.head
       : undefined;
   const caretDoc = currentView?.state.doc;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Document updates can move the caret without changing its selection position.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Document updates remeasure and restart the caret even when the selection position is unchanged.
   useLayoutEffect(() => {
     const caret = codeCaretRef.current;
     if (caret && currentView && caretHead !== undefined)
@@ -2419,7 +2422,6 @@ export function LyoEditor({
     <div className="lyo-editor__shell">
       {caretHead !== undefined && (
         <span
-          key={caretHead}
           aria-hidden="true"
           className="lyo-editor__code-caret"
           ref={codeCaretRef}
