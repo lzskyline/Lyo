@@ -656,8 +656,18 @@ fn record_page_opened(state: State<'_, AppState>, doc_id: String) -> CommandResu
 
 #[tauri::command]
 #[specta]
-fn soft_delete_page(state: State<'_, AppState>, doc_id: String) -> CommandResult<()> {
-    state.with_vault(|vault| vault.soft_delete_page(&doc_id, now_ms()))
+fn soft_delete_page(
+    state: State<'_, AppState>,
+    doc_id: String,
+    include_children: bool,
+) -> CommandResult<()> {
+    use lyo_core::storage::TrashPageMode;
+    let mode = if include_children {
+        TrashPageMode::WithChildren
+    } else {
+        TrashPageMode::OnlyThis
+    };
+    state.with_vault(|vault| vault.soft_delete_page_with_mode(&doc_id, now_ms(), mode))
 }
 
 #[tauri::command]

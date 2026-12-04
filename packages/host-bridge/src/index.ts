@@ -144,7 +144,7 @@ export interface LyoHostBridge {
   ): Promise<void>;
   togglePin(docId: string): Promise<boolean>;
   recordPageOpened(docId: string): Promise<void>;
-  softDeletePage(docId: string): Promise<void>;
+  softDeletePage(docId: string, includeChildren: boolean): Promise<void>;
   restorePage(docId: string): Promise<void>;
   purgeExpiredTrash(retentionDays: number): Promise<string[]>;
   getDocumentMeta(docId: string): Promise<DocumentMeta>;
@@ -295,8 +295,8 @@ export class TauriHostBridge implements LyoHostBridge {
   async recordPageOpened(docId: string) {
     await this.bindings.recordPageOpened(docId);
   }
-  async softDeletePage(docId: string) {
-    await this.bindings.softDeletePage(docId);
+  async softDeletePage(docId: string, includeChildren = false) {
+    await this.bindings.softDeletePage(docId, includeChildren);
   }
   async restorePage(docId: string) {
     await this.bindings.restorePage(docId);

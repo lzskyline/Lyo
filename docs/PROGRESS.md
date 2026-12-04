@@ -2,6 +2,10 @@
 
 > 仅滚动保留最近 20 条，更早记录留在 git 历史。
 
+- **2026-12-04** | 主控：Claude Opus 5.5 | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-029
+  - 标题空串即无名页面，侧栏/提及/选择器置灰占位；名为「未命名页面」的真实标题显示实色；导出文件名回落 Untitled。
+  - 回收站支持「连带子页面 / 仅此页面」，同批级联恢复；过期清理先迁出存活后代，修复整棵子树被连带删除的零丢数隐患。
+  - 主控独立审查 storage 事务并合并 worktree 分支，合并后 just verify 全绿；残余风险：跨设备同毫秒批次误关联（仅多恢复）。
 - **2026-12-04** | 主控：Claude Opus 5.5 | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-028
   - 代码块禁正文 mark（粘贴纯文本、旧快照加载时清洗），修复部分代码块无法换行/选中。
   - 跨块选区可删除/替换，整块剪切粘贴保序且不残留空段；块控件文案不可选，跨块高亮只覆盖文字。
@@ -96,9 +100,3 @@
   - 完成 100% 离线图表渲染管线：Mermaid 12.4.0 懒渲染（`htmlLabels:false`、零 `<foreignObject>`、拦截离线外部图片/CSS 资源）与 PlantUML 1.2026.10 隔离沙箱（`plantuml-sandbox.html` + 独立 IIFE 产物，严格 CSP 零 `unsafe-eval`，WasmGC 不可用时自动走本地 JS 回退）；主帧 DOMPurify SVG 二次清洗并接入 3 条 `tauri-specta` `diagram_cache` LRU 缓存命令（零漂移）；`<LyoEditor>` `diagram` 块实现引擎/视图切换、视口 `IntersectionObserver` 懒渲染、250 ms 防抖及出错保留上一次有效 SVG 并标注行号；Vite 构建期强制校验主入口 chunk 零图表依赖渗入（238.94 kB / gzip 74.69 kB）。
   - 主控复跑门禁：`just verify`（89 Vitest + 27 Rust + 10/10 harness）、`pnpm --filter @lyo/app build`、`cargo build -p lyo-app`、`check-specs --verify-ac F-008` 全绿。
   - 下一步：编写 Spec 009 并推进 `F-009`（Rust 唯一实现的 Markdown 导出/导入与 Typst 中文 PDF 导出）。
-
-- **2026-12-02** | 主控：Gemini 4 Neon | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-007
-  - 完成 P1 收官里程碑 `F-007`（macOS Tauri v2 桌面端集成）：26 条 `tauri-specta` 强类型命令 + 2 条二进制原始字节 Loro IPC 通道（零漂移）、`TauriHostBridge`/`InMemoryHostBridge`、三栏知识库工作区、`Cmd+K` 中文检索、实时大纲与反链、历史版本块级 Diff 与前向恢复、回收站、`300ms` 防抖/失焦 flush、静态首屏缓存与 Koofr WebDAV 原子 `.tmp -> MOVE` 快照上传。
-  - 结合实机截图审查并委派修复 7 项编辑器实时交互隐患：实时 Markdown 跨段/偏移/macOS 智能破折号/中文 IME 提交、段首 Backspace 合并与全选删除、多标题 Enter 拆分、`page_mention`/`math_inline` `toDOM` 内容洞、Slash/Mention 选区跟随与关闭、以及 `LoroSyncPlugin` 水合/远端导入零脏写。
-  - 主控复跑门禁：`just verify`（82 Vitest + 26 Rust + 10/10 harness + Vite 237.54 kB / gzip 74.26 kB）、`cargo build -p lyo-app`、`check-specs --verify-ac F-007` 全绿。
-  - 下一步：进入 P2，编写 Spec 008 并委派 `F-008`（100% 离线 Mermaid 与 PlantUML 渲染管线、DOMPurify 清洗与 SQLite SVG 缓存）。

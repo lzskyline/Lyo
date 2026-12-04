@@ -2562,7 +2562,9 @@ export function LyoEditor({
                     viewRef.current && runMention(viewRef.current, page)
                   }
                 >
-                  {page.label}
+                  <span data-untitled={page.untitled || undefined}>
+                    {page.label}
+                  </span>
                 </button>
               ))}
         </div>

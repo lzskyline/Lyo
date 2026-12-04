@@ -379,9 +379,6 @@ body {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.lyo-nav-label [data-untitled="true"] {
-  color: var(--lyo-fg-tertiary);
-}
 .lyo-workspace .lyo-tree-row[data-active="true"],
 .lyo-workspace .lyo-tree-row[data-active="true"]:enabled:hover {
   color: var(--lyo-accent-text);
@@ -1915,4 +1912,9 @@ body {
 .lyo-context-menu button {
   -webkit-user-drag: none;
   user-select: none;
+}
+
+.lyo-workspace [data-untitled="true"],
+.lyo-workspace .lyo-select:has(option[data-untitled="true"]:checked) {
+  color: var(--lyo-fg-tertiary);
 }

@@ -709,7 +709,7 @@
       "title": "无名页面标题与回收站子页面处理（Phase E）",
       "phase": "P3",
       "spec": "docs/specs/029-untitled-title-and-trash-subtree.md",
-      "status": "in_progress",
+      "status": "done",
       "depends_on": [
         "F-027"
       ],
@@ -721,6 +721,12 @@
         "AC-029-05",
         "AC-029-06"
       ],
+      "evidence": {
+        "executor": "codex/icodeproxy/gpt-6.2-sol",
+        "commands": ["just verify", "node scripts/harness/check-specs.mjs --verify-ac F-029"],
+        "summary": "空串即无名（占位灰色，真实同名标题实色）；移入回收站有子页时三选一（连带/仅此页/取消），仅此页时子页保序上移；同批 deleted_at 级联恢复；过期清理先迁出存活后代再删除，消除 tree.delete 连带删子树隐患。合并后 234 Vitest、Rust、fuzz、harness、构建全绿。",
+        "date": "2026-12-04"
+      },
       "notes": "用户反馈「未命名页面」按字符串置灰生硬、删除父页面不询问子页面去向；另发现过期清理 tree.delete 会连带删除存活子页面（2026-12-04）"
     }
   ],
