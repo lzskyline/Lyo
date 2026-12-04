@@ -3077,7 +3077,7 @@ describe("F-026 IME and editor colors", () => {
     },
   );
 
-  it("AC-026-02 repairs a flattened callout including newly committed text", async () => {
+  it("AC-026-02 AC-027-01 repairs a flattened slash-inserted callout and renders only its body", async () => {
     const mounted = mountLyoEditor({ docId: "f026-flattened" });
     await hydrate();
     const view = mounted.view();
@@ -3085,11 +3085,11 @@ describe("F-026 IME and editor colors", () => {
       typeText(view, "/callout");
       press(view, "Enter");
     });
-    const icon = view.dom.querySelector(".lyo-callout__icon");
-    expect(icon?.textContent).toBe("💡");
-    expect(icon?.getAttribute("contenteditable")).toBe("false");
     const callout = view.dom.querySelector("[data-type=callout]");
     if (!callout) throw new Error("callout DOM missing");
+    expect(callout.querySelector(".lyo-callout__icon")).toBeNull();
+    expect(callout.textContent).toBe("");
+    expect(view.state.doc.firstChild?.attrs.icon).toBeNull();
     await act(async () => {
       view.focus();
       composition(view, "start");
@@ -3102,9 +3102,11 @@ describe("F-026 IME and editor colors", () => {
     expect(view.state.doc.firstChild?.type.name).toBe("callout");
     expect(view.state.doc.firstChild?.firstChild?.textContent).toBe("你好");
     expect(view.state.selection.$from.parentOffset).toBe(2);
-    expect(view.dom.querySelector(".lyo-callout__icon")?.textContent).toBe(
-      "💡",
-    );
+    expect(view.dom.querySelector(".lyo-callout__icon")).toBeNull();
+    expect(
+      view.dom.querySelector("[data-type=callout] > .lyo-callout__body")
+        ?.textContent,
+    ).toBe("你好");
   });
 
   it("AC-026-03 AC-026-06 renders a common set of square swatches in each color panel", async () => {
@@ -3298,5 +3300,58 @@ describe("F-026 IME and editor colors", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+// AC-027-03 runs these regressions through just verify and both AC checks.
+describe("F-027 callout presentation", () => {
+  it("AC-027-01 renders legacy callout text and preserves its icon attribute", async () => {
+    const mounted = mountLyoEditor({
+      docId: "f027-legacy-icon",
+      initialSnapshot: {
+        type: "doc",
+        content: [
+          {
+            type: "callout",
+            attrs: { tone: "blue", icon: "📌" },
+            content: paragraphs("旧正文").toJSON().content,
+          },
+        ],
+      },
+    });
+    await hydrate();
+    const view = mounted.view();
+    const callout = view.dom.querySelector("[data-type=callout]");
+    expect(callout?.getAttribute("data-tone")).toBe("blue");
+    expect(callout?.textContent).toBe("旧正文");
+    expect(view.dom.querySelector(".lyo-callout__icon")).toBeNull();
+    expect(view.state.doc.firstChild?.attrs.icon).toBe("📌");
+
+    const html = document.createElement("div");
+    html.append(
+      DOMSerializer.fromSchema(editorSchema).serializeFragment(
+        view.state.doc.content,
+      ),
+    );
+    expect(html.textContent).toBe("旧正文");
+    expect(html.querySelector("[data-icon]")?.getAttribute("data-icon")).toBe(
+      "📌",
+    );
+    const imported = DOMParser.fromSchema(editorSchema).parse(html);
+    expect(imported.firstChild?.attrs).toMatchObject({
+      tone: "blue",
+      icon: "📌",
+    });
+    expect(imported.textContent).toBe("旧正文");
+  });
+
+  it("AC-027-01 AC-027-02 uses symmetric token padding and renders no CSS icon", () => {
+    const css = readFileSync(resolve("packages/editor/src/editor.css"), "utf8");
+    expect(css).toMatch(
+      /\[data-type="callout"\]\s*\{[^}]*padding:\s*var\(--lyo-space-3\) var\(--lyo-space-4\);/,
+    );
+    expect(css).not.toMatch(
+      /\.lyo-callout__icon|\[data-icon\b|callout[^{]*::?(?:before|after)/,
+    );
   });
 });

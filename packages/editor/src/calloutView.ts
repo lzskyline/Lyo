@@ -11,19 +11,13 @@ export function createCalloutView(
   const document = view.dom.ownerDocument;
   const dom = document.createElement("div");
   dom.dataset.type = "callout";
-  const icon = document.createElement("span");
-  icon.className = "lyo-callout__icon";
-  icon.setAttribute("contenteditable", "false");
-  icon.setAttribute("aria-hidden", "true");
   const contentDOM = document.createElement("div");
   contentDOM.className = "lyo-callout__body";
-  dom.append(icon, contentDOM);
+  dom.append(contentDOM);
   const update = (node: ProseMirrorNode) => {
     if (node.type !== initial.type) return false;
     const tone = normalizeSemanticColor(node.attrs.tone);
     if (dom.dataset.tone !== tone) dom.dataset.tone = tone;
-    const glyph = node.attrs.icon ?? "💡";
-    if (icon.textContent !== glyph) icon.textContent = glyph;
     return true;
   };
   update(initial);
@@ -31,8 +25,6 @@ export function createCalloutView(
     dom,
     contentDOM,
     update,
-    ignoreMutation: (mutation) =>
-      mutation.type !== "selection" && icon.contains(mutation.target),
   };
 }
 

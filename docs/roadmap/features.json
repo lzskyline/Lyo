@@ -663,6 +663,22 @@
         "date": "2026-12-04"
       },
       "notes": "用户反馈提示框输入中文样式消失、颜色面板色块不统一、表格单元格背景按钮无提示且弹层遮挡/滚动条；主控复现斜杠菜单 IME 查询关闭（2026-12-04）"
+    },
+    {
+      "id": "F-027",
+      "title": "去掉提示框灯泡图标（Phase E）",
+      "phase": "P3",
+      "spec": "docs/specs/027-callout-remove-icon.md",
+      "status": "done",
+      "depends_on": ["F-026"],
+      "acceptance": ["AC-027-01", "AC-027-02", "AC-027-03"],
+      "evidence": {
+        "executor": "codex/icodeproxy/gpt-6.2-sol",
+        "commands": ["just verify", "node scripts/harness/check-specs.mjs --verify-ac F-027", "node scripts/harness/check-specs.mjs --verify-ac F-026"],
+        "summary": "222 Vitest + 74 Rust + 5 fuzz + 10/10 harness + Vite build 全绿；callout NodeView 不再渲染图标，内边距对称（token），schema icon 属性保留",
+        "date": "2026-12-04"
+      },
+      "notes": "用户反馈灯泡图标可直接去掉；schema icon 属性保留只不渲染（2026-12-04）"
     }
   ],
   "backlog": [
