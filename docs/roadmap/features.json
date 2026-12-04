@@ -942,6 +942,32 @@
         "date": "2026-12-04"
       },
       "notes": "用户 2026-12-04 反馈块手柄与实际行未垂直对齐（偏下约 6.5px）。根因：gutterPosition 用 rect.top 顶对齐，而 coordsAtPos 返回 15px 字形盒（非 25.5px 行盒），手柄按钮 28px 且图标在按钮内居中，导致图标中心比文字中心低 6.5px。需改为在行盒上垂直居中，并区分行矩形与块矩形（原子块/NodeView 保持顶对齐），同时修正 listItemHandlePosition 取整块矩形导致多行段落会落到段中间的问题。"
+    },
+    {
+      "id": "F-038",
+      "title": "列表垂直间距一致性",
+      "phase": "P3",
+      "spec": "docs/specs/038-list-spacing-consistency.md",
+      "status": "done",
+      "depends_on": ["F-036", "F-035"],
+      "acceptance": [
+        "AC-038-01",
+        "AC-038-02",
+        "AC-038-03",
+        "AC-038-04",
+        "AC-038-05"
+      ],
+      "evidence": {
+        "executor": "codex/icodeproxy/gpt-6.2-sol",
+        "commands": [
+          "just check",
+          "just verify",
+          "node scripts/harness/check-specs.mjs --verify-ac F-038"
+        ],
+        "summary": "列表与列表项自身不再贡献外边距（:is(ul,ol){margin:0; margin-block-end:var(--lyo-paragraph-gap)}），组内间距统一由 li + li 与 li > :is(p,ul,ol) + :is(p,ul,ol) 的 margin-block-start:var(--lyo-space-2)（8px）单一来源提供；li 内 p 若为末子或后接 p/ul/ol 则 margin-block-end 归零。嵌套待办列表补上 margin-block:0 与 display:flow-root，修正 F-036 用 ul:not([data-type=task-list]) 排除待办时误把间距一起排除的缺陷；相邻同类型顶层列表用 :has(+ 同类型) 归入同一视觉组（8px）。主控实测五档间距（4/6/8/10/14px）收敛为组内统一 8px、组边界统一 10px。F-036 引导线（1px、--lyo-list-guide-inset、嵌套待办无线、宽标记线距 8.75px）、层级标记、20px 缩进、16×16 待办复选框均未回退。",
+        "date": "2026-12-04"
+      },
+      "notes": "用户 2026-12-04 反馈列表反缩进后与上方项不像同一组、间距不一致。主控实测嵌套列表相邻行间距存在 4/6/8/10/14px 五档：根因一是 F-036 的 margin-block:0 用 ul:not([data-type=task-list]) 把嵌套待办列表排除，使其保留 10px 下边距（同样结构位置比嵌套普通列表多 6px）；根因二是 6 条 margin 规则叠加且待办列表缺少 flow-root 导致折叠行为不一致。要求列表作为视觉组：组内任意相邻行间距等于同一个 G，三种列表类型表现一致，组边界统一为段落间距。"
     }
   ],
   "backlog": [

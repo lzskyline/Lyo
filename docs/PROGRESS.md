@@ -2,6 +2,13 @@
 
 > 仅滚动保留最近 20 条，更早记录留在 git 历史。
 
+- **2026-12-04** | 主控：Claude Opus 5.5 | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-038
+  - 列表垂直间距一致性（`F-038`）：列表与列表项自身不再贡献外边距，组内间距统一由 `li + li` 与 `li > :is(p,ul,ol) + :is(p,ul,ol)` 的 `margin-block-start: var(--lyo-space-2)`（8px）单一来源提供；`li` 内 `p` 若为末子或后接 `p/ul/ol` 则 `margin-block-end` 归零。
+  - 修正 F-036 的遗留缺陷：我当时用 `ul:not([data-type="task-list"])` 排除嵌套待办列表，本意是不让引导线与复选框冲突，却**误把 `margin-block: 0` 一起排除**，导致嵌套待办比嵌套普通列表多 6px。现在嵌套待办列表补上 `margin-block: 0` 与 `display: flow-root`，并用 `:where()` 降低选择器权重以保住引导线规则；相邻同类型顶层列表用 `:has(+ 同类型)` 归入同一视觉组。
+  - 主控**独立复测**（自建 fixture，非委派脚手架）：五档间距 4/6/8/10/14px 收敛为组内统一 8px、组边界统一 10px。F-036 引导线（1px、`--lyo-list-guide-inset`、嵌套待办无线、宽标记线距 8.75px）、层级标记、20px 缩进、16×16 待办复选框均未回退。
+  - 主控审查 diff 无阻塞问题，独立复跑 `just check`、`just verify`（315 Vitest + 81 Rust + 5 fuzz + 10/10 harness + Vite build，退出码 0）、`check-specs --verify-ac F-038` 全绿，并执行 `just release mac` 本地重编译。
+  - 下一步：等待用户实机验收；待处理三项视觉细节（表格单元格字号 14px/22px 与正文 15px/25.5px 不一致、Tab 选中态改字重导致整行横跳、嵌套项手柄 x 被 F-036 负 margin 推移 15px 需实测）；backlog 余 B-7、B-9。
+
 - **2026-12-04** | 主控：Claude Opus 5.5 | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-037
   - 块手柄垂直对齐（`F-037`）：`gutterPosition` 增加 `kind: line|block` 区分并从 token 读 `gutterHeight`（28px）；行矩形改为在 `coordsAtPos` 返回盒上垂直居中（`offset = (height − gutterHeight)/2`），原子块与 NodeView 保持顶对齐；`listItemHandlePosition` 由取首个块整体矩形改为取首行 `firstLineRect`，多行段落不再落到段中间；`hoveredBlockHandlePosition` 新增 pointer 参数，指针命中容器内段落时按该段落定位而动作目标仍为外层容器。
   - WebKit 实测 13 个文本场景 + 5 类原子块，`+` 与 `⋮⋮` 相对文字首行中心偏差均为 0px（中文正文 `coordsAtPos` 返回 21px 盒，修正量 3.5px）。
@@ -95,8 +102,3 @@
   - 完成用户实机反馈 + Claude Opus 5.5 定稿方案 Phase B（`F-020` 编辑器浮层重做、底部点击区、代码块离线高亮与融合风格图表块）：扩展 `ui.syntax.*` 与 `ui.diagram.*` 双主题 Token；重写 `floating.ts`（`visibleBoundary` / `computePosition` / `watchFloating` 固定视口定位与上下左右翻转/钳位/`maxHeight`）；将块操作菜单重构为 220px 单列 `.lyo-menu`（转换/颜色二级子菜单、8 列文字 "A"/底色网格）、选区浮条拖选隐藏 `mouseup` 显示、Slash 菜单 248px 带 Markdown 提示与无匹配自动关闭；新增 wolai 同款 240px 底部点击热区 + `prosemirror-gapcursor` + 键盘退出代码块与原子块 + 标题间距阶梯；落地 `codeBlockView.ts`（22 门可搜可切换语言、自动换行、一键复制、禁用 `spellcheck`/`autocorrect`/`insertReplacementText`/智能弯引号、Tab/Enter 缩进与 `Mod-A`）及 `lowlight` 按需拆块增量高亮插件（21 个语法分包、9.12kB gz 核心、`check-startup-imports` 硬拦截且带 IME 避让与 `doc.toJSON()` 零变更断言）；重构单层卡片图表块（预览/分栏/代码三态、自定义引擎菜单、出错保留旧预览 + 错误条），Mermaid 切至 `theme: "base"` 字面 Token 色值（`DIAGRAM_THEME_VERSION = "lyo-base-1"`），PlantUML 前置 `plantumlSkin` 并回算行号。
   - 主控独立审计 diff 并复跑 `just verify`（139 Vitest + 65 Rust + 5 fuzz + 10/10 harness + Biome 0 errors + Vite build）与 `check-specs --verify-ac F-020` 全绿。
   - 下一步：推进最后阶段 Phase C（`F-021`：附件块全栈落地，打通 Rust CAS 5 条 IPC 与交互式 `fileAttachmentView` 卡片），随后重打签名版 `dist/mac/Lyo.app` 并实机截图验收。
-
-- **2026-12-03** | 主控：Gemini 4 Neon | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-019
-  - 完成用户实机反馈 + Claude Opus 5.5 定稿方案 Phase A（`F-019` 原生桌面外壳、导航重构、焦点环治理与品牌应用图标）：扩展 `tokens.json` `brand`/`size` 变量与 16px 图标库，新增母版 SVG（`lyo-icon.svg`）+ `scripts/gen-app-icon.mjs` 生成 1024/128/32 高清 Squircle 图标及侧栏 `BrandMark`；落地 `focusModality.ts` 区分鼠标/键盘输入模态消除鼠标点击与弹窗初始聚焦的蓝色外框并全面切换原生桌面光标/不可误选文字手感；移除残废「更换图标」入口与全局「知识库」措辞；修复侧栏树行 Hover 双层重叠底色并补齐 4px 叶子圆点对齐与 >3 层可折叠面包屑；重构侧栏为「主页」单行入口 + 飞书/Linear 风格 `HomeView` 消除最近访问与全部页面重复；上线 macOS `Overlay` 标题栏与窗口拖动区域、精简顶栏 `[历史][右栏][⋯]`、无噪状态栏（「仅本地保存」+ 去除 3 个「尚无记录」）、32px 标题与悬浮自动隐藏 6px 滚动条；登记 `ADR-0013` 与 Specs `019`–`021`。
-  - 主控独立审查 diff 并复跑 `just verify`（129 Vitest + 65 Rust + 5 fuzz + 10/10 harness + Biome 0 errors + Vite build）与 `check-specs --verify-ac F-019` 全绿。
-  - 下一步：推进 Phase B（`F-020`：统一 `position: fixed` 浮层定位器、wolai 风单列块菜单、底部点击区 + `prosemirror-gapcursor`、22 门语言可切换 + `lowlight` 离线高亮代码块、单层卡片 + Lyo 主题图表块）。

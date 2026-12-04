@@ -1179,6 +1179,113 @@ async function hydrate() {
   await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
 }
 
+describe("F-038 list spacing", () => {
+  const { doc, paragraph, list_item, task_item } = editorSchema.nodes;
+  const p = (text: string) => paragraph.create(null, editorSchema.text(text));
+  const list = (
+    kind: "bullet_list" | "ordered_list" | "task_list",
+    first: string,
+    ...blocks: ProseMirrorNode[]
+  ) => {
+    const item = kind === "task_list" ? task_item : list_item;
+    return editorSchema.nodes[kind].create(null, [
+      item.create(null, [p(first), ...blocks]),
+      item.create(null, p(`${first} sibling`)),
+    ]);
+  };
+  const gap = "var(--lyo-space-2)";
+  const paragraphGap = "var(--lyo-paragraph-gap)";
+
+  beforeEach(() => {
+    const style = document.createElement("style");
+    style.textContent = readFileSync(
+      resolve("packages/editor/src/editor.css"),
+      "utf8",
+    );
+    document.head.appendChild(style);
+    disposals.push(() => style.remove());
+  });
+
+  const render = async (...blocks: ProseMirrorNode[]) => {
+    const mounted = mountLyoEditor({
+      docId: "f038-spacing",
+      initialSnapshot: doc.create(null, blocks).toJSON(),
+    });
+    await hydrate();
+    return mounted.view().dom;
+  };
+
+  const styleOf = (editor: HTMLElement, selector: string) => {
+    const element = editor.querySelector(selector);
+    if (!element) throw new Error(`Missing list element ${selector}`);
+    return getComputedStyle(element);
+  };
+
+  it.each(["bullet_list", "ordered_list", "task_list"] as const)(
+    "AC-038-01 assigns one gap to three levels and adjacent %s blocks",
+    async (kind) => {
+      const editor = await render(
+        list(kind, "A", list(kind, "A1", list(kind, "A1a"))),
+        list(kind, "B"),
+      );
+      expect(styleOf(editor, ":scope > :is(ul, ol)").marginBlockEnd).toBe(gap);
+      const nested = editor.querySelectorAll("li :is(ul, ol)");
+      expect(nested).toHaveLength(2);
+      for (const childList of nested) {
+        const style = getComputedStyle(childList);
+        expect(style.display).toBe("flow-root");
+        expect(style.marginBlock).toBe("0");
+        expect(style.marginBlockStart).toBe(gap);
+      }
+      const siblings = editor.querySelectorAll("li + li");
+      expect(siblings).toHaveLength(4);
+      for (const sibling of siblings)
+        expect(getComputedStyle(sibling).marginBlockStart).toBe(gap);
+      for (const row of editor.querySelectorAll("li p"))
+        expect(getComputedStyle(row).marginBlockEnd).toBe("0");
+    },
+  );
+
+  it.each([
+    ["task_list", "bullet_list"],
+    ["bullet_list", "task_list"],
+    ["task_list", "task_list"],
+    ["bullet_list", "ordered_list"],
+    ["ordered_list", "bullet_list"],
+  ] as const)(
+    "AC-038-02 applies the same spacing from %s into %s",
+    async (outer, inner) => {
+      const editor = await render(list(outer, "Parent", list(inner, "Child")));
+      const nested = styleOf(editor, "li :is(ul, ol)");
+      expect(nested.display).toBe("flow-root");
+      expect(nested.marginBlock).toBe("0");
+      expect(nested.marginBlockStart).toBe(gap);
+      expect(styleOf(editor, "li p").marginBlockEnd).toBe("0");
+      expect(styleOf(editor, "li + li").marginBlockStart).toBe(gap);
+    },
+  );
+
+  it.each(["bullet_list", "ordered_list", "task_list"] as const)(
+    "AC-038-03 uses the paragraph gap on both sides of %s",
+    async (kind) => {
+      const editor = await render(
+        p("Before"),
+        list(kind, "Parent", list(kind, "Child")),
+        p("After"),
+      );
+      expect(styleOf(editor, ":scope > p:first-child").marginBlockEnd).toBe(
+        paragraphGap,
+      );
+      expect(styleOf(editor, ":scope > :is(ul, ol)").marginBlockEnd).toBe(
+        paragraphGap,
+      );
+      expect(styleOf(editor, "li:last-child p").marginBlockEnd).toBe("0");
+    },
+  );
+});
+
+// AC-038-04 has WebKit geometry evidence in spec 038 §6.
+// AC-038-05 runs through just verify and check-specs.
 // AC-037-03 has browser geometry evidence in spec 037 §5.
 // AC-037-04 runs through just verify and check-specs.
 describe("F-037 gutter vertical alignment", () => {

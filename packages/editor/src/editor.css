@@ -92,8 +92,20 @@
 }
 
 .lyo-editor .ProseMirror :is(ul, ol) {
-  margin: 0 0 var(--lyo-paragraph-gap);
+  margin: 0;
+  margin-block-end: var(--lyo-paragraph-gap);
   padding-inline-start: var(--lyo-size-list-indent);
+}
+
+/* Adjacent blocks of the same list type can be created by separate input rules. */
+.lyo-editor
+  .ProseMirror
+  > ul:not([data-type="task-list"]):has(+ ul:not([data-type="task-list"])),
+.lyo-editor
+  .ProseMirror
+  > ul[data-type="task-list"]:has(+ ul[data-type="task-list"]),
+.lyo-editor .ProseMirror > ol:has(+ ol) {
+  margin-block-end: var(--lyo-space-2);
 }
 
 .lyo-editor .ProseMirror ul {
@@ -107,7 +119,7 @@
 .lyo-editor
   .ProseMirror
   :is(ul, ol)
-  :is(li:not([data-type="task-item"]), li[data-type="task-item"] > div)
+  :where(li:not([data-type="task-item"]), li[data-type="task-item"] > div)
   > :is(ul:not([data-type="task-list"]), ol) {
   margin-block: 0;
   border-inline-start: var(--lyo-space-px) solid var(--lyo-border-hairline);
@@ -124,6 +136,14 @@
     var(--lyo-list-guide-inset) -
     var(--lyo-space-px)
   );
+}
+
+.lyo-editor
+  .ProseMirror
+  :where(li:not([data-type="task-item"]), li[data-type="task-item"] > div)
+  > ul[data-type="task-list"] {
+  margin-block: 0;
+  display: flow-root;
 }
 
 .lyo-editor
@@ -175,12 +195,20 @@
   list-style: lower-roman;
 }
 
-.lyo-editor .ProseMirror li {
-  margin-block: var(--lyo-space-1);
+/* Only the following row or list contributes the gap inside a group. */
+.lyo-editor .ProseMirror :is(ul, ol) > li + li,
+.lyo-editor
+  .ProseMirror
+  :is(li:not([data-type="task-item"]), li[data-type="task-item"] > div)
+  > :is(p, ul, ol)
+  + :is(p, ul, ol) {
+  margin-block-start: var(--lyo-space-2);
 }
 
-.lyo-editor .ProseMirror li > p:last-child,
-.lyo-editor .ProseMirror li[data-type="task-item"] > div > p:last-child {
+.lyo-editor
+  .ProseMirror
+  :is(li:not([data-type="task-item"]), li[data-type="task-item"] > div)
+  > p:is(:last-child, :has(+ :is(p, ul, ol))) {
   margin-block-end: 0;
 }
 
