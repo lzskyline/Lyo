@@ -1,10 +1,14 @@
 #![allow(clippy::expect_used)]
 
+use loro::ExportMode;
+use lyo_core::projection::{build_document_ast, DocumentNode};
 use lyo_core::{CoreError, VaultStorage};
+use serde_json::json;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn temp_dir(label: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!("lyo-f009-{label}-{}", std::process::id()));
@@ -64,6 +68,59 @@ fn ac_009_04_ipc_surface_is_generated() {
         include_str!("../../../packages/bindings/src/generated/bindings.ts")
             .contains("importMarkdown")
     );
+}
+
+#[test]
+// AC-045-03
+fn ac_045_03_math_inline_exports_prefer_text_for_markdown_and_typst() {
+    fn export_with_text(text: &str, root: &Path) -> (String, Vec<u8>) {
+        let vault = VaultStorage::open_in_memory().expect("vault");
+        let page = vault.create_page(None, "Formula").expect("page");
+        let mut marks = BTreeMap::new();
+        marks.insert(String::from("math_inline"), json!({"source": "E = mc^2"}));
+        let document = DocumentNode {
+            kind: String::from("doc"),
+            attrs: serde_json::Map::new(),
+            children: vec![DocumentNode {
+                kind: String::from("paragraph"),
+                attrs: serde_json::Map::new(),
+                children: vec![DocumentNode {
+                    kind: String::from("text"),
+                    attrs: serde_json::Map::new(),
+                    children: Vec::new(),
+                    text: text.to_owned(),
+                    marks,
+                }],
+                text: String::new(),
+                marks: BTreeMap::new(),
+            }],
+            text: String::new(),
+            marks: BTreeMap::new(),
+        };
+        let update = build_document_ast(&document)
+            .expect("build document")
+            .export(ExportMode::all_updates())
+            .expect("export update");
+        vault
+            .apply_document_update(&page, "math-inline-export", &update, "local")
+            .expect("apply update");
+        let markdown_dir = root.join(text.replace('^', "-"));
+        fs::create_dir_all(&markdown_dir).expect("markdown dir");
+        vault
+            .export_page_markdown(&page, &markdown_dir, &markdown_dir.join("blobs"))
+            .expect("markdown export");
+        let markdown = fs::read_to_string(markdown_dir.join("Formula.md")).expect("markdown");
+        let (pdf, _) = vault
+            .export_page_pdf_bytes(&page, &markdown_dir.join("blobs"), "light")
+            .expect("typst export");
+        (markdown, pdf)
+    }
+
+    let root = temp_dir("math-inline-export");
+    let (markdown, current_pdf) = export_with_text("E = mc^3", &root);
+    let (_, stale_pdf) = export_with_text("E = mc^2", &root);
+    assert!(markdown.contains("$E = mc^3$"), "{markdown}");
+    assert_ne!(current_pdf, stale_pdf);
 }
 
 #[test]

@@ -1099,7 +1099,7 @@
       "title": "体验与构建打磨（块菜单 a11y / 同步播报 / 骨架屏 / 产物体积）",
       "phase": "P3",
       "spec": "docs/specs/044-polish-a11y-build.md",
-      "status": "in_progress",
+      "status": "done",
       "depends_on": ["F-041", "F-032", "F-019"],
       "acceptance": [
         "AC-044-01",
@@ -1108,15 +1108,24 @@
         "AC-044-04",
         "AC-044-05"
       ],
-      "evidence": null,
-      "notes": "块菜单容器持焦点 + 全部 tabIndex=-1 + aria-current 高亮、无 aria-activedescendant（斜杠菜单做法正确）；同步胶囊无 live region；加载态只有一行文字无骨架屏；PlantUML sandbox minify:false 单文件 8.8MB（占 dist 26MB 的 60%）。"
+      "evidence": {
+        "executor": "codex/icodeproxy/gpt-6.2-sol",
+        "commands": [
+          "just check",
+          "just verify",
+          "node scripts/harness/check-specs.mjs --verify-ac F-044"
+        ],
+        "summary": "块菜单补 aria-activedescendant + Home/End + 关闭后焦点归还；同步胶囊 aria-live 播报失败原因并按失败键去重；文档区/大纲/历史/回收站/同步面板改 role=status 骨架屏；PlantUML sandbox 保留 minify:false 并把结论与体积写进 spec 044 §6；chunkSizeWarningLimit 覆盖最大有意离线 chunk。主控审查后回退了 0.2% 收益的手写压缩器、修掉骨架屏丢加载播报、历史面板泄漏上一页版本、同步面板骨架永久停留、失败原因过长，并把手写源码断言改成行为测试。just verify：345 Vitest / 86 Rust nextest / 5 fuzz / Vite build 无告警；CDP 实测块菜单键盘循环、胶囊播报与离线 PlantUML 渲染全通过。",
+        "date": "2026-12-05"
+      },
+      "notes": "块菜单容器持焦点 + 全部 tabIndex=-1 + aria-current 高亮、无 aria-activedescendant（斜杠菜单做法正确）；同步胶囊无 live region；加载态只有一行文字无骨架屏；PlantUML sandbox minify:false 单文件 8.8MB（占 dist 26MB 的 60%）。实现由 GPT-6.2 Sol 委派完成，主控审查 diff 后补了 6 处修补并复跑全量门禁与 CDP 实测。真正的体积杠杆是 sandbox 内联 base64 wasm（5,933,668 字符），拆到已单独产出的 plantuml-*.wasm 可省约 5.9MB，已记 backlog B-19；逐 chunk 预算门禁仍缺，见 backlog B-18。"
     },
     {
       "id": "F-045",
       "title": "KaTeX 公式渲染（行内与块级，离线）",
       "phase": "P3",
       "spec": "docs/specs/045-katex-math.md",
-      "status": "todo",
+      "status": "done",
       "depends_on": ["F-005", "F-022", "F-019"],
       "acceptance": [
         "AC-045-01",
@@ -1124,8 +1133,17 @@
         "AC-045-03",
         "AC-045-04"
       ],
-      "evidence": null,
-      "notes": "PRD 要求 KaTeX 本地离线公式，但 schema.ts:376-380/491 的 toDOM 只输出 source，全仓无 katex 依赖（dist 里的 katex chunk 来自 mermaid 传递依赖），运行时显示原始 LaTeX。新增核心依赖需同时写 ADR。"
+      "evidence": {
+        "executor": "codex/icodeproxy/gpt-6.2-sol",
+        "commands": [
+          "just check",
+          "just verify",
+          "node scripts/harness/check-specs.mjs --verify-ac F-045"
+        ],
+        "summary": "三轮委派：首轮实现渲染，主控实测发现每键重建全部行内 widget 的性能回退与 6 处问题后委派第二轮修补（perf5 script 17.32→9.75 ms/字符、layout 18.48→1.60、style 44.77→0.80、LayoutCount 160→80、输入 40 字符 wall 3897→792ms），第三轮把行内源码改为文本权威（渲染、粘贴解析、Markdown 与 Typst 导出均取文本，attrs.source 退化为遗留副本，schema 未变）。主控审查 diff、复跑全量门禁（357 Vitest / 87 Rust nextest / 5 fuzz / 10 harness / Vite build）并用 scene31 / scene34 实测键盘编辑、离线渲染与编辑后渲染跟随文本。",
+        "date": "2026-12-05"
+      },
+      "notes": "PRD 要求 KaTeX 本地离线公式，但 schema.ts:376-380/491 的 toDOM 只输出 source，全仓无 katex 依赖（dist 里的 katex chunk 来自 mermaid 传递依赖），运行时显示原始 LaTeX。新增核心依赖需同时写 ADR。实现由 GPT-6.2 Sol 三轮委派完成（依赖 katex@0.19.1 + docs/adr/0015-katex-offline-math.md）；主控在第三轮明确禁止 appendTransaction 同步 attrs（UndoManager mergeInterval: 0 会让一次编辑变成两次撤销）。首跑全量门禁时 F-006 剪贴板 50ms 预算用例在并行负载下偶发失败（51.84ms，单跑 3/3 通过，重跑全量通过），未放宽预算，记入 backlog B-21。"
     },
     {
       "id": "F-046",
@@ -1209,6 +1227,21 @@
       "id": "B-18",
       "title": "证据与门禁补齐：specs 引用的 68 个 /tmp/lyo-* 证据路径已有 23 个不存在（spec 030/031/032 全灭）；冷启动/15KB 文档切换/输入 Event Timing P95/同步 ≤1s/Koofr ≤2min 无门禁；安装包 ≤40MB 未打包未度量（tauri.conf.json bundle.active=false）",
       "area": "docs/specs/** + tests/perf-budget.ts + apps/lyo-app/src-tauri/tauri.conf.json"
+    },
+    {
+      "id": "B-19",
+      "title": "PlantUML sandbox 体积：dist/plantuml-sandbox.js 9,173,117 字节中含 5,933,668 字符内联 base64 wasm（dist/assets/plantuml-*.wasm 4,450.25 kB 已单独产出），拆分内联 wasm 可省约 5.9MB；语法压缩会破坏 TeaVM 模板、手写空白压缩器实测仅 0.2% 且已否决（F-044 §6）",
+      "area": "apps/lyo-app/src/plantuml-sandbox.ts + apps/lyo-app/vite.config.ts"
+    },
+    {
+      "id": "B-20",
+      "title": "check-tokens 增加 token 存在性校验：当前只拦硬编码颜色/字号/行高/字体族，不校验 var(--lyo-*) 是否真实存在；F-045 第一轮在 packages/editor/src/editor.css:908 写了不存在的 --lyo-surface-secondary（死代码，视觉被更高优先级的旧规则掩盖）",
+      "area": "scripts/harness/check-tokens.mjs"
+    },
+    {
+      "id": "B-21",
+      "title": "F-006 剪贴板性能预算用例（tests/tables-clipboard.test.ts 的「100 行 Excel 粘贴在性能预算内」，perfBudget(50) 单次墙钟采样）在全量并行门禁下偶发失败（实测 51.84ms，单独重跑 3 次均通过，重跑全量 just verify 通过）；建议改为多次采样取中位数或只在专用 perf 门禁里跑，不要直接放宽预算",
+      "area": "tests/tables-clipboard.test.ts + tests/perf-budget.ts"
     }
   ]
 }

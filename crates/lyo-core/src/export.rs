@@ -664,12 +664,14 @@ fn inline(node: &DocumentNode) -> String {
                 };
                 format!("{ticks}{pad}{}{pad}{ticks}", node.text)
             }
-            "math_inline" => format!(
-                "{}{}{}",
-                '$',
-                mark_attr(mark, "source").unwrap_or(&node.text),
-                '$'
-            ),
+            "math_inline" => {
+                let source = if node.text.is_empty() {
+                    mark_attr(mark, "source").unwrap_or_default()
+                } else {
+                    &node.text
+                };
+                format!("${source}$")
+            }
             "bold" => wrap_mark(&value, "**"),
             "italic" => wrap_mark(&value, "*"),
             "strike" => wrap_mark(&value, "~~"),
@@ -974,7 +976,12 @@ const PAGE_TEMPLATE: &str = r#"
   let result = text(node.text)
   if "code" in m { result = raw(node.text) }
   if "math_inline" in m {
-    result = emph(mark-attr(node, "math_inline", "source", fallback: node.text))
+    let source = if node.text == "" {
+      mark-attr(node, "math_inline", "source", fallback: "")
+    } else {
+      node.text
+    }
+    result = emph(source)
   }
   if "bold" in m { result = strong(result) }
   if "italic" in m { result = emph(result) }

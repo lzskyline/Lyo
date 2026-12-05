@@ -84,6 +84,12 @@ import {
   pasteMarkdown,
 } from "../packages/editor/src/markdownPaste";
 import {
+  clearMathRenderCache,
+  createMathInlinePlugin,
+  mathBlockView,
+  mathRenderStats,
+} from "../packages/editor/src/mathView";
+import {
   insertPageMention,
   parseMentionQuery,
 } from "../packages/editor/src/mentions";
@@ -969,6 +975,423 @@ afterEach(() => {
 });
 
 const testLink = new URL("/", "https:" + "//example.com").origin;
+
+describe("F-045 KaTeX math rendering", () => {
+  beforeEach(() => clearMathRenderCache());
+
+  it("AC-045-01 renders block math offline and reuses a source cache", async () => {
+    const source = String.raw`\int_0^1 x^2 dx = \frac{1}{3}`;
+    const makeView = () => {
+      const host = document.body.appendChild(document.createElement("div"));
+      const doc = editorSchema.node("doc", null, [
+        editorSchema.nodes.math_block.create({ source }),
+      ]);
+      const view = {
+        dom: host,
+        editable: true,
+        state: { doc },
+      } as unknown as EditorView;
+      const block = doc.firstChild;
+      if (!block) throw new Error("math block missing");
+      const nodeView = mathBlockView(block, view, () => 0);
+      host.append(nodeView.dom);
+      disposals.push(() => {
+        nodeView.destroy?.();
+        host.remove();
+      });
+    };
+    makeView();
+    makeView();
+    await vi.waitFor(() => {
+      expect(
+        document.querySelectorAll(".lyo-math-rendered .katex").length,
+      ).toBe(2);
+    });
+    expect(mathRenderStats()).toMatchObject({ calls: 1 });
+    expect(mathRenderStats().cacheHits).toBeGreaterThanOrEqual(1);
+  });
+
+  it("AC-045-01 renders inline math while retaining the source child", async () => {
+    const source = "E = mc^2";
+    const mark = editorSchema.marks.math_inline.create({ source });
+    const doc = editorSchema.node("doc", null, [
+      editorSchema.nodes.paragraph.create(null, [
+        editorSchema.text(source, [mark]),
+        editorSchema.text(" tail"),
+      ]),
+    ]);
+    const host = document.body.appendChild(document.createElement("div"));
+    const view = new EditorView(host, {
+      state: EditorState.create({
+        doc,
+        plugins: [createMathInlinePlugin()],
+      }),
+    });
+    view.dispatch(
+      view.state.tr.setSelection(TextSelection.create(view.state.doc, 10)),
+    );
+    disposals.push(() => {
+      view.destroy();
+      host.remove();
+    });
+    await vi.waitFor(() => {
+      expect(host.querySelector(".lyo-math-inline .katex")).not.toBeNull();
+    });
+    expect(host.querySelector("[data-type=math-inline]")?.textContent).toBe(
+      source,
+    );
+  });
+
+  it("AC-045-01 preserves inline widget identity across unrelated edits", async () => {
+    const source = "x^2";
+    const mark = editorSchema.marks.math_inline.create({ source });
+    const doc = editorSchema.node("doc", null, [
+      editorSchema.nodes.paragraph.create(null, [
+        editorSchema.text(source, [mark]),
+        editorSchema.text(" tail"),
+      ]),
+    ]);
+    const host = document.body.appendChild(document.createElement("div"));
+    const plugin = createMathInlinePlugin();
+    const view = new EditorView(host, {
+      state: EditorState.create({ doc, plugins: [plugin] }),
+    });
+    disposals.push(() => {
+      view.destroy();
+      host.remove();
+    });
+    view.dispatch(
+      view.state.tr.setSelection(TextSelection.create(view.state.doc, 8)),
+    );
+    const first = plugin.getState(view.state);
+    const firstWidget = first?.decorations
+      .find()
+      .find((decoration) =>
+        String(decoration.spec.key).startsWith("lyo-math-inline:"),
+      );
+    const calls = mathRenderStats().calls;
+    view.dispatch(
+      view.state.tr.insertText("!", view.state.doc.content.size - 1),
+    );
+    const second = plugin.getState(view.state);
+    const secondWidget = second?.decorations
+      .find()
+      .find((decoration) =>
+        String(decoration.spec.key).startsWith("lyo-math-inline:"),
+      );
+    expect(
+      secondWidget?.spec.key,
+      JSON.stringify(
+        second?.decorations.find().map((decoration) => decoration.spec.key),
+      ),
+    ).toBe(firstWidget?.spec.key);
+    expect(secondWidget?.type.eq(firstWidget?.type)).toBe(true);
+    expect(mathRenderStats().calls).toBe(calls);
+  });
+
+  it("AC-045-02 toggles inline source visibility when the selection enters and leaves", () => {
+    const source = "x^2";
+    const mark = editorSchema.marks.math_inline.create({ source });
+    const doc = editorSchema.node("doc", null, [
+      editorSchema.nodes.paragraph.create(null, [
+        editorSchema.text(source, [mark]),
+        editorSchema.text(" tail"),
+      ]),
+    ]);
+    const host = document.body.appendChild(document.createElement("div"));
+    const view = new EditorView(host, {
+      state: EditorState.create({ doc, plugins: [createMathInlinePlugin()] }),
+    });
+    disposals.push(() => {
+      view.destroy();
+      host.remove();
+    });
+    expect(host.querySelector(".lyo-math-inline")).not.toBeNull();
+    view.dispatch(
+      view.state.tr.setSelection(TextSelection.create(view.state.doc, 2)),
+    );
+    expect(host.querySelector(".lyo-math-inline")).toBeNull();
+    view.dispatch(
+      view.state.tr.setSelection(TextSelection.create(view.state.doc, 5)),
+    );
+    expect(host.querySelector(".lyo-math-inline")).not.toBeNull();
+  });
+
+  it("AC-045-02 renders the edited inline source after the caret leaves the formula", async () => {
+    const original = "E = mc^2";
+    const mark = editorSchema.marks.math_inline.create({ source: original });
+    const doc = editorSchema.node("doc", null, [
+      editorSchema.nodes.paragraph.create(null, [
+        editorSchema.text(original, [mark]),
+        editorSchema.text(" tail"),
+      ]),
+    ]);
+    const host = document.body.appendChild(document.createElement("div"));
+    const view = new EditorView(host, {
+      state: EditorState.create({
+        doc,
+        plugins: [createMathInlinePlugin()],
+      }),
+    });
+    disposals.push(() => {
+      view.destroy();
+      host.remove();
+    });
+
+    view.dispatch(
+      view.state.tr.setSelection(TextSelection.create(view.state.doc, 6)),
+    );
+    view.dispatch(view.state.tr.insertText(" + 1"));
+    const edited = "E = m + 1c^2";
+    expect(view.state.doc.textContent).toContain(edited);
+    view.dispatch(
+      view.state.tr.setSelection(
+        TextSelection.create(view.state.doc, view.state.doc.content.size - 1),
+      ),
+    );
+
+    await vi.waitFor(() => {
+      expect(
+        host.querySelector<HTMLElement>(".lyo-math-inline")?.dataset.source,
+      ).toBe(edited);
+    });
+  });
+
+  it("AC-045-02 exposes block source editing through keyboard focus and Escape", () => {
+    const host = document.body.appendChild(document.createElement("div"));
+    const source = "x^2";
+    const doc = editorSchema.node("doc", null, [
+      editorSchema.nodes.math_block.create({ source }),
+    ]);
+    const view = {
+      dom: host,
+      editable: true,
+      state: { doc },
+    } as unknown as EditorView;
+    const node = doc.firstChild;
+    if (!node) throw new Error("math block missing");
+    const nodeView = mathBlockView(node, view, () => 0);
+    host.append(nodeView.dom);
+    expect(view.state.doc.nodeAt(0)?.type).toBe(node.type);
+    const preview = host.querySelector<HTMLElement>(".lyo-math-block__preview");
+    const textarea = host.querySelector<HTMLTextAreaElement>("textarea");
+    if (!preview || !textarea) throw new Error("math block controls missing");
+    preview.focus();
+    preview.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
+    expect(document.activeElement).toBe(textarea);
+    textarea.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
+    expect(document.activeElement).toBe(preview);
+    nodeView.destroy?.();
+    host.remove();
+  });
+
+  it("AC-045-02 defers block source dispatch while composing and syncs at compositionend", () => {
+    const host = document.body.appendChild(document.createElement("div"));
+    const source = "x^2";
+    const doc = editorSchema.node("doc", null, [
+      editorSchema.nodes.math_block.create({ source }),
+    ]);
+    let dispatches = 0;
+    const editorState = EditorState.create({ doc });
+    const view = {
+      dom: host,
+      editable: true,
+      state: editorState,
+      dispatch(transaction: Parameters<typeof editorState.apply>[0]) {
+        dispatches += 1;
+        this.state = this.state.apply(transaction);
+      },
+    } as unknown as EditorView;
+    const node = doc.firstChild;
+    if (!node) throw new Error("math block missing");
+    const nodeView = mathBlockView(node, view, () => 0);
+    host.append(nodeView.dom);
+    const textarea = host.querySelector<HTMLTextAreaElement>("textarea");
+    if (!textarea) throw new Error("math source missing");
+    textarea.dispatchEvent(
+      new CompositionEvent("compositionstart", { bubbles: true }),
+    );
+    textarea.value = "x^3";
+    textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(dispatches).toBe(0);
+    textarea.dispatchEvent(
+      new CompositionEvent("compositionend", { bubbles: true }),
+    );
+    expect(dispatches).toBe(1);
+    expect(view.state.doc.firstChild?.attrs.source as string).toBe("x^3");
+    nodeView.destroy?.();
+    host.remove();
+  });
+
+  it("AC-045-01 bounds the render cache and retries failed formula renders", async () => {
+    const host = document.body.appendChild(document.createElement("div"));
+    const views: NodeView[] = [];
+    for (let index = 0; index < 257; index += 1) {
+      const block = editorSchema.nodes.math_block.create({
+        source: `x_${index}`,
+      });
+      const view = {
+        dom: host,
+        editable: true,
+        state: { doc: editorSchema.node("doc", null, [block]) },
+      } as unknown as EditorView;
+      const nodeView = mathBlockView(block, view, () => 0);
+      views.push(nodeView);
+      host.append(nodeView.dom);
+    }
+    await vi.waitFor(() => {
+      expect(host.querySelectorAll(".lyo-math-rendered").length).toBe(257);
+    });
+    expect(mathRenderStats().entries).toBeLessThanOrEqual(256);
+    views.forEach((nodeView) => {
+      nodeView.destroy?.();
+    });
+    host.replaceChildren();
+    const invalid = String.raw`\frac{`;
+    const firstBlock = editorSchema.nodes.math_block.create({
+      source: invalid,
+    });
+    const firstView = {
+      dom: host,
+      editable: true,
+      state: { doc: editorSchema.node("doc", null, [firstBlock]) },
+    } as unknown as EditorView;
+    const firstNodeView = mathBlockView(firstBlock, firstView, () => 0);
+    host.append(firstNodeView.dom);
+    await vi.waitFor(() =>
+      expect(host.querySelector(".lyo-math-error")).not.toBeNull(),
+    );
+    const callsAfterFirstFailure = mathRenderStats().calls;
+    const secondBlock = editorSchema.nodes.math_block.create({
+      source: invalid,
+    });
+    const secondView = {
+      dom: host,
+      editable: true,
+      state: { doc: editorSchema.node("doc", null, [secondBlock]) },
+    } as unknown as EditorView;
+    const secondNodeView = mathBlockView(secondBlock, secondView, () => 0);
+    host.append(secondNodeView.dom);
+    await vi.waitFor(() =>
+      expect(host.querySelectorAll(".lyo-math-error").length).toBe(2),
+    );
+    expect(mathRenderStats().calls).toBeGreaterThan(callsAfterFirstFailure);
+    firstNodeView.destroy?.();
+    secondNodeView.destroy?.();
+    host.remove();
+  });
+
+  it("AC-045-02 keeps invalid source editable and reports a readable error", async () => {
+    const source = String.raw`\frac{`;
+    const host = document.body.appendChild(document.createElement("div"));
+    const doc = editorSchema.node("doc", null, [
+      editorSchema.nodes.math_block.create({ source }),
+    ]);
+    const view = {
+      dom: host,
+      editable: true,
+      state: { doc },
+    } as unknown as EditorView;
+    const block = doc.firstChild;
+    if (!block) throw new Error("math block missing");
+    const nodeView = mathBlockView(block, view, () => 0);
+    host.append(nodeView.dom);
+    await vi.waitFor(() => {
+      expect(host.querySelector(".lyo-math-error")?.textContent).toContain(
+        "公式语法错误",
+      );
+    });
+    expect(host.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe(
+      source,
+    );
+    nodeView.destroy?.();
+    host.remove();
+  });
+
+  it("AC-045-03 preserves inline and block source through rendered clipboard HTML", () => {
+    const source = "x^2";
+    const inline = editorSchema.marks.math_inline.create({ source });
+    const doc = editorSchema.node("doc", null, [
+      editorSchema.nodes.math_block.create({ source }),
+      editorSchema.nodes.paragraph.create(null, [
+        editorSchema.text(source, [inline]),
+      ]),
+    ]);
+    const html = document.createElement("div");
+    html.append(
+      DOMSerializer.fromSchema(editorSchema).serializeFragment(doc.content),
+    );
+    const parsed = DOMParser.fromSchema(editorSchema).parse(html);
+    expect(parsed.child(0).attrs.source).toBe(source);
+    expect(parsed.child(1).firstChild?.marks[0]?.attrs.source).toBe(source);
+    expect(html.querySelector("[data-type=math-inline]")?.textContent).toBe(
+      source,
+    );
+  });
+
+  it("AC-045-03 prefers the inline text over a stale source attribute", async () => {
+    const stale = "E = mc^2";
+    const current = "E = mc^3";
+    const mark = editorSchema.marks.math_inline.create({ source: stale });
+    const doc = editorSchema.node("doc", null, [
+      editorSchema.nodes.paragraph.create(null, [
+        editorSchema.text(current, [mark]),
+        editorSchema.text(" tail"),
+      ]),
+    ]);
+    const host = document.body.appendChild(document.createElement("div"));
+    const view = new EditorView(host, {
+      state: EditorState.create({
+        doc,
+        plugins: [createMathInlinePlugin()],
+      }),
+    });
+    disposals.push(() => {
+      view.destroy();
+      host.remove();
+    });
+    view.dispatch(
+      view.state.tr.setSelection(
+        TextSelection.create(view.state.doc, view.state.doc.content.size - 1),
+      ),
+    );
+    await vi.waitFor(() => {
+      expect(
+        host.querySelector<HTMLElement>(".lyo-math-inline")?.dataset.source,
+      ).toBe(current);
+    });
+
+    const html = document.createElement("div");
+    html.append(
+      DOMSerializer.fromSchema(editorSchema).serializeFragment(doc.content),
+    );
+    expect(html.querySelector("[data-type=math-inline]")?.textContent).toBe(
+      current,
+    );
+    const parsed = DOMParser.fromSchema(editorSchema).parse(html);
+    expect(parsed.child(0).firstChild?.marks[0]?.attrs.source).toBe(current);
+  });
+
+  it("AC-045-04 keeps KaTeX lazy and documents the offline decision", () => {
+    const source = readFileSync(
+      resolve("packages/editor/src/mathView.ts"),
+      "utf8",
+    );
+    const adr = readFileSync(
+      resolve("docs/adr/0015-katex-offline-math.md"),
+      "utf8",
+    );
+    expect(source).toContain('import("katex")');
+    expect(source).toContain('import("katex/dist/katex.min.css" as string)');
+    expect(source).not.toMatch(/from ["']katex["']/);
+    expect(adr).toContain("katex@0.19.1");
+    expect(adr).toContain("trust: false");
+  });
+});
 
 describe("F-007 live EditorView regressions", () => {
   it.each([
@@ -2834,6 +3257,51 @@ describe("F-020 editor menus and blocks", () => {
     act(() => typeText(view, "xx"));
     expect(mounted.host.querySelector(".lyo-slash")).toBeNull();
     expect(view.state.doc.textContent).toBe("/zzzxxxx");
+  });
+
+  it("AC-044-01 gives the block menu a stable active descendant and full keyboard loop", async () => {
+    vi.spyOn(EditorView.prototype, "coordsAtPos").mockReturnValue(
+      fixtureRect(100, 50, 10, 24) as DOMRect,
+    );
+    const mounted = mountLyoEditor({
+      docId: "f044-block-menu",
+      initialSnapshot: paragraphs("第一", "第二").toJSON(),
+    });
+    await hydrate();
+    const view = mounted.view();
+    act(() => select(view, 1));
+    const trigger = requiredElement<HTMLButtonElement>(
+      mounted.host,
+      'button[aria-label="块操作"]',
+    );
+    act(() => trigger.click());
+    const menu = requiredElement<HTMLDivElement>(
+      mounted.host,
+      ".lyo-editor__block-menu",
+    );
+    expect(document.activeElement).toBe(menu);
+    const activeId = menu.getAttribute("aria-activedescendant");
+    expect(activeId).toMatch(/^lyo-block-menu-/);
+    const active = activeId ? document.getElementById(activeId) : null;
+    expect(active?.getAttribute("aria-current")).toBe("true");
+    expect(active?.getAttribute("aria-label")).toContain("当前");
+    const key = (key: string) =>
+      act(() =>
+        menu.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key,
+            bubbles: true,
+            cancelable: true,
+          }),
+        ),
+      );
+    key("End");
+    const endId = menu.getAttribute("aria-activedescendant");
+    expect(endId).not.toBe(activeId);
+    key("Home");
+    expect(menu.getAttribute("aria-activedescendant")).toBe(activeId);
+    key("Escape");
+    expect(document.activeElement).toBe(trigger);
   });
 
   it.each([

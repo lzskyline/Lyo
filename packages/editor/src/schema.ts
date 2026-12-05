@@ -374,10 +374,19 @@ const nodeSpecs: Record<string, NodeSpec> = {
     parseDOM: [
       {
         tag: "div[data-type=math-block]",
-        getAttrs: (dom) => ({ source: (dom as HTMLElement).textContent ?? "" }),
+        getAttrs: (dom) => ({
+          source:
+            (dom as HTMLElement).dataset.source ??
+            (dom as HTMLElement).textContent ??
+            "",
+        }),
       },
     ],
-    toDOM: (node) => ["div", { "data-type": "math-block" }, node.attrs.source],
+    toDOM: (node) => [
+      "div",
+      { "data-type": "math-block", "data-source": node.attrs.source },
+      node.attrs.source,
+    ],
   },
   unknown_block: {
     attrs: {
@@ -494,14 +503,15 @@ const markSpecs: Record<string, MarkSpec> = {
       {
         tag: "span[data-type=math-inline]",
         getAttrs: (dom) => ({
-          source: (dom as HTMLElement).dataset.source ?? dom.textContent ?? "",
+          source: dom.textContent || (dom as HTMLElement).dataset.source || "",
         }),
       },
     ],
     toDOM: (mark) => [
       "span",
+      // data-source is retained for clipboard compatibility, while the text child is authoritative.
       { "data-type": "math-inline", "data-source": mark.attrs.source },
-      0,
+      ["span", { class: "lyo-math-inline__source" }, 0],
     ],
   },
   page_mention: {

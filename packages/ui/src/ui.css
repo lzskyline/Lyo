@@ -453,6 +453,53 @@ body {
 .lyo-document-body[data-width="wide"] {
   max-inline-size: none;
 }
+.lyo-skeleton {
+  display: grid;
+  gap: var(--lyo-space-3);
+  color: transparent;
+}
+.lyo-skeleton__line {
+  display: block;
+  inline-size: 100%;
+  block-size: var(--lyo-size-row);
+  border-radius: var(--lyo-radius-sm);
+  background: linear-gradient(
+    90deg,
+    var(--lyo-surface-sunken),
+    var(--lyo-surface-hover),
+    var(--lyo-surface-sunken)
+  );
+  background-size: 200% 100%;
+  animation: lyo-skeleton-shimmer var(--lyo-duration-slow)
+    var(--lyo-ease-standard) infinite;
+}
+.lyo-skeleton--document {
+  max-inline-size: var(--lyo-content-width);
+}
+.lyo-skeleton--document .lyo-skeleton__line:first-child {
+  inline-size: 42%;
+  block-size: var(--lyo-size-control-lg);
+}
+.lyo-skeleton--document .lyo-skeleton__line:nth-child(2) {
+  inline-size: 76%;
+}
+.lyo-skeleton--document .lyo-skeleton__line:nth-child(3n) {
+  inline-size: 88%;
+}
+.lyo-skeleton--panel {
+  inline-size: 100%;
+}
+.lyo-skeleton--panel .lyo-skeleton__line:nth-child(3n) {
+  inline-size: 68%;
+}
+.lyo-skeleton--dialog {
+  inline-size: 100%;
+}
+@keyframes lyo-skeleton-shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
 .lyo-workspace .lyo-title {
   inline-size: 100%;
   margin-block-end: var(--lyo-space-4);

@@ -900,6 +900,70 @@
   }
 }
 
+.lyo-math-block {
+  margin-block: var(--lyo-space-4);
+  border: 1px solid var(--lyo-border-default);
+  border-radius: var(--lyo-radius-md);
+  overflow: hidden;
+  background: var(--lyo-surface-subtle);
+}
+
+.lyo-math-block__source {
+  display: none;
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-block-size: var(--lyo-size-diagram-source-min);
+  padding: var(--lyo-space-3);
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font:
+    var(--lyo-weight-regular) var(--lyo-type-13) / var(--lyo-leading-code)
+    var(--lyo-font-code);
+  resize: vertical;
+}
+
+.lyo-math-block[data-mode="source"] .lyo-math-block__source {
+  display: block;
+}
+
+.lyo-math-block[data-mode="source"] .lyo-math-block__preview {
+  display: none;
+}
+
+.lyo-math-block__preview {
+  display: grid;
+  place-items: center;
+  min-block-size: var(--lyo-space-10);
+  overflow: auto;
+  padding: var(--lyo-space-4);
+  color: var(--lyo-fg-primary);
+}
+
+.lyo-math-rendered {
+  max-inline-size: 100%;
+  overflow: auto;
+}
+
+.lyo-math-error {
+  color: var(--lyo-status-danger);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.lyo-math-inline-source {
+  display: none;
+}
+
+.lyo-math-inline {
+  display: inline-block;
+  color: inherit;
+}
+
+.lyo-math-inline .lyo-math-error {
+  color: var(--lyo-status-danger);
+}
+
 .lyo-editor__shell .lyo-editor__block-handle[draggable="true"] {
   -webkit-user-drag: element;
 }

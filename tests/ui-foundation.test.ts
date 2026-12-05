@@ -1181,4 +1181,133 @@ describe("F-022 native chrome", () => {
       ui.window.close();
     }
   });
+
+  it("AC-044-02 announces the sync failure reason and clears it after recovery", async () => {
+    const ui = await renderWorkspace(async (bridge) => {
+      await bridge.saveKoofrSyncConfig("user", "pass", "space");
+      const status = await bridge.getVaultStatus();
+      vi.spyOn(bridge, "getVaultStatus").mockResolvedValue({
+        ...status,
+        sync_state: "synced",
+        pending_outbox: 0,
+      });
+    });
+    try {
+      const pill = ui.select(".lyo-sync-pill");
+      expect(pill.getAttribute("aria-live")).toBe("polite");
+      expect(pill.getAttribute("aria-label")).toBe("已同步");
+      const trigger = vi.spyOn(ui.bridge, "triggerSync");
+      trigger.mockRejectedValueOnce(new Error("同步连接不可用"));
+      await ui.click(pill);
+      await ui.click(ui.select(".lyo-sync-hero button"));
+      expect(pill.dataset.state).toBe("error");
+      // The visible label stays short; the reason rides on the accessible name.
+      expect(pill.textContent).toBe("同步失败");
+      expect(pill.getAttribute("aria-label")).toBe(
+        "同步失败（同步连接不可用）",
+      );
+      trigger.mockRejectedValueOnce(new Error("Koofr 令牌失效"));
+      await ui.click(ui.select(".lyo-sync-hero button"));
+      expect(pill.getAttribute("aria-label")).toBe(
+        "同步失败（Koofr 令牌失效）",
+      );
+      await ui.click(ui.select(".lyo-sync-hero button"));
+      expect(pill.dataset.state).toBe("synced");
+      expect(pill.getAttribute("aria-label")).toBe("已同步");
+    } finally {
+      await act(async () => ui.root.unmount());
+      ui.window.close();
+    }
+  });
+
+  it("AC-044-03 announces a skeleton while the history panel loads", async () => {
+    const ui = await renderWorkspace(async (bridge) => {
+      const [first] = await bridge.listPages();
+      if (first) await bridge.recordPageOpened(first.doc_id);
+    });
+    try {
+      let release = () => {};
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      vi.spyOn(ui.bridge, "listRevisions").mockImplementation(async () => {
+        await gate;
+        return [];
+      });
+      await ui.click(ui.select('button[aria-label="历史版本"]'));
+      const skeleton = ui.select(".lyo-skeleton--dialog");
+      expect(skeleton.getAttribute("role")).toBe("status");
+      expect(skeleton.textContent).toContain("正在加载");
+      release();
+      await act(async () => {
+        await gate;
+      });
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+      expect(ui.host.querySelector(".lyo-skeleton--dialog")).toBeNull();
+      expect(ui.select(".lyo-overlay-empty").textContent).toContain(
+        "尚无历史版本",
+      );
+      expect(css).toContain(".lyo-skeleton");
+      expect(css).toContain("var(--lyo-surface-sunken)");
+    } finally {
+      await act(async () => ui.root.unmount());
+      ui.window.close();
+    }
+  });
+
+  it("AC-044-03 announces document and outline skeletons while a page opens", async () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const ui = await renderWorkspace(async (bridge) => {
+      const [first] = await bridge.listPages();
+      if (!first) return;
+      await bridge.recordPageOpened(first.doc_id);
+      const bytes = await bridge.loadDocumentSnapshotBytes(first.doc_id);
+      vi.spyOn(bridge, "loadDocumentSnapshotBytes").mockImplementation(
+        async () => {
+          await gate;
+          return bytes;
+        },
+      );
+    });
+    try {
+      const documentSkeleton = ui.select(".lyo-skeleton--document");
+      expect(documentSkeleton.getAttribute("role")).toBe("status");
+      expect(documentSkeleton.textContent).toContain("正在加载正文");
+      const panelSkeleton = ui.select(".lyo-skeleton--panel");
+      expect(panelSkeleton.getAttribute("role")).toBe("status");
+      expect(ui.select(".lyo-right").getAttribute("aria-busy")).toBe("true");
+      release();
+      for (let round = 0; round < 6; round += 1) {
+        await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+      }
+      expect(ui.host.querySelector(".lyo-skeleton--document")).toBeNull();
+      expect(ui.host.querySelector(".lyo-skeleton--panel")).toBeNull();
+      expect(ui.select("[data-page]").dataset.page).toBe(ui.page);
+      expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)/);
+    } finally {
+      await act(async () => ui.root.unmount());
+      ui.window.close();
+    }
+  });
+
+  it("AC-044-04 keeps the PlantUML sandbox unminified with a recorded reason and a chunk warning policy", () => {
+    const vite = read("apps/lyo-app/vite.config.ts");
+    expect(vite).toContain("minify: false");
+    expect(vite).toContain("miscompiles labels in the TeaVM JS");
+    expect(vite).toContain("chunkSizeWarningLimit");
+    expect(vite).toContain("checkStartup");
+    expect(vite).toContain("plantuml-sandbox.js");
+    // A hand-rolled whitespace compactor was measured at 0.2% and rejected.
+    expect(vite).not.toContain("compactPlantUmlScript");
+  });
+
+  it("AC-044-05 keeps reduced-motion and offline startup guards alongside the polish", () => {
+    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)/);
+    expect(css).toContain(".lyo-skeleton__line");
+    expect(uiSource).toContain('import("@lyo/diagrams/src/index")');
+    expect(uiSource).toContain('aria-live="polite"');
+  });
 });

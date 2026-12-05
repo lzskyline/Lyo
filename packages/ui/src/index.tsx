@@ -147,6 +147,21 @@ function syncReady(config: SyncConfigView | null, vault: VaultStatus | null) {
   );
 }
 
+/** Keep an announced failure reason short: host errors can carry long payloads. */
+function syncFailureText(reason: string) {
+  const text = reason.trim();
+  return text.length > 80 ? `${text.slice(0, 80)}…` : text;
+}
+
+function syncFailureLabel(result: SyncRunSummary) {
+  if (result.detail && result.detail !== "ok" && result.detail !== "同步完成")
+    return syncFailureText(result.detail);
+  const failed: string[] = [];
+  if (!result.vps_healthy) failed.push("VPS 不可用");
+  if (!result.koofr_healthy) failed.push("Koofr 不可用");
+  return failed.join("，") || "未知原因";
+}
+
 /** Structural equality for the small records the host refreshes on a save. */
 function sameJson(a: unknown, b: unknown) {
   return JSON.stringify(a) === JSON.stringify(b);
@@ -282,6 +297,34 @@ function widePreference() {
   );
 }
 
+function LoadingSkeleton({
+  variant,
+  lines = 4,
+  label,
+}: {
+  variant: "document" | "panel" | "dialog";
+  lines?: number;
+  label?: string;
+}) {
+  // The placeholder bars are decorative, but the loading state itself must
+  // stay announced: the previous text placeholders were readable.
+  const status =
+    label ??
+    (variant === "document"
+      ? "正在加载正文…"
+      : variant === "panel"
+        ? "正在加载面板…"
+        : "正在加载…");
+  return (
+    <div className={`lyo-skeleton lyo-skeleton--${variant}`} role="status">
+      <span className="lyo-sr-only">{status}</span>
+      {Array.from({ length: lines }, (_, index) => (
+        <span className="lyo-skeleton__line" key={index} aria-hidden="true" />
+      ))}
+    </div>
+  );
+}
+
 export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
   const [pages, setPages] = useState<PageEntry[]>([]);
   const [recent, setRecent] = useState<PageEntry[]>([]);
@@ -328,6 +371,8 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
   const [bulkAlerts, setBulkAlerts] = useState<BulkDeleteAlertView[]>([]);
   const [syncRun, setSyncRun] = useState<SyncRunSummary | null>(null);
   const [syncFailed, setSyncFailed] = useState(false);
+  const [syncFailureReason, setSyncFailureReason] = useState("");
+  const [statusLoaded, setStatusLoaded] = useState(false);
   const [syncRunning, setSyncRunning] = useState(false);
   const [autoSyncEnabled, setAutoSyncEnabled] = useState(savedAutoSync);
   const [theme, setTheme] = useState<Theme>(savedTheme);
@@ -347,6 +392,8 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
   const [popup, setPopup] = useState<Popup | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const [revisions, setRevisions] = useState<Revision[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [trashLoading, setTrashLoading] = useState(false);
   const [selectedRevision, setSelectedRevision] = useState<string | null>(null);
   const [diff, setDiff] = useState<DiffBlock[]>([]);
   const [busy, setBusy] = useState(false);
@@ -370,6 +417,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
   const saves = useRef<{ docId: string; queue: DocumentSave } | null>(null);
   const syncInFlight = useRef<Promise<void> | null>(null);
   const syncQueued = useRef(false);
+  const syncFailureKey = useRef("");
   const autoSaveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
   );
@@ -439,21 +487,29 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
   );
 
   const refresh = useCallback(async () => {
-    const [tree, visited, recycle, vault, config, alerts] = await Promise.all([
-      bridge.listPages(),
-      bridge.listRecent(50),
-      bridge.listTrash(),
-      bridge.getVaultStatus(),
-      bridge.getSyncConfig(),
-      bridge.listBulkDeleteAlerts(),
-    ]);
-    setPages(tree);
-    setRecent(visited);
-    setTrash(recycle);
-    setStatus(vault);
-    setSyncConfig(config);
-    setBulkAlerts(alerts);
-    return tree;
+    try {
+      const [tree, visited, recycle, vault, config, alerts] = await Promise.all(
+        [
+          bridge.listPages(),
+          bridge.listRecent(50),
+          bridge.listTrash(),
+          bridge.getVaultStatus(),
+          bridge.getSyncConfig(),
+          bridge.listBulkDeleteAlerts(),
+        ],
+      );
+      setPages(tree);
+      setRecent(visited);
+      setTrash(recycle);
+      setStatus(vault);
+      setSyncConfig(config);
+      setBulkAlerts(alerts);
+      return tree;
+    } finally {
+      // The first attempt has settled either way, so panels stop showing a
+      // skeleton even when the vault status call failed.
+      setStatusLoaded(true);
+    }
   }, [bridge]);
 
   const refreshContext = useCallback(
@@ -506,13 +562,27 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
       const flight = (async () => {
         try {
           const result = await bridge.triggerSync();
-          setSyncFailed(
-            !result.read_only && !result.vps_healthy && !result.koofr_healthy,
-          );
+          const failed =
+            !result.read_only && !result.vps_healthy && !result.koofr_healthy;
+          const reason = failed ? syncFailureLabel(result) : "";
+          const failureKey = `${failed ? "error" : "ok"}:${reason}`;
+          if (failureKey !== syncFailureKey.current) {
+            syncFailureKey.current = failureKey;
+            setSyncFailed(failed);
+            setSyncFailureReason(reason);
+          }
           setSyncRun(result);
           await refresh();
         } catch (problem) {
-          setSyncFailed(true);
+          const reason = syncFailureText(
+            problem instanceof Error ? problem.message : String(problem),
+          );
+          const failureKey = `error:${reason}`;
+          if (failureKey !== syncFailureKey.current) {
+            syncFailureKey.current = failureKey;
+            setSyncFailed(true);
+            setSyncFailureReason(reason);
+          }
           if (!automatic) throw problem;
         } finally {
           setSyncRunning(false);
@@ -1063,11 +1133,19 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
 
   async function showHistory() {
     if (!docId) return;
-    await saves.current?.queue.flush();
+    setPanel("history");
+    setHistoryLoading(true);
     setSelectedRevision(null);
     setDiff([]);
-    setRevisions((await bridge.listRevisions(docId)).slice(0, 200));
-    setPanel("history");
+    // Drop the previous document's list up front: if the load fails the panel
+    // must not keep offering revisions that belong to another page.
+    setRevisions([]);
+    try {
+      await saves.current?.queue.flush();
+      setRevisions((await bridge.listRevisions(docId)).slice(0, 200));
+    } finally {
+      setHistoryLoading(false);
+    }
   }
 
   async function exportMarkdown(includeChildren: boolean) {
@@ -1394,23 +1472,31 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
   );
   let syncState = "offline";
   let syncLabel = "仅本地保存";
+  let syncText = syncLabel;
   const syncTitle =
     status?.sync_state === "read_only" ? readonlySyncTitle : undefined;
   if (status?.sync_state === "read_only") {
     syncState = "readonly";
     syncLabel = "只读 · 需更新 Lyo";
+    syncText = syncLabel;
   } else if (syncRunning) {
     syncState = "syncing";
     syncLabel = "同步中";
+    syncText = syncLabel;
   } else if (configured && (syncFailed || status?.sync_state === "error")) {
     syncState = "error";
-    syncLabel = "同步失败";
+    syncText = "同步失败";
+    syncLabel = syncFailureReason
+      ? `同步失败（${syncFailureReason}）`
+      : syncText;
   } else if (configured && status?.sync_state === "synced") {
     syncState = "synced";
     syncLabel = "已同步";
+    syncText = syncLabel;
   } else if (configured) {
     syncState = "pending";
     syncLabel = `${status?.pending_outbox ?? 0} 项待同步`;
+    syncText = syncLabel;
   }
   const lastActivity = [
     { time: status?.last_sync_at, label: "已同步" },
@@ -1676,8 +1762,14 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
               className="lyo-tree-row lyo-trash-button"
               onClick={(event) => {
                 event.currentTarget.focus();
-                safely(bridge.purgeExpiredTrash(30).then(refresh));
                 setPanel("trash");
+                setTrashLoading(true);
+                safely(
+                  bridge
+                    .purgeExpiredTrash(30)
+                    .then(refresh)
+                    .finally(() => setTrashLoading(false)),
+                );
               }}
             >
               <Icon name="trash" /> <span>回收站</span>
@@ -1715,7 +1807,11 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
                   <div className="lyo-static-page">{doc.meta.plain_text}</div>
                 </>
               ) : (
-                <Suspense fallback={preview ?? <p>正在加载正文…</p>}>
+                <Suspense
+                  fallback={
+                    preview ?? <LoadingSkeleton variant="document" lines={7} />
+                  }
+                >
                   <MemoEditor
                     key={doc.session}
                     docId={doc.meta.doc_id}
@@ -1733,7 +1829,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
             </div>
           ) : opening ? (
             <div className="lyo-document-body">
-              {preview ?? <p>正在打开…</p>}
+              {preview ?? <LoadingSkeleton variant="document" lines={7} />}
             </div>
           ) : (
             <HomeView
@@ -1752,55 +1848,62 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
           ref={rightPanelRef}
           className="lyo-right lyo-scroll"
           aria-label="大纲与反向链接"
+          aria-busy={opening}
           hidden={!right}
         >
-          <section>
-            <h2>文档大纲</h2>
-            {visibleOutline.length ? (
-              <ol className="lyo-outline">
-                {visibleOutline.map((item, index) => (
-                  <li
-                    key={`${item.anchor_id}-${index}`}
-                    data-level={Math.min(item.level - outlineMinLevel, 2)}
-                  >
+          {opening ? (
+            <LoadingSkeleton variant="panel" lines={8} />
+          ) : (
+            <>
+              <section>
+                <h2>文档大纲</h2>
+                {visibleOutline.length ? (
+                  <ol className="lyo-outline">
+                    {visibleOutline.map((item, index) => (
+                      <li
+                        key={`${item.anchor_id}-${index}`}
+                        data-level={Math.min(item.level - outlineMinLevel, 2)}
+                      >
+                        <button
+                          type="button"
+                          aria-current={
+                            index === activeHeading ? "location" : undefined
+                          }
+                          onClick={() => selectHeading(index)}
+                        >
+                          {item.title}
+                        </button>
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
+                  <p className="lyo-muted">添加标题后可快速跳转。</p>
+                )}
+              </section>
+              <section>
+                <h2>反向链接</h2>
+                {links.length ? (
+                  links.map((link) => (
                     <button
+                      className="lyo-link lyo-backlink"
                       type="button"
-                      aria-current={
-                        index === activeHeading ? "location" : undefined
-                      }
-                      onClick={() => selectHeading(index)}
+                      key={`${link.source_doc_id}-${link.anchor}`}
+                      onClick={() => safely(openPage(link.source_doc_id))}
                     >
-                      {item.title}
+                      <strong
+                        data-untitled={isUntitled({ title: link.source_title })}
+                      >
+                        {pageTitle({ title: link.source_title })}
+                      </strong>
+                      <span>{link.snippet}</span>
                     </button>
-                  </li>
-                ))}
-              </ol>
-            ) : (
-              <p className="lyo-muted">添加标题后可快速跳转。</p>
-            )}
-          </section>
-          <section>
-            <h2>反向链接</h2>
-            {links.length ? (
-              links.map((link) => (
-                <button
-                  className="lyo-link lyo-backlink"
-                  type="button"
-                  key={`${link.source_doc_id}-${link.anchor}`}
-                  onClick={() => safely(openPage(link.source_doc_id))}
-                >
-                  <strong
-                    data-untitled={isUntitled({ title: link.source_title })}
-                  >
-                    {pageTitle({ title: link.source_title })}
-                  </strong>
-                  <span>{link.snippet}</span>
-                </button>
-              ))
-            ) : (
-              <p className="lyo-muted">暂无页面链接到这里。</p>
-            )}
-          </section>
+                  ))
+                ) : (
+                  <p className="lyo-muted">暂无页面链接到这里。</p>
+                )}
+              </section>
+            </>
+          )}
         </aside>
         {(left || right) && (
           <button
@@ -1828,7 +1931,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
           }}
         >
           <span className="lyo-status-dot" />
-          {syncLabel}
+          {syncText}
         </button>
         {lastActivity && (
           <span className="lyo-status__times">
@@ -1993,7 +2096,9 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
       )}
       {panel === "trash" && (
         <Dialog label="回收站" variant="drawer" close={() => setPanel(null)}>
-          {trash.length ? (
+          {trashLoading ? (
+            <LoadingSkeleton variant="dialog" lines={8} />
+          ) : trash.length ? (
             trashGroups(trash, pages).map(({ page, group }) => (
               <div className="lyo-record" key={page.doc_id}>
                 <Icon name="doc" />
@@ -2193,34 +2298,38 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
             : {})}
           close={() => setPanel(null)}
         >
-          <ol className="lyo-revisions">
-            {revisions.map((rev) => (
-              <li key={rev.rev_id}>
-                <button
-                  type="button"
-                  aria-pressed={selectedRevision === rev.rev_id}
-                  onClick={() =>
-                    confirm(async () => {
-                      setDiff(await bridge.diffRevision(docId, rev.rev_id));
-                      setSelectedRevision(rev.rev_id);
-                    })
-                  }
-                  disabled={busy}
-                >
-                  {clock(rev.created_at)}{" "}
-                  <span>
-                    {rev.reason === "pre_restore"
-                      ? "恢复前"
-                      : rev.reason === "manual"
-                        ? "手动版本"
-                        : rev.reason === "auto"
-                          ? "自动版本"
-                          : rev.reason}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ol>
+          {historyLoading ? (
+            <LoadingSkeleton variant="dialog" lines={7} />
+          ) : (
+            <ol className="lyo-revisions">
+              {revisions.map((rev) => (
+                <li key={rev.rev_id}>
+                  <button
+                    type="button"
+                    aria-pressed={selectedRevision === rev.rev_id}
+                    onClick={() =>
+                      confirm(async () => {
+                        setDiff(await bridge.diffRevision(docId, rev.rev_id));
+                        setSelectedRevision(rev.rev_id);
+                      })
+                    }
+                    disabled={busy}
+                  >
+                    {clock(rev.created_at)}{" "}
+                    <span>
+                      {rev.reason === "pre_restore"
+                        ? "恢复前"
+                        : rev.reason === "manual"
+                          ? "手动版本"
+                          : rev.reason === "auto"
+                            ? "自动版本"
+                            : rev.reason}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ol>
+          )}
           {selectedRevision && (
             <>
               <h3>与当前正文对比</h3>
@@ -2236,7 +2345,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
               </div>
             </>
           )}
-          {!revisions.length && (
+          {!historyLoading && !revisions.length && (
             <div className="lyo-overlay-empty">
               <Icon name="history" size={32} />
               <p>
@@ -2260,6 +2369,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
           syncState={syncState}
           syncTitle={syncTitle}
           syncRun={syncRun}
+          loading={!statusLoaded}
           autoSyncEnabled={autoSyncEnabled}
           setAutoSyncEnabled={setAutoSyncEnabled}
           busy={busy}
@@ -2726,6 +2836,7 @@ function SyncDialog({
   syncState,
   syncTitle,
   syncRun,
+  loading,
   autoSyncEnabled,
   setAutoSyncEnabled,
   busy,
@@ -2744,6 +2855,7 @@ function SyncDialog({
   syncState: string;
   syncTitle: string | undefined;
   syncRun: SyncRunSummary | null;
+  loading: boolean;
   autoSyncEnabled: boolean;
   setAutoSyncEnabled: (value: boolean) => void;
   busy: boolean;
@@ -2820,34 +2932,38 @@ function SyncDialog({
         aria-labelledby="sync-tab-0"
         hidden={tab !== 0}
       >
-        <div className="lyo-sync-hero lyo-card">
-          <span className="lyo-sync-hero__icon" data-state={syncState}>
-            <Icon
-              name={
-                syncState === "synced"
-                  ? "check-circle"
-                  : syncState === "error" || syncState === "readonly"
-                    ? "alert"
-                    : "sync"
-              }
-            />
-          </span>
-          <div>
-            <strong title={syncTitle}>{syncLabel}</strong>
-            <span>最后同步 {clock(status?.last_sync_at)}</span>
+        {loading ? (
+          <LoadingSkeleton variant="dialog" lines={7} />
+        ) : (
+          <div className="lyo-sync-hero lyo-card">
+            <span className="lyo-sync-hero__icon" data-state={syncState}>
+              <Icon
+                name={
+                  syncState === "synced"
+                    ? "check-circle"
+                    : syncState === "error" || syncState === "readonly"
+                      ? "alert"
+                      : "sync"
+                }
+              />
+            </span>
+            <div>
+              <strong title={syncTitle}>{syncLabel}</strong>
+              <span>最后同步 {clock(status?.last_sync_at)}</span>
+            </div>
+            <button
+              className="lyo-btn"
+              data-variant="primary"
+              data-size="lg"
+              type="button"
+              disabled={busy}
+              onClick={() => confirm(runSync)}
+            >
+              <Icon name="sync" />
+              立即双向同步
+            </button>
           </div>
-          <button
-            className="lyo-btn"
-            data-variant="primary"
-            data-size="lg"
-            type="button"
-            disabled={busy}
-            onClick={() => confirm(runSync)}
-          >
-            <Icon name="sync" />
-            立即双向同步
-          </button>
-        </div>
+        )}
         <button
           type="button"
           className="lyo-btn"

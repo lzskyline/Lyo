@@ -16,6 +16,10 @@ function plantUmlSandbox(): Plugin {
             write: false,
             target: "esnext",
             // Esbuild's syntax minifier miscompiles labels in the TeaVM JS.
+            // Measured 2026-12-05: the only size lever inside this file is
+            // whitespace, and hand-rolling that is not worth 0.2% (see
+            // docs/specs/044-polish-a11y-build.md §6). The real lever is the
+            // inlined base64 Wasm, tracked as backlog B-19.
             minify: false,
             reportCompressedSize: false,
             rollupOptions: {
@@ -90,6 +94,9 @@ export default defineConfig({
   },
   resolve: { dedupe: ["react", "react-dom", "@tauri-apps/api"] },
   build: {
+    // Diagram workers are intentionally large offline assets. Keep the
+    // warning policy explicit instead of emitting the default 500 kB notice.
+    chunkSizeWarningLimit: 4096,
     rollupOptions: {
       input: { main: "index.html", plantumlSandbox: "plantuml-sandbox.html" },
     },

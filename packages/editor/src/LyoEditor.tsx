@@ -120,6 +120,7 @@ import {
 } from "./index";
 import { createMarkdownInputRulesPlugin } from "./inputRules";
 import { createEditorKeymap } from "./keymap";
+import { createMathInlinePlugin, mathBlockView } from "./mathView";
 import { insertPageMention, type PageResult } from "./mentions";
 import {
   createEditorSchema,
@@ -456,6 +457,7 @@ function ColorSwatch({
   current,
   onPointerEnter,
   onClick,
+  id,
 }: {
   color: Color;
   kind: ColorKind;
@@ -465,6 +467,7 @@ function ColorSwatch({
   current?: boolean;
   onPointerEnter?: () => void;
   onClick: () => void;
+  id?: string;
 }) {
   const name = semanticColorLabels[color];
   const label =
@@ -472,6 +475,7 @@ function ColorSwatch({
   return (
     // biome-ignore lint/a11y/useAriaPropsSupportedByRole: Both runtime roles support aria-checked.
     <button
+      id={id}
       type="button"
       className="lyo-color-swatch"
       role={index === undefined ? "radio" : "menuitemradio"}
@@ -1131,6 +1135,9 @@ export function LyoEditor({
   const gutter = useRef<HTMLDivElement>(null);
   const gutterButton = useRef<HTMLButtonElement>(null);
   const blockMenu = useRef<HTMLDivElement>(null);
+  const blockMenuIdRef = useRef(
+    `lyo-block-menu-${Math.random().toString(36).slice(2)}`,
+  );
   const submenuTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const colorTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const cellColorButton = useRef<HTMLButtonElement>(null);
@@ -1229,6 +1236,7 @@ export function LyoEditor({
         createEditorKeymap(),
         gapCursor(),
         createHighlightPlugin(),
+        createMathInlinePlugin(),
         createTextSelectionHighlight(),
         new Plugin({
           props: {
@@ -1679,6 +1687,7 @@ export function LyoEditor({
         task_item: taskItemView,
         toggle: toggleView,
         code_block: codeBlockView,
+        math_block: mathBlockView,
         diagram(node, view, getPos) {
           const slot = callbacks.current.renderDiagramSlot;
           if (!callbacks.current.renderDiagram && slot) {
@@ -2351,7 +2360,12 @@ export function LyoEditor({
         closeBlockMenu();
         gutterButton.current?.focus();
       } else return;
-    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    } else if (
+      event.key === "ArrowDown" ||
+      event.key === "ArrowUp" ||
+      event.key === "Home" ||
+      event.key === "End"
+    ) {
       const active = submenu ? subActive : blockActive;
       const selector = submenu
         ? ".lyo-editor__block-submenu button:not(:disabled)"
@@ -2364,11 +2378,15 @@ export function LyoEditor({
       );
       const delta = event.key === "ArrowDown" ? 1 : -1;
       const index =
-        current < 0
-          ? delta > 0
-            ? 0
-            : items.length - 1
-          : (current + delta + items.length) % items.length;
+        event.key === "Home"
+          ? 0
+          : event.key === "End"
+            ? items.length - 1
+            : current < 0
+              ? delta > 0
+                ? 0
+                : items.length - 1
+              : (current + delta + items.length) % items.length;
       const next = Number(items[index]?.dataset.index);
       if (submenu) setSubActive(next);
       else setBlockActive(next);
@@ -3110,6 +3128,11 @@ export function LyoEditor({
           className="lyo-menu lyo-editor__block-menu"
           role="menu"
           aria-label="块操作菜单"
+          aria-activedescendant={
+            submenu
+              ? `${blockMenuIdRef.current}-${submenu}-item-${subActive}`
+              : `${blockMenuIdRef.current}-item-${blockActive}`
+          }
           tabIndex={-1}
           ref={blockMenu}
           onKeyDown={handleMenuKeys}
@@ -3127,6 +3150,7 @@ export function LyoEditor({
                 <div className="lyo-menu__separator" role="separator" />
               )}
               <button
+                id={`${blockMenuIdRef.current}-item-${index}`}
                 className="lyo-editor__block-row"
                 type="button"
                 role="menuitem"
@@ -3135,6 +3159,7 @@ export function LyoEditor({
                 data-submenu={row.submenu}
                 data-danger={row.icon === "trash" || undefined}
                 aria-current={blockActive === index || undefined}
+                aria-label={`${row.label}${blockActive === index ? "，当前" : ""}`}
                 aria-haspopup={row.submenu ? "menu" : undefined}
                 aria-expanded={
                   row.submenu ? submenu === row.submenu : undefined
@@ -3162,6 +3187,8 @@ export function LyoEditor({
                   className={`lyo-menu lyo-editor__block-submenu ${submenu === "color" ? "lyo-editor__block-colors" : "lyo-menu--compact"}`}
                   role="menu"
                   aria-label={row.label}
+                  aria-activedescendant={`${blockMenuIdRef.current}-${submenu}-item-${subActive}`}
+                  tabIndex={-1}
                   onPointerEnter={() => {
                     clearTimeout(submenuTimer.current);
                     setBlockActive(index);
@@ -3184,6 +3211,7 @@ export function LyoEditor({
                           );
                         return (
                           <button
+                            id={`${blockMenuIdRef.current}-convert-item-${index}`}
                             type="button"
                             role="menuitemradio"
                             tabIndex={-1}
@@ -3191,6 +3219,7 @@ export function LyoEditor({
                             data-index={index}
                             aria-checked={active}
                             aria-current={subActive === index || undefined}
+                            aria-label={`${option.label}${subActive === index ? "，当前" : ""}`}
                             disabled={Boolean(disabled)}
                             onPointerEnter={() => setSubActive(index)}
                             onClick={() =>
@@ -3221,6 +3250,7 @@ export function LyoEditor({
                                 rowIndex * semanticColors.length + index;
                               return (
                                 <ColorSwatch
+                                  id={`${blockMenuIdRef.current}-color-item-${item}`}
                                   key={color}
                                   color={color}
                                   kind={kind}

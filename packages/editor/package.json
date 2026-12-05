@@ -6,6 +6,7 @@
     "@lyo/doc-schema": "workspace:*",
     "@lyo/host-bridge": "workspace:*",
     "highlight.js": "11.11.1",
+    "katex": "0.19.1",
     "loro-crdt": "1.19.1",
     "loro-prosemirror": "0.4.4",
     "lowlight": "3.3.0",
