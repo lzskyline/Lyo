@@ -60,6 +60,7 @@ import {
   watchFloating,
 } from "../packages/editor/src/floating";
 import {
+  createLoroPlugins,
   createLoroSession,
   EditorState,
   LyoEditor,
@@ -106,6 +107,78 @@ import {
   visibleSlashMenu,
 } from "../packages/editor/src/slashMenu";
 import { InMemoryHostBridge } from "../packages/host-bridge/src";
+
+describe("F-046 block layout controls", () => {
+  it("AC-046-01 stores image width presets and alignment through DOM round-trip", () => {
+    const image = editorSchema.nodes.image.create({
+      src: "cas:test",
+      alt: "示意图",
+      width: null,
+      widthPercent: 75,
+      align: "right",
+      caption: null,
+    });
+    const dom = DOMSerializer.fromSchema(editorSchema).serializeNode(image);
+    expect(dom.nodeName).toBe("FIGURE");
+    expect((dom as HTMLElement).dataset.widthPercent).toBe("75");
+    expect((dom as HTMLElement).dataset.align).toBe("right");
+    expect(dom.querySelector("img")?.getAttribute("src")).toBe("cas:test");
+    const wrapper = document.createElement("div");
+    wrapper.append(dom);
+    const parsed = DOMParser.fromSchema(editorSchema).parse(wrapper);
+    expect(parsed.firstChild?.attrs.widthPercent).toBe(75);
+    expect(parsed.firstChild?.attrs.align).toBe("right");
+  });
+
+  it("AC-046-02 emits a real figure caption and omits an empty caption", () => {
+    const withCaption = editorSchema.nodes.image.create({
+      src: "cas:test",
+      caption: "架构图",
+    });
+    const withDom =
+      DOMSerializer.fromSchema(editorSchema).serializeNode(withCaption);
+    expect(withDom.querySelector("figcaption")?.textContent).toBe("架构图");
+    const withoutDom = DOMSerializer.fromSchema(editorSchema).serializeNode(
+      editorSchema.nodes.image.create({ src: "cas:test", caption: null }),
+    );
+    expect(withoutDom.querySelector("figcaption")).toBeNull();
+    // 复制再粘贴：图注只能回到 attrs，不能额外变成一个段落。
+    const wrapper = document.createElement("div");
+    wrapper.append(withDom.cloneNode(true));
+    const parsed = DOMParser.fromSchema(editorSchema).parse(wrapper);
+    expect(parsed.childCount).toBe(1);
+    expect(parsed.firstChild?.type.name).toBe("image");
+    expect(parsed.firstChild?.attrs.caption).toBe("架构图");
+  });
+
+  it("AC-046-03 persists table colwidth and installs the resizing plugin", () => {
+    const cell = editorSchema.nodes.table_cell.create(
+      { colspan: 2, rowspan: 1, colwidth: [120, 240], background: "default" },
+      editorSchema.nodes.paragraph.create(),
+    );
+    const dom = DOMSerializer.fromSchema(editorSchema).serializeNode(cell);
+    expect((dom as HTMLElement).dataset.colwidth).toBe("120,240");
+    const plugins = createLoroPlugins(createLoroSession());
+    expect(
+      plugins.some((plugin) => plugin.key.includes("ColumnResizing")),
+    ).toBe(true);
+  });
+
+  it("AC-046-05 keeps the schema additive for layout attrs", async () => {
+    const schema = JSON.parse(
+      readFileSync(resolve("packages/doc-schema/schema.json"), "utf8"),
+    ) as { nodes: Record<string, { attrs?: Record<string, unknown> }> };
+    expect(schema.nodes.image.attrs).toEqual(
+      expect.objectContaining({
+        widthPercent: expect.any(Object),
+        align: expect.any(Object),
+        caption: expect.any(Object),
+      }),
+    );
+    expect(schema.nodes.table_cell.attrs).toHaveProperty("colwidth");
+    expect(schema.nodes.table_header.attrs).toHaveProperty("colwidth");
+  });
+});
 
 // AC-005-01: schema coverage, constrained colors, unknown preservation, read-only contract.
 describe("F-005 AC-005-01 schema", () => {

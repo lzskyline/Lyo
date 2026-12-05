@@ -72,6 +72,21 @@ export function imageView(
   dom.className = "lyo-image";
   dom.dataset.type = "image";
   dom.contentEditable = "false";
+  const toolbar = document.createElement("div");
+  toolbar.className = "lyo-image__toolbar";
+  toolbar.hidden = true;
+  toolbar.setAttribute("role", "toolbar");
+  toolbar.setAttribute("aria-label", "图片排版");
+  const widthGroup = document.createElement("span");
+  widthGroup.className = "lyo-image__widths";
+  const alignGroup = document.createElement("span");
+  alignGroup.className = "lyo-image__aligns";
+  const captionInput = document.createElement("input");
+  captionInput.className = "lyo-image__caption-input";
+  captionInput.type = "text";
+  captionInput.placeholder = "添加图注";
+  captionInput.setAttribute("aria-label", "图片图注");
+  toolbar.append(widthGroup, alignGroup, captionInput);
   const placeholder = document.createElement("div");
   placeholder.className = "lyo-image__placeholder";
   placeholder.setAttribute("aria-live", "polite");
@@ -90,9 +105,52 @@ export function imageView(
   let destroyed = false;
   let uploading = false;
   let img: HTMLImageElement | undefined;
+  const caption = document.createElement("figcaption");
+  caption.className = "lyo-image__caption";
   let sha256: string | undefined;
   let retained: CachedImage | undefined;
   let actions = getActions();
+
+  function updateNode(attrs: Record<string, unknown>) {
+    const position = getPos();
+    if (position === undefined || !view.editable) return;
+    const latest = view.state.doc.nodeAt(position);
+    if (!latest || latest.type !== node.type) return;
+    view.dispatch(
+      view.state.tr.setNodeMarkup(position, undefined, {
+        ...latest.attrs,
+        ...attrs,
+      }),
+    );
+  }
+
+  function addButton(label: string, group: HTMLElement, action: () => void) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = label;
+    button.addEventListener("click", action);
+    group.append(button);
+    return button;
+  }
+
+  for (const width of [25, 50, 75, 100]) {
+    const button = addButton(`${width}%`, widthGroup, () =>
+      updateNode({ widthPercent: width }),
+    );
+    button.dataset.widthPercent = String(width);
+  }
+  for (const [align, label] of [
+    ["left", "左对齐"],
+    ["center", "居中"],
+    ["right", "右对齐"],
+  ] as const) {
+    const button = addButton(label, alignGroup, () => updateNode({ align }));
+    button.dataset.align = align;
+  }
+  captionInput.addEventListener("change", () => {
+    updateNode({ caption: captionInput.value.trim() || null });
+  });
+  dom.append(toolbar);
 
   function canUpload() {
     return (
@@ -116,12 +174,37 @@ export function imageView(
   }
 
   function applyAttrs() {
-    dom.dataset.align = node.attrs.align;
+    dom.dataset.align = ["left", "center", "right"].includes(node.attrs.align)
+      ? node.attrs.align
+      : "center";
+    const percent = Number(node.attrs.widthPercent);
+    if (Number.isInteger(percent) && percent >= 1 && percent <= 100) {
+      dom.dataset.widthPercent = String(percent);
+    } else {
+      delete dom.dataset.widthPercent;
+    }
+    captionInput.value = node.attrs.caption ?? "";
+    caption.hidden = !node.attrs.caption;
+    caption.textContent = node.attrs.caption ?? "";
+    for (const button of widthGroup.querySelectorAll("button"))
+      button.setAttribute(
+        "aria-pressed",
+        String(button.dataset.widthPercent === dom.dataset.widthPercent),
+      );
+    for (const button of alignGroup.querySelectorAll("button"))
+      button.setAttribute(
+        "aria-pressed",
+        String(button.dataset.align === dom.dataset.align),
+      );
     if (!img) return;
     img.alt = node.attrs.alt ?? "";
     const width = node.attrs.width;
     if (Number.isSafeInteger(width) && width > 0) img.width = width;
     else img.removeAttribute("width");
+    if (Number.isInteger(percent) && percent >= 1 && percent <= 100)
+      img.style.inlineSize = `${percent}%`;
+    else img.style.removeProperty("inline-size");
+    if (!dom.contains(caption)) dom.append(caption);
   }
 
   function showImage(src: string) {
@@ -132,7 +215,7 @@ export function imageView(
     img = next;
     applyAttrs();
     next.src = src;
-    dom.append(next);
+    dom.append(next, caption);
     dom.dataset.state = "ready";
     placeholder.hidden = true;
   }
@@ -258,12 +341,20 @@ export function imageView(
       else applyAttrs();
       return true;
     },
-    selectNode: () => dom.classList.add("ProseMirror-selectednode"),
-    deselectNode: () => dom.classList.remove("ProseMirror-selectednode"),
+    selectNode: () => {
+      dom.classList.add("ProseMirror-selectednode");
+      toolbar.hidden = false;
+    },
+    deselectNode: () => {
+      dom.classList.remove("ProseMirror-selectednode");
+      toolbar.hidden = true;
+    },
     stopEvent: (event) =>
       !["dragover", "drop", "paste"].includes(event.type) &&
       event.target instanceof Node &&
-      (upload.contains(event.target) || input.contains(event.target)),
+      (upload.contains(event.target) ||
+        input.contains(event.target) ||
+        toolbar.contains(event.target)),
     ignoreMutation: () => true,
     destroy() {
       destroyed = true;

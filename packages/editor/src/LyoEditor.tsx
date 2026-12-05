@@ -585,7 +585,13 @@ function diagramView(
   disableTextCorrection(source);
   source.setAttribute("aria-label", "图表源码");
   const copy = copyButton(document, "复制源码", () => source.value);
-  controls.append(engineButton, modes, copy.button);
+  const zoomOut = controlButton(document, "−");
+  zoomOut.setAttribute("aria-label", "缩小图表");
+  const zoomIn = controlButton(document, "+");
+  zoomIn.setAttribute("aria-label", "放大图表");
+  const resetZoom = controlButton(document, "100%");
+  resetZoom.setAttribute("aria-label", "复位图表视图");
+  controls.append(engineButton, modes, copy.button, zoomOut, zoomIn, resetZoom);
   const preview = document.createElement("div");
   preview.className = "lyo-diagram-block__preview";
   preview.setAttribute("aria-label", "图表预览");
@@ -612,6 +618,37 @@ function diagramView(
   let lastKey = "";
   let succeeded = false;
   let previewOnSuccess = false;
+  let scale = 1;
+  let panX = 0;
+  let panY = 0;
+  let dragging = false;
+  let dragStart:
+    | { x: number; y: number; panX: number; panY: number }
+    | undefined;
+
+  const applyViewport = () => {
+    // 变换只作用在已渲染的 SVG 上：预览容器保留原有布局盒与 overflow，
+    // 缩放平移不会把整个图表块撑出正文列。
+    const target = preview.querySelector("svg");
+    if (target) {
+      target.style.transform = `translate(${panX}px, ${panY}px) scale(${scale})`;
+      target.style.transformOrigin = "center center";
+    }
+    preview.dataset.zoom = String(scale);
+  };
+  const resetViewport = () => {
+    scale = 1;
+    panX = 0;
+    panY = 0;
+    applyViewport();
+  };
+  const adjustZoom = (delta: number) => {
+    scale = Math.min(4, Math.max(0.25, Number((scale + delta).toFixed(2))));
+    applyViewport();
+  };
+  zoomOut.addEventListener("click", () => adjustZoom(-0.25));
+  zoomIn.addEventListener("click", () => adjustZoom(0.25));
+  resetZoom.addEventListener("click", resetViewport);
 
   const closeMenu = anchoredMenu(engineButton, engineMenu, view.dom, () =>
     engineMenu.querySelector('[aria-checked="true"]'),
@@ -692,6 +729,7 @@ function diagramView(
         preview.innerHTML = result.svg;
         succeeded = true;
         showError("");
+        applyViewport();
         if (previewOnSuccess) setMode("preview");
       }
     } catch (reason) {
@@ -740,8 +778,45 @@ function diagramView(
     previewOnSuccess = false;
   });
   preview.addEventListener("dblclick", () => {
-    if (view.editable) setMode("split", true);
+    // 已缩放/平移时双击复位；未缩放时保留原有的「双击进入源码」入口。
+    if (mode === "preview" && (scale !== 1 || panX !== 0 || panY !== 0))
+      resetViewport();
+    else if (view.editable) setMode("split", true);
   });
+  preview.addEventListener("pointerdown", (event) => {
+    if (mode !== "preview") return;
+    dragging = true;
+    dragStart = { x: event.clientX, y: event.clientY, panX, panY };
+    preview.setPointerCapture(event.pointerId);
+  });
+  preview.addEventListener("pointermove", (event) => {
+    if (!dragging || !dragStart) return;
+    panX = dragStart.panX + event.clientX - dragStart.x;
+    panY = dragStart.panY + event.clientY - dragStart.y;
+    applyViewport();
+  });
+  const stopDragging = (event: PointerEvent) => {
+    dragging = false;
+    dragStart = undefined;
+    if (preview.hasPointerCapture(event.pointerId))
+      preview.releasePointerCapture(event.pointerId);
+  };
+  preview.addEventListener("pointerup", stopDragging);
+  preview.addEventListener("pointercancel", stopDragging);
+  dom.addEventListener("keydown", (event) => {
+    if (mode !== "preview" || event.isComposing) return;
+    if (event.key === "+" || event.key === "=") {
+      event.preventDefault();
+      adjustZoom(0.25);
+    } else if (event.key === "-" || event.key === "_") {
+      event.preventDefault();
+      adjustZoom(-0.25);
+    } else if (event.key === "0") {
+      event.preventDefault();
+      resetViewport();
+    }
+  });
+  applyViewport();
   source.addEventListener("keydown", (event) => {
     if (event.isComposing || event.keyCode === 229) return;
     if (
@@ -838,7 +913,8 @@ function diagramView(
       event.target instanceof Node &&
       (controls.contains(event.target) ||
         event.target === source ||
-        event.type === "dblclick"),
+        event.type === "dblclick" ||
+        event.type.startsWith("pointer")),
     ignoreMutation: () => true,
     refresh() {
       updateVisibility();

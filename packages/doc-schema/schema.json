@@ -37,7 +37,8 @@
     "table_header": {
       "attrs": {
         "colspan": { "type": "integer", "default": 1 },
-        "rowspan": { "type": "integer", "default": 1 }
+        "rowspan": { "type": "integer", "default": 1 },
+        "colwidth": { "type": "array", "optional": true, "items": { "type": "integer", "minimum": 1 } }
       },
       "content": "block+"
     },
@@ -45,7 +46,8 @@
       "attrs": {
         "colspan": { "type": "integer", "default": 1 },
         "rowspan": { "type": "integer", "default": 1 },
-        "background": { "$ref": "#/semantic_colors" }
+        "background": { "$ref": "#/semantic_colors" },
+        "colwidth": { "type": "array", "optional": true, "items": { "type": "integer", "minimum": 1 } }
       },
       "content": "block+"
     },
@@ -53,7 +55,10 @@
       "attrs": {
         "src": { "type": "string" },
         "alt": { "type": "string", "optional": true },
-        "width": { "type": "integer", "optional": true }
+        "width": { "type": "integer", "optional": true },
+        "widthPercent": { "type": "integer", "optional": true, "minimum": 1, "maximum": 100 },
+        "align": { "type": "string", "enum": ["left", "center", "right"], "default": "center" },
+        "caption": { "type": "string", "optional": true }
       }
     },
     "file_attachment": {

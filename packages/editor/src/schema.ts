@@ -34,6 +34,26 @@ function positiveSpan(value: string | null): number {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : 1;
 }
 
+function parseColwidth(
+  value: string | null | undefined,
+  colspan = 1,
+): number[] | null {
+  if (!value) return null;
+  const widths = value.split(",").map((part) => Number(part.trim()));
+  return widths.length === colspan &&
+    widths.every((width) => Number.isInteger(width) && width > 0)
+    ? widths
+    : null;
+}
+
+function colwidthAttr(value: unknown): string | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const widths = value.filter(
+    (width): width is number => Number.isInteger(width) && width > 0,
+  );
+  return widths.length > 0 ? widths.join(",") : undefined;
+}
+
 const nodeSpecs: Record<string, NodeSpec> = {
   doc: { content: "block+" },
   paragraph: {
@@ -239,7 +259,10 @@ const nodeSpecs: Record<string, NodeSpec> = {
           return {
             colspan: positiveSpan(element.getAttribute("colspan")),
             rowspan: positiveSpan(element.getAttribute("rowspan")),
-            colwidth: null,
+            colwidth: parseColwidth(
+              element.dataset.colwidth,
+              positiveSpan(element.getAttribute("colspan")),
+            ),
             background: normalizeSemanticColor(element.dataset.background),
           };
         },
@@ -250,6 +273,9 @@ const nodeSpecs: Record<string, NodeSpec> = {
       {
         colspan: node.attrs.colspan,
         rowspan: node.attrs.rowspan,
+        ...(colwidthAttr(node.attrs.colwidth)
+          ? { "data-colwidth": colwidthAttr(node.attrs.colwidth) }
+          : {}),
         "data-background": normalizeSemanticColor(node.attrs.background),
       },
       0,
@@ -272,7 +298,10 @@ const nodeSpecs: Record<string, NodeSpec> = {
           return {
             colspan: positiveSpan(element.getAttribute("colspan")),
             rowspan: positiveSpan(element.getAttribute("rowspan")),
-            colwidth: null,
+            colwidth: parseColwidth(
+              element.dataset.colwidth,
+              positiveSpan(element.getAttribute("colspan")),
+            ),
             background: normalizeSemanticColor(element.dataset.background),
           };
         },
@@ -283,6 +312,9 @@ const nodeSpecs: Record<string, NodeSpec> = {
       {
         colspan: node.attrs.colspan,
         rowspan: node.attrs.rowspan,
+        ...(colwidthAttr(node.attrs.colwidth)
+          ? { "data-colwidth": colwidthAttr(node.attrs.colwidth) }
+          : {}),
         "data-background": normalizeSemanticColor(node.attrs.background),
       },
       0,
@@ -293,6 +325,7 @@ const nodeSpecs: Record<string, NodeSpec> = {
       src: {},
       alt: optionalString,
       width: { default: null },
+      widthPercent: { default: null },
       align: { default: "center" },
       caption: optionalString,
     },
@@ -300,25 +333,50 @@ const nodeSpecs: Record<string, NodeSpec> = {
     atom: true,
     parseDOM: [
       {
-        tag: "img[src]",
+        tag: "figure[data-type=image] img[src], img[src]",
         getAttrs: (dom) => ({
           src: (dom as HTMLImageElement).src,
           alt: (dom as HTMLImageElement).alt || null,
           width: (dom as HTMLImageElement).width || null,
-          align: (dom as HTMLElement).dataset.align ?? "center",
-          caption: (dom as HTMLElement).dataset.caption ?? null,
+          widthPercent:
+            Number(
+              (dom.parentElement as HTMLElement | null)?.dataset.widthPercent ??
+                (dom as HTMLElement).dataset.widthPercent,
+            ) || null,
+          align:
+            (dom.parentElement as HTMLElement | null)?.dataset.align ??
+            (dom as HTMLElement).dataset.align ??
+            "center",
+          caption:
+            (dom.parentElement as HTMLElement | null)?.querySelector(
+              "figcaption",
+            )?.textContent ||
+            (dom as HTMLElement).dataset.caption ||
+            null,
         }),
       },
+      // 图注已经由 getAttrs 读进 attrs；不忽略 figcaption 的话，复制带图注的图片再粘贴
+      // 会把 figcaption 的文字再解析成一个段落。
+      { tag: "figure[data-type=image] > figcaption", ignore: true },
     ],
     toDOM: (node) => [
-      "img",
+      "figure",
       {
-        src: node.attrs.src,
-        ...(node.attrs.alt ? { alt: node.attrs.alt } : {}),
-        ...(node.attrs.width ? { width: node.attrs.width } : {}),
+        "data-type": "image",
         "data-align": node.attrs.align,
-        ...(node.attrs.caption ? { "data-caption": node.attrs.caption } : {}),
+        ...(node.attrs.widthPercent
+          ? { "data-width-percent": node.attrs.widthPercent }
+          : {}),
       },
+      [
+        "img",
+        {
+          src: node.attrs.src,
+          ...(node.attrs.alt ? { alt: node.attrs.alt } : {}),
+          ...(node.attrs.width ? { width: node.attrs.width } : {}),
+        },
+      ],
+      ...(node.attrs.caption ? [["figcaption", node.attrs.caption]] : []),
     ],
   },
   file_attachment: {

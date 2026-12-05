@@ -231,8 +231,69 @@
 }
 
 .lyo-image {
+  position: relative;
+  max-inline-size: 100%;
   margin-block-end: var(--lyo-paragraph-gap);
   border-radius: var(--lyo-radius-md);
+}
+
+.lyo-image__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--lyo-space-2);
+  margin-block-end: var(--lyo-space-2);
+  padding: var(--lyo-space-1);
+  border: 1px solid var(--lyo-border-hairline);
+  border-radius: var(--lyo-radius-sm);
+  background: var(--lyo-surface-subtle);
+  color: var(--lyo-fg-secondary);
+}
+
+.lyo-image__toolbar > span {
+  display: inline-flex;
+  gap: var(--lyo-space-1);
+}
+
+.lyo-image__toolbar button {
+  min-block-size: var(--lyo-size-row);
+  padding: var(--lyo-space-1) var(--lyo-space-2);
+  border: 0;
+  border-radius: var(--lyo-radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+.lyo-image__toolbar button[aria-pressed="true"] {
+  background: var(--lyo-surface-selected);
+  color: var(--lyo-fg-primary);
+}
+
+.lyo-image__caption-input {
+  min-inline-size: 0;
+  flex: 1 1 var(--lyo-size-menu-compact);
+  min-block-size: var(--lyo-size-row);
+  padding: var(--lyo-space-1) var(--lyo-space-2);
+  border: 1px solid var(--lyo-border-default);
+  border-radius: var(--lyo-radius-sm);
+  background: var(--lyo-field-bg);
+  color: var(--lyo-fg-primary);
+  font: inherit;
+}
+
+.lyo-image__caption {
+  margin-block-start: var(--lyo-space-2);
+  color: var(--lyo-fg-secondary);
+  font:
+    var(--lyo-weight-regular) var(--lyo-type-13) / var(--lyo-leading-13)
+    var(--lyo-font-ui);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.lyo-image__caption[hidden] {
+  display: none;
 }
 
 .lyo-image[data-align="center"] img {
@@ -241,6 +302,15 @@
 
 .lyo-image[data-align="right"] img {
   margin-inline-start: auto;
+}
+
+/* 图注跟随图片对齐，否则右对齐的图片会配一条居中的图注。 */
+.lyo-image[data-align="left"] .lyo-image__caption {
+  text-align: start;
+}
+
+.lyo-image[data-align="right"] .lyo-image__caption {
+  text-align: end;
 }
 
 .lyo-editor .ProseMirror ::selection {
@@ -416,6 +486,31 @@
   border-block-end: 1px solid var(--lyo-border-default);
   vertical-align: top;
   text-align: start;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+/* columnResizing 会把表格包进 div.tableWrapper 并用 colgroup 驱动列宽；
+   拖宽超过正文列时在 wrapper 内横向滚动，不撑破文档滚动容器。 */
+.lyo-editor .ProseMirror .tableWrapper {
+  max-inline-size: 100%;
+  overflow-x: auto;
+}
+
+.lyo-editor .ProseMirror .column-resize-handle {
+  position: absolute;
+  z-index: var(--lyo-z-toolbar);
+  inset-block: 0;
+  inset-inline-end: calc(var(--lyo-space-2) * -1);
+  inline-size: var(--lyo-space-2);
+  background: var(--lyo-accent);
+  opacity: var(--lyo-opacity-muted);
+  /* prosemirror-tables 用 mousemove 的 clientX 判定拖拽起点，手柄必须不拦截事件。 */
+  pointer-events: none;
+}
+
+.lyo-editor .ProseMirror.resize-cursor {
+  cursor: col-resize;
 }
 
 .lyo-editor .ProseMirror tr > :last-child {
@@ -1323,6 +1418,12 @@
   min-block-size: var(--lyo-size-diagram-source-min);
   overflow: auto;
   padding: var(--lyo-space-4);
+  cursor: grab;
+  touch-action: none;
+}
+
+.lyo-diagram-block__preview:active {
+  cursor: grabbing;
 }
 
 .lyo-diagram-block__preview > svg {

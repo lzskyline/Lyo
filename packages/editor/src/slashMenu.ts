@@ -298,6 +298,7 @@ function createSlashBlock(
       src: "",
       alt: null,
       width: null,
+      widthPercent: null,
       align: "center",
       caption: null,
     });

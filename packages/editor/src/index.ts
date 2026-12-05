@@ -12,7 +12,12 @@ import {
   type EditorState as EditorStateType,
   Plugin,
 } from "prosemirror-state";
-import { fixTables, tableEditing, tableNodes } from "prosemirror-tables";
+import {
+  columnResizing,
+  fixTables,
+  tableEditing,
+  tableNodes,
+} from "prosemirror-tables";
 
 export * from "./clipboardNormalizer";
 export * from "./tables";
@@ -91,6 +96,10 @@ export function createLoroPlugins(session: LoroSession): Plugin[] {
       },
     }),
     LoroUndoPlugin({ doc: session.doc, undoManager: session.undoManager }),
+    // defaultCellMinWidth: 0 keeps unresized tables on the existing
+    // `inline-size: 100%` layout; prosemirror-tables would otherwise pin a
+    // 100px-per-column min-width and push wide tables out of the text column.
+    columnResizing({ handleWidth: 8, defaultCellMinWidth: 0 }),
     tableEditing(),
   ];
 }

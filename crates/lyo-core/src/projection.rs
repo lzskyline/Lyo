@@ -485,6 +485,15 @@ fn collect_loro_text(value: &serde_json::Value, text: &mut String) {
             collect_loro_text(child, text);
         }
     }
+    if value.get("nodeName").and_then(serde_json::Value::as_str) == Some("image") {
+        if let Some(caption) = value
+            .get("attributes")
+            .and_then(|attributes| attributes.get("caption"))
+            .and_then(serde_json::Value::as_str)
+        {
+            text.push_str(caption);
+        }
+    }
     for key in ["meta", "text", "children", "content"] {
         if let Some(child) = value.get(key) {
             collect_loro_text(child, text);

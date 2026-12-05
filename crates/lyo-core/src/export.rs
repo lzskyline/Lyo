@@ -831,11 +831,19 @@ fn markdown_block(node: &DocumentNode) -> String {
         "code_block" => fenced(node.attr("language"), &node.text_content()),
         "diagram" => fenced(node.attr("engine"), node.attr("source")),
         "math_block" => format!("$$\n{}\n$$", node.attr("source")),
-        "image" => format!(
-            "![{}]({})",
-            markdown_text(node.attr("alt")),
-            markdown_destination(asset_destination(node))
-        ),
+        "image" => {
+            let image = format!(
+                "![{}]({})",
+                markdown_text(node.attr("alt")),
+                markdown_destination(asset_destination(node))
+            );
+            let caption = node.attr("caption").trim();
+            if caption.is_empty() {
+                image
+            } else {
+                format!("{image}\n\n{}", markdown_text(caption))
+            }
+        }
         "file_attachment" => format!(
             "[{}]({})",
             markdown_text(node.attr("name")),
@@ -1025,7 +1033,13 @@ const PAGE_TEMPLATE: &str = r#"
   else if kind == "math_block" { align(center, emph(attrs(node, "source"))) }
   else if kind == "diagram" or kind == "image" {
     let file = attrs(node, "pdf_asset")
-    if file != "" { block(align(center, image(file, width: 90%))) }
+    if file != "" {
+      if kind == "image" and attrs(node, "caption").trim() != "" {
+        grid(columns: 1fr, image(file, width: 90%), text(fill: color("gray", 0), attrs(node, "caption")))
+      } else {
+        block(align(center, image(file, width: 90%)))
+      }
+    }
     else if kind == "diagram" { raw(attrs(node, "source"), block: true) }
     else { par(attrs(node, "alt")) }
   }

@@ -509,3 +509,100 @@ describe("AC-020-05 diagram theme and card", () => {
     }
   });
 });
+
+describe("F-046 diagram viewport", () => {
+  it("AC-046-04 zooms and pans the rendered SVG while keeping the block layout fixed", async () => {
+    vi.useFakeTimers();
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    const snapshot = {
+      type: "doc",
+      content: [
+        {
+          type: "diagram",
+          attrs: { engine: "mermaid", source: mermaidSource },
+        },
+      ],
+    };
+    const render = vi.fn(async () => ({ svg }));
+    try {
+      act(() =>
+        root.render(
+          createElement(LyoEditor, {
+            docId: "diagram-viewport",
+            initialSnapshot: snapshot,
+            renderDiagram: render,
+          }),
+        ),
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(500);
+      });
+      const block = host.querySelector<HTMLElement>(".lyo-diagram-block");
+      const preview = host.querySelector<HTMLElement>(
+        '[aria-label="图表预览"]',
+      );
+      const rendered = preview?.querySelector("svg");
+      if (!block || !preview || !rendered)
+        throw new Error("Diagram preview missing");
+      expect(render).toHaveBeenCalled();
+      expect(preview.dataset.zoom).toBe("1");
+
+      const click = (label: string) => {
+        const button = [
+          ...host.querySelectorAll<HTMLButtonElement>("button"),
+        ].find((candidate) => candidate.getAttribute("aria-label") === label);
+        if (!button) throw new Error(`Control missing: ${label}`);
+        act(() => button.click());
+      };
+
+      click("放大图表");
+      expect(preview.dataset.zoom).toBe("1.25");
+      expect(rendered.style.transform).toContain("scale(1.25)");
+      // 变换只落在 SVG 上，预览容器保持原布局盒，缩放不会撑破正文列。
+      expect(preview.style.transform).toBe("");
+
+      const modes = host.querySelector('[aria-label="图表视图"]');
+      const previewMode = [...(modes?.querySelectorAll("button") ?? [])].find(
+        (button) => button.textContent === "预览",
+      );
+      if (!previewMode) throw new Error("Preview mode missing");
+      act(() => previewMode.click());
+      expect(block.dataset.mode).toBe("preview");
+
+      for (const name of [
+        "setPointerCapture",
+        "releasePointerCapture",
+        "hasPointerCapture",
+      ] as const)
+        Object.defineProperty(preview, name, {
+          value: () => false,
+          configurable: true,
+        });
+      const pointer = (type: string, clientX: number, clientY: number) =>
+        new dom.window.MouseEvent(type, { clientX, clientY, bubbles: true });
+      act(() => {
+        preview.dispatchEvent(pointer("pointerdown", 10, 10));
+        preview.dispatchEvent(pointer("pointermove", 40, 25));
+        preview.dispatchEvent(pointer("pointerup", 40, 25));
+      });
+      expect(rendered.style.transform).toContain("translate(30px, 15px)");
+
+      const doubleClick = () =>
+        act(() =>
+          preview.dispatchEvent(
+            new dom.window.MouseEvent("dblclick", { bubbles: true }),
+          ),
+        );
+      doubleClick();
+      expect(preview.dataset.zoom).toBe("1");
+      expect(rendered.style.transform).toContain("translate(0px, 0px)");
+      // 未缩放时双击仍然进入分栏源码，保留原有入口。
+      doubleClick();
+      expect(block.dataset.mode).toBe("split");
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  });
+});

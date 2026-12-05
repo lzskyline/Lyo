@@ -1150,7 +1150,7 @@
       "title": "块级排版能力（图片宽度/对齐/图注、表格列宽拖拽、图表缩放）",
       "phase": "P3",
       "spec": "docs/specs/046-block-layout-controls.md",
-      "status": "todo",
+      "status": "done",
       "depends_on": ["F-035", "F-023", "F-022", "F-005"],
       "acceptance": [
         "AC-046-01",
@@ -1159,8 +1159,33 @@
         "AC-046-04",
         "AC-046-05"
       ],
+      "evidence": {
+        "executor": "codex/icodeproxy/gpt-6.2-sol",
+        "commands": [
+          "just check",
+          "just verify",
+          "node scripts/harness/check-specs.mjs --verify-ac F-046"
+        ],
+        "summary": "委派实现图片宽度档位/对齐/真实 figcaption（可导出、可搜索）、表格 columnResizing({ handleWidth: 8, defaultCellMinWidth: 0 }) + colwidth DOM 往返、图表预览缩放平移（纯视图态）。主控审查 diff 后自行修补 8 处（含不存在的 --lyo-accent-primary、手柄 pointer-events、.tableWrapper 横向滚动、defaultCellMinWidth 100 撑破未设列宽的表、缩放只变换 SVG、figcaption 被再解析成段落、图注不跟随对齐、Typst 用例的 LWW 与时间戳假通过），补 3 条可判别测试，复跑全量门禁（362 Vitest / 89 Rust nextest / 5 fuzz / 10 harness / Vite build），并用 scene35 浏览器实测 17 项全通过（真实鼠标拖拽列宽、图表缩放夹到 4、640px 窄视口与深色）；输入性能 8.32–8.43 ms/字符，与 F-043 基线持平。",
+        "date": "2026-12-05"
+      },
+      "notes": "图片只有 src/alt（imageView.ts:118-125,205-209；doc-schema 缺 align/caption）；表格 colwidth 恒 null 且未启用 columnResizing；图表只有 source/split/preview 无缩放平移。实现由 GPT-6.2 Sol 委派完成；doc-schema 仅新增 image 的 widthPercent/align/caption 与 table_cell/table_header 的 colwidth 可选属性（schema_version 未变），Rust 侧补 caption 的 Markdown/Typst 导出与 plain text/chunks 索引。已知限制：Escape 不取消图片节点选中；外部 HTML 的 <figure> 若无 data-type=\"image\"，图注文字仍会作为段落进入文档；图表缩放不写入文档。"
+    },
+    {
+      "id": "F-047",
+      "title": "门禁与证据加固（token 存在性 / 性能采样 / AC 结构化校验 / 性能与体积门禁）",
+      "phase": "P3",
+      "spec": "docs/specs/047-harness-hardening.md",
+      "status": "todo",
+      "depends_on": [],
+      "acceptance": [
+        "AC-047-01",
+        "AC-047-02",
+        "AC-047-03",
+        "AC-047-04"
+      ],
       "evidence": null,
-      "notes": "图片只有 src/alt（imageView.ts:118-125,205-209；doc-schema 缺 align/caption）；表格 colwidth 恒 null 且未启用 columnResizing；图表只有 source/split/preview 无缩放平移。"
+      "notes": "收口 backlog B-17 / B-18 / B-20 / B-21：check-tokens 不校验 var(--lyo-*) 存在性（F-045 写出不存在的 --lyo-surface-secondary 仍全绿）；性能预算用例单次墙钟采样在全量并行下两次失败（51.84ms / 53.87ms，预算 50ms，不放宽）；check-specs --verify-ac 是子串匹配（11 个 AC 仅靠注释、7 个自指）；编辑器输入/滚动基线与安装包体积（PRD ≤40MB）无可复跑门禁，68 个 /tmp 证据路径 23 个已失效。为避免与其它 feature 争用共享工作树，排在其后实施。"
     }
 
   ],

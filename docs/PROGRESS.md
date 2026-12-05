@@ -2,6 +2,15 @@
 
 > 仅滚动保留最近 20 条，更早记录留在 git 历史。
 
+- **2026-12-05** | 主控：MiniMax M4 | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-046
+  - 块级排版能力（`F-046`）：图片 NodeView 增加 25/50/75/100% 宽度档位、左中右对齐与真实 `figcaption` 编辑入口（选中图片才显示工具条），新增可选 `widthPercent`；表格启用 `columnResizing({ handleWidth: 8, defaultCellMinWidth: 0 })` 并让 `colwidth` 通过 `data-colwidth` 在 DOM 与 ProseMirror 之间往返；图表预览支持缩放（按钮与 `+` / `-` / `0` 快捷键，0.25–4）与指针拖拽平移、双击复位，纯视图态不写入文档。`packages/doc-schema/schema.json` 仅新增 `image.widthPercent` / `align` / `caption` 与 `table_cell` / `table_header` 的 `colwidth` 可选属性（`schema_version` 未变）；Rust 侧 Markdown / Typst 导出补图注，投影把 image caption 并入 plain text 与 chunks。
+  - 主控审查 diff（584+/30-，无越界文件）后自行修补 8 处：不存在的 `--lyo-accent-primary` 改为 `--lyo-accent`；列宽手柄改 `pointer-events: none`（插件靠 mousemove 的 clientX 判定拖拽起点，手柄拦截事件会让拖拽失效）；新增 `.tableWrapper` 横向滚动与 `.resize-cursor`；`defaultCellMinWidth: 0`（默认 100px 会给未设列宽的表加 `min-width`，把宽表推出正文列）；缩放只变换已渲染 `<svg>` 并在写入 `innerHTML` 后立即 `applyViewport()`；预览态双击改为「已缩放才复位，否则进入分栏」；`image.parseDOM` 追加 `figure[data-type=image] > figcaption` 的 ignore 规则（否则带图注的图片复制再粘贴会多出一个图注段落）；图注跟随图片对齐（`text-align: start` / `end`）。
+  - 判别性测试：`tests/diagrams.test.ts` 图表缩放 / 平移 / 双击行为用例（替换 `tests/editor.test.ts` 里的源码字符串断言）；`tests/editor.test.ts` 图注用例追加剪贴板重解析断言（`childCount === 1`、首节点为 image、`attrs.caption` 保留）；`crates/lyo-core/tests/f046_ac.rs` 的 Typst 用例重写为两个独立页面（标题相同）分别导出并断言 `with_caption.len() > without_caption.len()`——原用例在同一页连续应用两次更新（属性冲突按 LWW 决胜）且 `assert_ne!` 会被 PDF 时间戳差异假通过。
+  - 实测（无头 Chrome 1440×900@2x + CDP `scene35`，17 项全 PASS）：图片离线渲染 + 初始图注 + 未选中时工具条隐藏 + 无游离图注段落；真实点击选中后出现 4 个宽度 + 3 个对齐 + 图注输入；50% → `inline-size: 50%`（图片 344px、容器仍 688px）；右对齐与图注修改生效；取消选中后工具条隐藏；未拖拽表格 688px 且 `colwidth` 为空；悬停列边框出现 8×48 手柄与 `resize-cursor`；真实鼠标拖拽 +120px → `colwidth` 349、表格仍 688px、无横向溢出；图表放大到 1.5 / 夹到 4 / 拖拽平移 `translate(40px, 20px) scale(4)` / 复位 / 默认缩放下双击进入分栏，块宽始终 688px；深色主题下工具条、图注、手柄颜色均有定义；640×900 窄视口无横向溢出（表格 528px 在 wrapper 内滚动）。输入性能 `perf1` 两次采样 8.32 / 8.43 ms 每字符、layout 1.40 / 1.45、style 0.80 / 0.75、滚动 avg 16.54–16.59 / p95 18.2–18.4 / max 18.7ms，与 F-043 基线（8.15–8.47）持平。
+  - 门禁：`just check` 退出码 0，`just verify` 退出码 0（362 Vitest + 89 Rust nextest + 5 fuzz + 10/10 harness + Vite build），`check-specs --verify-ac F-046` 输出 `check-specs: ok`。首轮全量门禁因主控自己写的 Typst 用例失败（EXIT=100），修正后复跑通过。
+  - 已知限制：Escape 不会取消图片节点选中（点击别处才取消）；外部 HTML 的 `<figure>` 若无 `data-type="image"`，图注文字仍会作为段落进入文档；图片粘贴后处于选中态，此时再粘贴内容会替换该图片（ProseMirror 对 NodeSelection 的标准行为）。
+  - 下一步：委派 `F-047` 门禁与证据加固（`docs/specs/047-harness-hardening.md`，收口 backlog `B-17` / `B-18` / `B-20` / `B-21`）。
+
 - **2026-12-05** | 主控：MiniMax M4 | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-045
   - KaTeX 公式渲染（`F-045`）：新增 `packages/editor/src/mathView.ts` 与 `docs/adr/0015-katex-offline-math.md`，依赖锁定 `katex@0.19.1`（懒加载，不进首屏启动图）；块公式 NodeView（预览 / 源码 textarea、键盘进入与 Escape 返回、IME 期间暂缓 dispatch），行内公式用插件状态 + 稳定 widget key 的装饰渲染；schema 的 `toDOM` / `parseDOM` 与 Rust 导出补齐。`packages/doc-schema/schema.json` 未改（`math_block` / `math_inline` 早已存在）。
   - 三轮委派与主控审查：第一轮主控实测发现行内插件每键重建全部 widget（`prosemirror-view@1.44.0` 的 `WidgetType.eq` 无稳定 `spec.key` 时判定不等）→ script 17.32 / layout 18.48 / style 44.77 ms 每字符、输入 40 字符 wall 3897ms，另发现 `--lyo-surface-secondary` 不存在、块公式键盘不可达、渲染缓存无上限等 6 处问题，委派第二轮修补；第二轮 perf5 回到 script 9.75 / layout 1.60 / style 0.80、LayoutCount 80、wall 792ms，但主控 `scene34` 实测发现行内源码被重复存储（文本 + `attrs.source`）→ 编辑后渲染与 Markdown / Typst 导出仍用旧源码，委派第三轮改为 text-as-truth（`mathView.ts:257` 取 `node.text`、`schema.ts:506` 粘贴解析文本优先、`export.rs:667` / `:978` 导出文本优先，`attrs.source` 退化为遗留副本，schema 未变）。第三轮明确禁止 `appendTransaction` 同步 attrs（`UndoManager` 的 `mergeInterval: 0` 会让一次编辑变成两次撤销）。
@@ -124,8 +133,3 @@
   - 代码块禁正文 mark（粘贴纯文本、旧快照加载时清洗），修复部分代码块无法换行/选中。
   - 跨块选区可删除/替换，整块剪切粘贴保序且不残留空段；块控件文案不可选，跨块高亮只覆盖文字。
   - just verify 通过（性能用例负载抖动单独复跑通过）；系统输入法候选窗待 Tauri 实机确认。
-
-- **2026-12-04** | 主控：Claude Opus 5.5 | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-027
-  - 去掉提示框灯泡图标（`F-027`）：callout NodeView 删除图标元素与对应 ignoreMutation，CSS 改为对称内边距；schema `icon` 属性保留仅不渲染，旧文档往返不丢。
-  - 主控审查 diff 无问题，复跑 `just verify`（222 Vitest + 74 Rust + 5 fuzz + 10/10 harness + Vite build）、`check-specs --verify-ac F-026/F-027` 全绿。
-  - 下一步：等待用户反馈；backlog 余 B-7、B-8。
