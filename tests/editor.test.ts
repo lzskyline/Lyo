@@ -48,6 +48,7 @@ import { stripCodeBlockMarks } from "../packages/editor/src/codeBlockContent";
 import {
   codeCaretEligible,
   codeCaretSide,
+  watchCodeCaretPosition,
 } from "../packages/editor/src/codeCaret";
 import {
   clamp,
@@ -56,6 +57,7 @@ import {
   type Rect,
   safeCoords,
   visibleBoundary,
+  watchFloating,
 } from "../packages/editor/src/floating";
 import {
   createLoroSession,
@@ -1851,7 +1853,176 @@ describe("F-034 gutter motion and nested lists", () => {
   });
 });
 
+function codeCaretHarness(options: {
+  coords: (side: number) => DOMRect;
+  preRect: DOMRect;
+  wrap?: boolean;
+  range?: { top: number; bottom: number };
+}) {
+  const shell = document.createElement("div");
+  const editor = document.createElement("div");
+  const code = document.createElement("div");
+  const pre = document.createElement("pre");
+  const text = document.createTextNode("code");
+  pre.style.lineHeight = "20px";
+  if (options.wrap) pre.dataset.wrap = "true";
+  pre.append(text);
+  code.append(pre);
+  editor.style.overflow = "auto";
+  editor.append(code);
+  const caret = document.createElement("span");
+  shell.append(editor, caret);
+  document.body.append(shell);
+  Object.defineProperty(window.Range.prototype, "getClientRects", {
+    configurable: true,
+    value: () => [],
+  });
+  for (const element of [editor, shell])
+    vi.spyOn(element, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 500, 200),
+    );
+  vi.spyOn(pre, "getBoundingClientRect").mockReturnValue(options.preRect);
+  if (options.range)
+    vi.spyOn(pre.ownerDocument, "getSelection").mockReturnValue({
+      isCollapsed: true,
+      rangeCount: 1,
+      getRangeAt: () => ({
+        startContainer: pre.firstChild,
+        getBoundingClientRect: () => options.range,
+      }),
+    } as never);
+  const view = {
+    isDestroyed: false,
+    dom: editor,
+    state: {
+      selection: {
+        head: 1,
+        $head: {
+          before: () => 0,
+          parentOffset: 1,
+          parent: { textBetween: () => "x" },
+        },
+      },
+    },
+    nodeDOM: () => code,
+    domAtPos: () => ({ node: text, offset: 0 }),
+    coordsAtPos: (_pos: number, side: number) => options.coords(side),
+  };
+  const stop = watchCodeCaretPosition(view as never, caret, 1);
+  return { caret, shell, stop };
+}
+
 describe("F-031 code caret and block handle hover", () => {
+  it("AC-043-01 keeps floating listeners stable when only a position refresh runs", () => {
+    const shell = document.createElement("div");
+    const boundary = document.createElement("div");
+    const floating = document.createElement("div");
+    shell.append(boundary, floating);
+    document.body.append(shell);
+    const add = vi.spyOn(window, "addEventListener");
+    const stop = watchFloating(
+      floating,
+      boundary,
+      () => new DOMRect(20, 20, 10, 10),
+      "bottom-start",
+      ["top-start"],
+    );
+    const registrations = add.mock.calls.filter(
+      ([type]) => type === "scroll" || type === "resize",
+    );
+    stop.refresh();
+    stop.refresh();
+    expect(
+      add.mock.calls.filter(([type]) => type === "scroll" || type === "resize"),
+    ).toHaveLength(registrations.length);
+    expect(registrations.map(([type]) => type)).toEqual(["scroll", "resize"]);
+    stop();
+    shell.remove();
+  });
+
+  it("AC-043-03 hides the code caret once it scrolls outside the pre viewport", () => {
+    // The pre scrolls horizontally on its own, so its own box is a clip that
+    // the ancestor walk in visibleBoundary cannot see.
+    const { caret, shell, stop } = codeCaretHarness({
+      coords: () => new DOMRect(400, 10, 1, 20),
+      preRect: new DOMRect(100, 0, 50, 200),
+    });
+    expect(caret.style.visibility).toBe("hidden");
+    stop();
+    shell.remove();
+  });
+
+  it("AC-043-03 keeps the code caret on the row the collapsed range occupies at a soft wrap", () => {
+    // The preferred side sits on the previous visual row; the collapsed DOM
+    // range decides the row the next character lands on.
+    const { caret, shell, stop } = codeCaretHarness({
+      coords: (side) =>
+        side === 1 ? new DOMRect(10, 100, 1, 20) : new DOMRect(10, 10, 1, 20),
+      preRect: new DOMRect(0, 0, 500, 400),
+      wrap: true,
+      range: { top: 105, bottom: 118 },
+    });
+    expect(caret.style.visibility).toBe("visible");
+    expect(caret.style.top).toBe("100px");
+    stop();
+    shell.remove();
+  });
+
+  it("AC-043-01 retains the block offset cache across composition and menu state changes", async () => {
+    const mounted = mountLyoEditor({
+      docId: "ac043-block-cache",
+      initialSnapshot: editorSchema.nodes.doc
+        .create(null, [
+          editorSchema.nodes.paragraph.create(null, editorSchema.text("甲")),
+        ])
+        .toJSON(),
+    });
+    await hydrate();
+    const view = mounted.view();
+    const editor = view.dom.parentElement as HTMLElement;
+    const shell = editor.parentElement as HTMLElement;
+    vi.spyOn(mounted.host, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 700, 200),
+    );
+    vi.spyOn(editor, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(100, 0, 600, 200),
+    );
+    vi.spyOn(shell, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(100, 0, 600, 200),
+    );
+    [...view.dom.children].forEach((block) => {
+      vi.spyOn(block, "getBoundingClientRect").mockReturnValue(
+        new DOMRect(100, 0, 600, 28),
+      );
+    });
+    const forEach = vi.spyOn(view.state.doc, "forEach");
+    const before = forEach.mock.calls.length;
+    const hover = () =>
+      act(() =>
+        view.dom.dispatchEvent(
+          new MouseEvent("pointermove", {
+            bubbles: true,
+            clientX: 108,
+            clientY: 10,
+          }),
+        ),
+      );
+    hover();
+    act(() =>
+      view.dom.dispatchEvent(
+        new CompositionEvent("compositionstart", { bubbles: true }),
+      ),
+    );
+    act(() =>
+      view.dom.dispatchEvent(
+        new CompositionEvent("compositionend", { bubbles: true }),
+      ),
+    );
+    await hydrate();
+    hover();
+    expect(forEach.mock.calls.length).toBe(before);
+  });
+
   it("AC-031-01 AC-031-04 AC-032-01 finds collapsed carets on all code lines", () => {
     const { code_block: code, paragraph, doc } = editorSchema.nodes;
     const block = doc.create(null, [

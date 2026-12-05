@@ -1127,7 +1127,7 @@ export function LyoEditor({
   const [subActive, setSubActive] = useState(0);
   const [selecting, setSelecting] = useState(false);
   const [tableScrolled, setTableScrolled] = useState(false);
-  const [, redraw] = useState(0);
+  const [renderVersion, redraw] = useState(0);
   const gutter = useRef<HTMLDivElement>(null);
   const gutterButton = useRef<HTMLButtonElement>(null);
   const blockMenu = useRef<HTMLDivElement>(null);
@@ -1144,6 +1144,25 @@ export function LyoEditor({
     { trigger: MenuTrigger; pages: PageResult[] } | undefined
   >(undefined);
   const [pages, setPages] = useState<PageResult[]>([]);
+  const triggerRef = useRef<MenuTrigger | undefined>(undefined);
+  const colorPopoverRef = useRef<typeof colorPopover>(null);
+  const floatingRefreshRef = useRef<(() => void)[]>([]);
+  const blockHandleInteractionRef = useRef({
+    composing: false,
+    trigger: false,
+    menu: false,
+  });
+  const blockHandleCacheRef = useRef<{
+    doc: ProseMirrorNode | null;
+    offsets: number[];
+  }>({ doc: null, offsets: [] });
+  triggerRef.current = trigger;
+  colorPopoverRef.current = colorPopover;
+  blockHandleInteractionRef.current = {
+    composing,
+    trigger: Boolean(trigger),
+    menu,
+  };
 
   useEffect(() => {
     const host = hostRef.current;
@@ -2121,12 +2140,14 @@ export function LyoEditor({
   };
 
   // Selection and document updates can change anchors without changing which
-  // menus are mounted. Measure the committed DOM before the next paint.
+  // menus are mounted. Keep listeners stable and only schedule a new measure
+  // for those updates.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Listener lifetime is keyed to mounted overlay modes. Mutable editor refs provide current anchors and callbacks.
   useLayoutEffect(() => {
     const view = viewRef.current;
     const shell = hostRef.current?.parentElement;
     if (!view || !shell) return;
-    const stop: (() => void)[] = [];
+    const stop: Array<(() => void) & { refresh?: () => void }> = [];
     const fit = (
       selector: string,
       anchor: () => Rect | null,
@@ -2159,7 +2180,10 @@ export function LyoEditor({
     );
     fit(
       ".lyo-slash",
-      () => (trigger ? safeCoords(view, trigger.to) : null),
+      () => {
+        const current = triggerRef.current;
+        return current ? safeCoords(view, current.to) : null;
+      },
       "bottom-start",
       "top-start",
     );
@@ -2193,7 +2217,7 @@ export function LyoEditor({
       () => selectSubmenu(null),
       0,
     );
-    if (colorPopover === "cell") {
+    if (colorPopoverRef.current === "cell") {
       const bar = shell.querySelector<HTMLElement>(".lyo-table-bar");
       const panel = bar?.querySelector<HTMLElement>(".lyo-color-popover");
       if (bar && panel) {
@@ -2228,7 +2252,7 @@ export function LyoEditor({
           win.cancelAnimationFrame(frame);
         });
       }
-    } else if (colorPopover) {
+    } else if (colorPopoverRef.current) {
       fit(
         ".lyo-pill .lyo-color-popover",
         () => {
@@ -2241,10 +2265,41 @@ export function LyoEditor({
         "top-start",
       );
     }
+    floatingRefreshRef.current = stop
+      .map((subscription) => subscription.refresh)
+      .filter((refresh): refresh is () => void => Boolean(refresh));
     return () => {
+      floatingRefreshRef.current = [];
       for (const unsubscribe of stop) unsubscribe();
     };
-  });
+  }, [
+    Boolean(trigger),
+    shouldShowPill,
+    showTableBar,
+    menu,
+    submenu,
+    colorPopover,
+    menuTarget?.topIndex,
+    menuTarget?.itemPos,
+    readOnly,
+  ]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: renderVersion is the explicit refresh signal for stable floating subscriptions.
+  useLayoutEffect(() => {
+    for (const refresh of floatingRefreshRef.current) refresh();
+  }, [renderVersion]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: renderVersion is the explicit document-change signal for refreshing the block offset cache.
+  useLayoutEffect(() => {
+    const doc = viewRef.current?.state.doc;
+    const cache = blockHandleCacheRef.current;
+    if (!doc || doc === cache.doc) return;
+    cache.doc = doc;
+    cache.offsets = [];
+    doc.forEach((_node, offset) => {
+      cache.offsets.push(offset);
+    });
+  }, [renderVersion]);
 
   useLayoutEffect(() => {
     if (trigger)
@@ -2587,13 +2642,18 @@ export function LyoEditor({
     const view = viewRef.current;
     const editor = hostRef.current;
     const shell = editor?.parentElement;
-    if (!view || !editor || !shell || readOnly || composing || trigger || menu)
-      return;
+    if (!view || !editor || !shell || readOnly) return;
     const document = editor.ownerDocument;
     const win = document.defaultView;
     if (!win) return;
-    let blockDoc: ProseMirrorNode | undefined;
-    let blockOffsets: number[] = [];
+    const cache = blockHandleCacheRef.current;
+    if (cache.doc !== view.state.doc) {
+      cache.doc = view.state.doc;
+      cache.offsets = [];
+      view.state.doc.forEach((_node, offset) => {
+        cache.offsets.push(offset);
+      });
+    }
     let frame = 0;
     let leaveTimer: ReturnType<typeof setTimeout> | undefined;
     const leave = () => {
@@ -2605,6 +2665,14 @@ export function LyoEditor({
       }, blockHandleLeaveDelay);
     };
     const update = (clientX: number, clientY: number, follow: boolean) => {
+      if (
+        blockHandleInteractionRef.current.composing ||
+        blockHandleInteractionRef.current.trigger ||
+        blockHandleInteractionRef.current.menu
+      ) {
+        leave();
+        return;
+      }
       const editorRect = editor.getBoundingClientRect();
       const shellRect = shell.getBoundingClientRect();
       const boundary = visibleBoundary(editor);
@@ -2621,20 +2689,15 @@ export function LyoEditor({
       leaveTimer = undefined;
 
       const { doc } = view.state;
-      if (doc !== blockDoc) {
-        blockDoc = doc;
-        blockOffsets = [];
-        doc.forEach((_node, offset) => {
-          blockOffsets.push(offset);
-        });
-      }
+      const cache = blockHandleCacheRef.current;
+      if (doc !== cache.doc) return;
       const target = blockHandleTargetAtY(
         view,
-        blockOffsets,
+        cache.offsets,
         editorRect,
         clientY,
       );
-      const offset = target && blockOffsets[target.topIndex];
+      const offset = target && cache.offsets[target.topIndex];
       const block = offset === null ? null : view.nodeDOM(offset);
       if (!target || offset === null || !(block instanceof Element)) {
         leave();
@@ -2703,7 +2766,7 @@ export function LyoEditor({
       win.removeEventListener("scroll", schedule, true);
       win.removeEventListener("resize", schedule);
     };
-  }, [docId, initialSnapshot, readOnly, composing, trigger, menu]);
+  }, [docId, initialSnapshot, readOnly]);
 
   return (
     <div className="lyo-editor__shell">
@@ -2904,6 +2967,9 @@ export function LyoEditor({
           {trigger.kind === "slash"
             ? (() => {
                 const items = visibleSlashMenu(trigger.query);
+                const itemIndex = new Map(
+                  items.map((item, index) => [item, index]),
+                );
                 if (!items.length)
                   return (
                     <div className="lyo-slash__empty" role="status">
@@ -2922,7 +2988,7 @@ export function LyoEditor({
                           {slashMenuGroupLabels[group]}
                         </div>
                         {groupItems.map((item) => {
-                          const index = items.indexOf(item);
+                          const index = itemIndex.get(item) ?? 0;
                           return (
                             <button
                               id={`${menuIdRef.current}-item-${index}`}
@@ -2952,7 +3018,7 @@ export function LyoEditor({
                   id={`${menuIdRef.current}-item-${index}`}
                   type="button"
                   role="menuitem"
-                  key={JSON.stringify([page.pageId, page.heading])}
+                  key={`${page.pageId}:${page.heading ?? ""}`}
                   aria-current={index === activeIndex || undefined}
                   onPointerEnter={() => hoverSlashItem(index)}
                   onMouseDown={(event) => event.preventDefault()}

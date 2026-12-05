@@ -3,6 +3,7 @@ import {
   type CSSProperties,
   type FormEvent,
   type MouseEvent,
+  memo,
   type ReactNode,
   Suspense,
   useCallback,
@@ -294,6 +295,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
   const [title, setTitle] = useState("");
   const [cache, setCache] = useState<FirstPaintCache | null>(null);
   const [outline, setOutline] = useState<OutlineItem[]>([]);
+  const MemoEditor = useMemo(() => memo(Editor), [Editor]);
   const showContextMenu = useCallback<LyoHostBridge["showContextMenu"]>(
     (items, at) => bridge.showContextMenu(items, at),
     [bridge],
@@ -705,25 +707,63 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
 
   useEffect(() => {
     if (typeof IntersectionObserver !== "function") return;
-    const headings = editorRoot.current?.querySelectorAll(
-      ".ProseMirror :is(h1,h2,h3,h4)",
-    );
-    if (!headings?.length) return;
+    // The heading list is cached per document session. Typing changes the DOM
+    // constantly, so neither the intersection callback nor the mutation
+    // callback may re-query the whole editor tree on every event.
+    let headings: Element[] = [];
+    const observed = new Set<Element>();
     const observer = new IntersectionObserver(
       (entries) => {
         const visible = entries.find((entry) => entry.isIntersecting);
-        if (visible) {
-          const index = Array.from(headings).indexOf(visible.target as Element);
-          if (index >= 0) setActiveHeading(index);
-        }
+        if (!visible) return;
+        const index = headings.indexOf(visible.target as Element);
+        if (index >= 0) setActiveHeading(index);
       },
       { root: editorRoot.current, threshold: 0.1 },
     );
-    headings.forEach((heading) => {
-      observer.observe(heading);
-    });
-    return () => observer.disconnect();
-  }, [doc?.session, editorOutline]);
+    const syncHeadings = () => {
+      headings = Array.from(
+        editorRoot.current?.querySelectorAll(".ProseMirror :is(h1,h2,h3,h4)") ??
+          [],
+      );
+      for (const heading of headings) {
+        if (observed.has(heading)) continue;
+        observed.add(heading);
+        observer.observe(heading);
+      }
+    };
+    syncHeadings();
+    const touchesHeading = (nodes: NodeList) =>
+      Array.from(nodes).some((node) => {
+        // nodeType keeps this independent of the Element global, which is not
+        // present in every host realm.
+        if (node.nodeType !== 1) return false;
+        const element = node as Element;
+        return (
+          element.matches("h1,h2,h3,h4") ||
+          Boolean(element.querySelector("h1,h2,h3,h4"))
+        );
+      });
+    const root = editorRoot.current;
+    const mutations =
+      typeof MutationObserver === "function"
+        ? new MutationObserver((records) => {
+            if (
+              records.some(
+                (record) =>
+                  touchesHeading(record.addedNodes) ||
+                  touchesHeading(record.removedNodes),
+              )
+            )
+              syncHeadings();
+          })
+        : undefined;
+    if (root) mutations?.observe(root, { childList: true, subtree: true });
+    return () => {
+      mutations?.disconnect();
+      observer.disconnect();
+    };
+  }, [doc?.session]);
 
   useEffect(() => installFocusModality(), []);
 
@@ -886,18 +926,27 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
         ...(isUntitled({ title }) ? { untitled: true } : {}),
       }));
       if (heading === undefined) return pages;
-      const matches = await Promise.all(
-        pages.map(async (page) =>
-          (await bridge.extractOutline(page.pageId))
-            .filter((item) =>
-              item.title
-                .toLocaleLowerCase()
-                .includes(heading.toLocaleLowerCase()),
-            )
-            .map((item) => ({ ...page, heading: item.title })),
-        ),
-      );
-      return matches.flat();
+      const normalizedHeading = heading.toLocaleLowerCase();
+      const matches: MentionPage[] = [];
+      // Every candidate page is scanned, but at most a handful of outline
+      // reads run at once so a long result list cannot flood the vault.
+      const batchSize = 5;
+      for (let start = 0; start < pages.length; start += batchSize) {
+        const batch = pages.slice(start, start + batchSize);
+        const scanned = await Promise.all(
+          batch.map(async (page) => ({
+            page,
+            outline: await bridge.extractOutline(page.pageId),
+          })),
+        );
+        for (const { page, outline } of scanned) {
+          for (const item of outline) {
+            if (item.title.toLocaleLowerCase().includes(normalizedHeading))
+              matches.push({ ...page, heading: item.title });
+          }
+        }
+      }
+      return matches;
     },
     [bridge, queryPages],
   );
@@ -1121,7 +1170,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
     () => new Map(pages.map((page) => [page.doc_id, page])),
     [pages],
   );
-  const pinned = pages.filter((page) => page.pinned);
+  const pinned = useMemo(() => pages.filter((page) => page.pinned), [pages]);
   const crumbs: PageEntry[] = [];
   const currentPage = docId ? byId.get(docId) : undefined;
   let ancestor = currentPage?.parent_id
@@ -1321,15 +1370,22 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
       [index]?.scrollIntoView?.({ block: "start", behavior: "instant" });
   }
 
-  const visibleOutline =
-    editorOutline?.map(({ level, text, position }) => ({
-      level,
-      title: text,
-      anchor_id: String(position),
-    })) ?? outline;
-  const outlineMinLevel = visibleOutline.reduce(
-    (minimum, item) => Math.min(minimum, item.level),
-    visibleOutline[0]?.level ?? 1,
+  const visibleOutline = useMemo(
+    () =>
+      editorOutline?.map(({ level, text, position }) => ({
+        level,
+        title: text,
+        anchor_id: String(position),
+      })) ?? outline,
+    [editorOutline, outline],
+  );
+  const outlineMinLevel = useMemo(
+    () =>
+      visibleOutline.reduce(
+        (minimum, item) => Math.min(minimum, item.level),
+        visibleOutline[0]?.level ?? 1,
+      ),
+    [visibleOutline],
   );
   const configured = Boolean(
     syncConfig?.vps_url ||
@@ -1660,7 +1716,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
                 </>
               ) : (
                 <Suspense fallback={preview ?? <p>正在加载正文…</p>}>
-                  <Editor
+                  <MemoEditor
                     key={doc.session}
                     docId={doc.meta.doc_id}
                     initialSnapshot={doc.bytes}

@@ -1074,7 +1074,7 @@
       "title": "编辑器渲染与交互性能",
       "phase": "P3",
       "spec": "docs/specs/043-editor-render-perf.md",
-      "status": "in_progress",
+      "status": "done",
       "depends_on": ["F-039", "F-032", "F-034"],
       "acceptance": [
         "AC-043-01",
@@ -1082,8 +1082,17 @@
         "AC-043-03",
         "AC-043-04"
       ],
-      "evidence": null,
-      "notes": "浮层 useLayoutEffect 无依赖数组（每次渲染 5 次 querySelector + 强制布局 + 重建 ResizeObserver/监听）；块手柄 effect 依赖 composing/trigger/menu（每个中文词重建 2 次 + 下次 hover 全量 doc.forEach）；标题 onChange 每键重渲整个 workspace 且 Editor 未 memo；heading IntersectionObserver 依赖 editorOutline；floating 写后读、codeCaret 每帧 ~5 次布局读。基线：输入 9.6–10.0 ms/字符。"
+      "evidence": {
+        "executor": "codex/icodeproxy/gpt-6.2-sol",
+        "commands": [
+          "just check",
+          "just verify",
+          "node scripts/harness/check-specs.mjs --verify-ac F-043"
+        ],
+        "summary": "浮层 effect 加正确依赖并暴露 watchFloating().refresh()、块手柄缓存提升到组件 ref、Editor 用 memo 隔离标题输入、置顶/大纲 useMemo、floating 改为先读后写、块菜单改 Map 索引与稳定 key；主控审查回退 codeCaret（保住 F-032 软换行与 pre 裁剪）、重写标题 IntersectionObserver（避免每键全量 querySelectorAll）、把提及查询从截断 5 页改为分批有界并发且不丢结果；全量门禁 339 Vitest / 86 Rust nextest / 5 fuzz 通过；perf1 三次实测输入 8.15–8.47 ms/字符（基线 9.6–10.0）、滚动 avg 16.56–16.66 / p95 18.3–18.4 / max 18.7–20.3、启动 shell 79.5–85.4 / FCP 104–108 ms；浮层几何与 F-043 前一致且底部翻转无跳动。",
+        "date": "2026-12-05"
+      },
+      "notes": "浮层 useLayoutEffect 无依赖数组（每次渲染 5 次 querySelector + 强制布局 + 重建 ResizeObserver/监听）；块手柄 effect 依赖 composing/trigger/menu（每个中文词重建 2 次 + 下次 hover 全量 doc.forEach）；标题 onChange 每键重渲整个 workspace 且 Editor 未 memo；heading IntersectionObserver 依赖 editorOutline；floating 写后读、codeCaret 每帧 ~5 次布局读。基线：输入 9.6–10.0 ms/字符。实现由 GPT-6.2 Sol 委派完成，主控审查 diff（361+/76-，无越界文件）后回退/改写三处（详见 spec 第 6 节「主控审查补丁」）：codeCaret 保持 F-032 行为故布局读数未减少、标题 IntersectionObserver 改为缓存 + 仅标题增删时同步、提及查询不再截断结果。"
     },
     {
       "id": "F-044",

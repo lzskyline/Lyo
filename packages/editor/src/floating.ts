@@ -199,7 +199,7 @@ export function watchFloating(
   fallbacks: readonly Placement[],
   onOutside?: () => void,
   offset?: number,
-): () => void {
+): (() => void) & { refresh: () => void } {
   const win = element.ownerDocument.defaultView ?? window;
   let frame = 0;
   const position = () => {
@@ -215,11 +215,15 @@ export function watchFloating(
       onOutside?.();
       return;
     }
+    // Read the current size before writing styles. ResizeObserver schedules a
+    // later refresh when the max width changes, so this frame never forces a
+    // synchronous layout after a style write.
+    const floating = element.getBoundingClientRect();
     element.style.maxHeight = "";
     element.style.maxWidth = `${Math.max(0, boundary.width - 16)}px`;
     const result = computePosition({
       anchor,
-      floating: element.getBoundingClientRect(),
+      floating,
       placement,
       fallbacks,
       boundary,
@@ -247,10 +251,12 @@ export function watchFloating(
   size?.observe(element);
   win.addEventListener("scroll", schedule, true);
   win.addEventListener("resize", schedule);
-  return () => {
+  const stop = (() => {
     size?.disconnect();
     win.cancelAnimationFrame(frame);
     win.removeEventListener("scroll", schedule, true);
     win.removeEventListener("resize", schedule);
-  };
+  }) as (() => void) & { refresh: () => void };
+  stop.refresh = schedule;
+  return stop;
 }

@@ -585,6 +585,158 @@ describe("F-018 dialogs & overlays", () => {
     );
   });
 
+  it("AC-043-02 AC-043-04 isolates title input so the memoized Editor does not rerender per key", async () => {
+    const bridge = memory();
+    await bridge.createPage(null, "性能标题");
+    let renders = 0;
+    let observerCreations = 0;
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor() {
+          observerCreations += 1;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const Editor = ({ docId }: { docId: string }) => {
+      renders += 1;
+      return createElement("div", { "data-page": docId });
+    };
+    const ui = await mount(bridge, Editor);
+    await ui.click(ui.get(".lyo-nav-label"));
+    const input = ui.get<HTMLInputElement>("#lyo-title");
+    const before = renders;
+    const observersBefore = observerCreations;
+    await ui.type(input, "abc");
+    expect(renders).toBe(before);
+    expect(observerCreations).toBe(observersBefore);
+  });
+
+  it("AC-043-04 keeps heading tracking off the typing path and still observes new headings", async () => {
+    const bridge = memory();
+    await bridge.createPage(null, "大纲页面");
+    const observers: {
+      callback: (
+        entries: { isIntersecting: boolean; target: Element }[],
+      ) => void;
+      targets: Element[];
+    }[] = [];
+    const mutations: { callback: (records: unknown[]) => void }[] = [];
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        callback: (
+          entries: {
+            isIntersecting: boolean;
+            target: Element;
+          }[],
+        ) => void;
+        targets: Element[] = [];
+        constructor(callback: (entries: never[]) => void) {
+          this.callback = callback as never;
+          observers.push(this);
+        }
+        observe(target: Element) {
+          this.targets.push(target);
+        }
+        disconnect() {}
+      },
+    );
+    vi.stubGlobal(
+      "MutationObserver",
+      class {
+        callback: (records: unknown[]) => void;
+        constructor(callback: (records: unknown[]) => void) {
+          this.callback = callback;
+          mutations.push(this);
+        }
+        observe() {}
+        disconnect() {}
+        takeRecords() {
+          return [];
+        }
+      },
+    );
+    const Editor = () =>
+      createElement(
+        "div",
+        { className: "ProseMirror" },
+        createElement("h2", null, "标题"),
+        createElement("p", null, "正文"),
+      );
+    const ui = await mount(bridge, Editor);
+    await ui.click(ui.get(".lyo-nav-label"));
+    const root = ui.get("article.lyo-document");
+    const pm = ui.get(".ProseMirror");
+    const observer = observers.at(-1);
+    const mutation = mutations.at(-1);
+    if (!observer || !mutation) throw new Error("no heading observers");
+    let headingQueries = 0;
+    const original = root.querySelectorAll.bind(root);
+    vi.spyOn(root, "querySelectorAll").mockImplementation(((
+      selector: string,
+    ) => {
+      if (selector.includes(":is(h1,h2,h3,h4)")) headingQueries += 1;
+      return original(selector);
+    }) as typeof root.querySelectorAll);
+    expect(observer.targets).toHaveLength(1);
+    // Typing mutates the editor DOM constantly without touching headings.
+    const typed = document.createElement("p");
+    pm.append(typed);
+    mutation.callback([{ addedNodes: [typed], removedNodes: [] }]);
+    expect(headingQueries).toBe(0);
+    // An intersection entry resolves its index from the cached list.
+    observer.callback([
+      { isIntersecting: true, target: pm.querySelector("h2") as Element },
+    ]);
+    expect(headingQueries).toBe(0);
+    // A new heading is still picked up without any document change.
+    const heading = document.createElement("h3");
+    pm.append(heading);
+    mutation.callback([{ addedNodes: [heading], removedNodes: [] }]);
+    expect(headingQueries).toBe(1);
+    expect(observer.targets).toContain(heading);
+    await ui.unmount();
+  });
+
+  it("AC-043-03 scans every heading mention candidate while bounding concurrent outline reads", async () => {
+    const bridge = memory();
+    const ids = await Promise.all(
+      Array.from({ length: 7 }, (_, index) =>
+        bridge.createPage(null, `命中页面 ${index}`),
+      ),
+    );
+    for (const [index, id] of ids.entries())
+      await updateText(bridge, id, `## 目标标题 ${index}`, `heading-${index}`);
+    let active = 0;
+    let peak = 0;
+    const extract = vi
+      .spyOn(bridge, "extractOutline")
+      .mockImplementation(async (docId: string) => {
+        active += 1;
+        peak = Math.max(peak, active);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        active -= 1;
+        return [{ anchor_id: "a", level: 2, title: `目标标题 ${docId}` }];
+      });
+    const queryMention =
+      vi.fn<(query: string, heading?: string) => Promise<unknown>>();
+    const ui = await mount(bridge, ({ onQueryPages }) => {
+      queryMention.mockImplementation(onQueryPages);
+      return createElement("div");
+    });
+    await ui.click(ui.get(`[data-context-page="${ids[0]}"] .lyo-nav-label`));
+    extract.mockClear();
+    const matches = (await queryMention("命中页面", "目标")) as unknown[];
+    expect(extract).toHaveBeenCalledTimes(7);
+    expect(peak).toBeGreaterThan(1);
+    expect(peak).toBeLessThanOrEqual(5);
+    expect(matches).toHaveLength(7);
+    await ui.unmount();
+  });
+
   it("AC-040-03 purges expired trash on startup and when opening the drawer", async () => {
     const bridge = memory();
     const purge = vi.spyOn(bridge, "purgeExpiredTrash");
