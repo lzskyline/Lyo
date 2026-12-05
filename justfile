@@ -45,6 +45,7 @@ verify:
     @just check-harness
     @just test
     @pnpm --filter @lyo/app build
+    @node scripts/perf/dist-size.mjs
 verify-recovery:
     @node scripts/verify-recovery.mjs
 release target="mac":
@@ -53,3 +54,6 @@ nightly:
     @just verify
     @just fuzz-sync 10000
     @just verify-recovery
+    @pnpm --filter @lyo/app build
+    @mkdir -p tests/reports/nightly
+    @cd apps/lyo-app && (npx vite preview --host 127.0.0.1 --port 5198 --strictPort > ../../tests/reports/nightly/editor-preview.log 2>&1 & preview_pid=$$!; trap 'kill "$$preview_pid" 2>/dev/null || true' EXIT INT TERM; ready=0; for attempt in $$(seq 1 100); do if curl -fsS http://127.0.0.1:5198/ >/dev/null; then ready=1; break; fi; sleep 0.1; done; if [ "$$ready" -ne 1 ]; then echo 'nightly: vite preview did not return HTTP 200' >&2; exit 1; fi; cd ../..; LYO_PERF_URL=http://127.0.0.1:5198/ node scripts/perf/editor-perf.mjs --json; node scripts/perf/dist-size.mjs)

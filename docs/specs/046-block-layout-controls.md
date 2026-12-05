@@ -104,4 +104,4 @@
 - 外部 HTML 若用不带 `data-type="image"` 的 `<figure>` 粘贴，图注文字仍会作为段落进入文档（ignore 规则只覆盖 `figure[data-type=image] > figcaption`）。
 - 图片粘贴后节点处于选中态，此时再粘贴内容会替换该图片（ProseMirror 对 NodeSelection 的标准行为），实测脚本需先移动光标。
 - 图表缩放/平移是纯视图态，不写入文档、不参与同步与导出；Typst 图注为单列 grid 输出。
-- 截图与 CDP 场景脚本为临时产物（`/tmp/lyo-k-*.png`），未入库。
+- 截图与 CDP 场景脚本为临时产物，未入库（不作为证据路径引用）。

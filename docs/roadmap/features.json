@@ -1176,7 +1176,7 @@
       "title": "门禁与证据加固（token 存在性 / 性能采样 / AC 结构化校验 / 性能与体积门禁）",
       "phase": "P3",
       "spec": "docs/specs/047-harness-hardening.md",
-      "status": "in_progress",
+      "status": "done",
       "depends_on": [],
       "acceptance": [
         "AC-047-01",
@@ -1184,8 +1184,21 @@
         "AC-047-03",
         "AC-047-04"
       ],
-      "evidence": null,
-      "notes": "收口 backlog B-17 / B-18 / B-20 / B-21：check-tokens 不校验 var(--lyo-*) 存在性（F-045 写出不存在的 --lyo-surface-secondary 仍全绿）；性能预算用例单次墙钟采样在全量并行下两次失败（51.84ms / 53.87ms，预算 50ms，不放宽）；check-specs --verify-ac 是子串匹配（11 个 AC 仅靠注释、7 个自指）；编辑器输入/滚动基线与安装包体积（PRD ≤40MB）无可复跑门禁，68 个 /tmp 证据路径 23 个已失效。为避免与其它 feature 争用共享工作树，排在其后实施。"
+      "evidence": {
+        "executor": "codex/icodeproxy/gpt-6.2-sol",
+        "commands": [
+          "just check",
+          "just verify",
+          "node scripts/harness/check-specs.mjs --verify-ac F-047",
+          "node scripts/harness/check-specs.mjs --strict-ac F-047",
+          "node scripts/perf/editor-perf.mjs --json",
+          "node scripts/perf/dist-size.mjs",
+          "node scripts/harness/check-evidence-paths.mjs"
+        ],
+        "summary": "check-tokens 增加 var(--lyo-*) 存在性校验（10 个组件局部派生变量显式豁免并逐个核实）；perfBudget 改为默认 3 次采样取中位数（预算值不变，100 行 Excel 粘贴仍 50ms）；check-specs 新增 --strict-ac 与 --report-ac（默认不阻塞）；新增 scripts/perf/editor-perf.mjs（无头 Chrome + CDP，接入 just nightly）与 scripts/perf/dist-size.mjs（dist ≤40MiB，接入 just verify）与 scripts/harness/check-evidence-paths.mjs（默认 report-only）。主控审查补 4 处：perf 脚本改为先建页、设 1440×900@2x、注入 shell 计时、滚动与文档形状对齐 F-043 基线、清理等 Chrome 退出；check-tokens 合并两类违规并恢复 must-fail fixture 的硬编码覆盖；nightly 显式把 LYO_PERF_URL 指向 127.0.0.1:5198（避免 localhost 先解析 ::1）；清理 044/045/046 spec 的临时目录证据路径。连续 3 次全量 just verify 全绿（366 Vitest / 89 Rust nextest / 5 fuzz / dist 27.36MiB）；perf 连跑 3 次全绿（输入 7.28–7.54 ms/字符、LayoutCount 80–81、RecalcStyleCount 55–56、滚动 avg 16.57–16.60 / p95 18.3–18.4 / max 18.6–19.1、shell 77.8–87.1、FCP 92–104）。",
+        "date": "2026-12-05"
+      },
+      "notes": "收口 backlog B-17 / B-18 / B-20 / B-21：check-tokens 不校验 var(--lyo-*) 存在性（F-045 写出不存在的 --lyo-surface-secondary 仍全绿）；性能预算用例单次墙钟采样在全量并行下两次失败（51.84ms / 53.87ms，预算 50ms，不放宽）；check-specs --verify-ac 是子串匹配（11 个 AC 仅靠注释、7 个自指）；编辑器输入/滚动基线与安装包体积（PRD ≤40MB）无可复跑门禁，68 个临时目录证据路径 23 个已失效。为避免与其它 feature 争用共享工作树，排在其后实施。实现由 GPT-6.2 Sol 委派完成，主控审查 diff 后补了 4 处并复跑全量门禁与 perf 实测。剩余债务：历史 spec 证据路径迁移（B-22）、23 个 comment-only AC 补真实测试（B-23）、just nightly 未端到端实跑、体积门禁未覆盖打包产物（tauri bundle.active 仍为 false）。"
     }
 
   ],
@@ -1246,12 +1259,15 @@
     {
       "id": "B-17",
       "title": "check-specs --verify-ac 加固：当前是对测试语料的子串匹配（scripts/harness/check-specs.mjs:41），分不清注释与真测试；11 个 AC 靠注释通过、7 个 AC 自指（\"just verify 通过\"）",
-      "area": "scripts/harness/check-specs.mjs"
+      "area": "scripts/harness/check-specs.mjs",
+      "status": "resolved",
+      "resolved_by": "F-047",
+      "resolution": "check-specs 新增 --strict-ac（AC id 必须出现在 it(/test(/describe( 的字符串参数或 Rust fn ac_0xx_0y_ 名称中，注释经 stripComments 剔除）与 --report-ac（输出 comment-only/self-reference 清单）；默认 --verify-ac 子串语义不变，不阻塞 just check。tests/harness.test.ts 覆盖注释失败、TypeScript 测试名成功、Rust 函数名成功。剩余 23 个 comment-only AC 的补测工作转入 B-23。"
     },
     {
       "id": "B-18",
-      "title": "证据与门禁补齐：specs 引用的 68 个 /tmp/lyo-* 证据路径已有 23 个不存在（spec 030/031/032 全灭）；冷启动/15KB 文档切换/输入 Event Timing P95/同步 ≤1s/Koofr ≤2min 无门禁；安装包 ≤40MB 未打包未度量（tauri.conf.json bundle.active=false）",
-      "area": "docs/specs/** + tests/perf-budget.ts + apps/lyo-app/src-tauri/tauri.conf.json"
+      "title": "证据与门禁补齐（剩余部分）：15KB 文档切换、输入 Event Timing P95、同步 ≤1s、Koofr ≤2min 仍无可复跑门禁；安装包 ≤40MB 只在 dist 上有阈值，打包产物未度量（tauri.conf.json bundle.active=false）。F-047 已收口的部分：编辑器输入/滚动/启动 perf 门禁（just nightly）、dist 体积阈值（just verify）、证据路径校验脚本（check-evidence-paths，默认 report-only）；历史证据路径迁移见 B-22",
+      "area": "tests/perf-budget.ts + apps/lyo-app/src-tauri/tauri.conf.json + scripts/perf/**"
     },
     {
       "id": "B-19",
@@ -1261,12 +1277,28 @@
     {
       "id": "B-20",
       "title": "check-tokens 增加 token 存在性校验：当前只拦硬编码颜色/字号/行高/字体族，不校验 var(--lyo-*) 是否真实存在；F-045 第一轮在 packages/editor/src/editor.css:908 写了不存在的 --lyo-surface-secondary（死代码，视觉被更高优先级的旧规则掩盖）",
-      "area": "scripts/harness/check-tokens.mjs"
+      "area": "scripts/harness/check-tokens.mjs",
+      "status": "resolved",
+      "resolved_by": "F-047",
+      "resolution": "check-tokens 现在把 CSS 中每个 var(--lyo-*)（含 fallback）与 packages/design-tokens/src/generated/tokens.css 的定义集合比对，缺失即按 path:line --token 失败；10 个组件局部派生变量在脚本内显式豁免并带 TODO(main-control)，主控已逐个核实（9 个在产品 CSS 有定义，--lyo-shell-depth 由 index.tsx 内联样式提供并在 ui.css 带 fallback）。两类违规合并收集后统一失败，must-fail fixture 同时覆盖硬编码值与缺失 token。"
     },
     {
       "id": "B-21",
       "title": "F-006 剪贴板性能预算用例（tests/tables-clipboard.test.ts 的「100 行 Excel 粘贴在性能预算内」，perfBudget(50) 单次墙钟采样）在全量并行门禁下偶发失败（实测 51.84ms，单独重跑 3 次均通过，重跑全量 just verify 通过）；建议改为多次采样取中位数或只在专用 perf 门禁里跑，不要直接放宽预算",
-      "area": "tests/tables-clipboard.test.ts + tests/perf-budget.ts"
+      "area": "tests/tables-clipboard.test.ts + tests/perf-budget.ts",
+      "status": "resolved",
+      "resolved_by": "F-047",
+      "resolution": "tests/perf-budget.ts 的 perfBudget(base, measure?) 增加采样支持：默认 LYO_PERF_BUDGET_SAMPLES=3，取中位数（可用环境变量回到 1 次）；预算值本身未放宽（100 行 Excel 粘贴仍为 50ms，LYO_PERF_BUDGET_SCALE 语义不变）。主控连续 3 次全量 just verify 全部通过。"
+    },
+    {
+      "id": "B-22",
+      "title": "历史 spec 与 features.json 的证据路径迁移：node scripts/harness/check-evidence-paths.mjs 报 8 个缺失的仓库相对路径 + 78 个系统临时目录引用（spec 030/031/032 引用已失效的临时截图路径）；需要逐条改为仓库内可复跑的证据（脚本、测试名或 tests/reports 下的报告）并把脚本从 report-only 切到 --strict",
+      "area": "docs/specs/** + docs/roadmap/features.json + scripts/harness/check-evidence-paths.mjs"
+    },
+    {
+      "id": "B-23",
+      "title": "为 node scripts/harness/check-specs.mjs --report-ac 列出的 23 个 comment-only / self-reference AC 补真实测试（或把这些 AC 改为可执行断言）：F-010 AC-010-01/02、F-013 AC-013-04、F-022 AC-022-03、F-024 AC-024-04、F-027 AC-027-03、F-028 AC-028-05、F-029 AC-029-02/05、F-030 AC-030-05、F-031 AC-031-05、F-032 AC-032-02/04/05、F-037 AC-037-03/04、F-038 AC-038-01..05、F-040 AC-040-01/04；补完后可考虑把 --strict-ac 接入 just check",
+      "area": "tests/** + crates/lyo-core/tests/** + scripts/harness/check-specs.mjs"
     }
   ]
 }

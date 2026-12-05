@@ -106,7 +106,7 @@
   - `End` → `item-6`，`Home` → `item-0`；`Escape` 后菜单关闭且焦点回到 `块操作`。
   - 同步胶囊 `aria-live="polite"` + `aria-label`（离线态「仅本地保存」）。
   - PlantUML 在未压缩 sandbox 下离线渲染出 SVG（34 个节点）。
-  - 截图与 CDP 脚本为临时产物（`/tmp/lyo-j-*.png`），未入库；证据路径策略见 backlog B-18。
+  - 截图与 CDP 脚本为临时产物，未入库（不作为证据路径引用）；证据路径策略见 F-047 与 backlog B-22。
 
 ### dist 关键产物（主控复跑 `pnpm --filter @lyo/app build` 后实测）
 

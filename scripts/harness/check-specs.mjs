@@ -28,8 +28,11 @@ const testFiles = files(root, [".ts", ".tsx", ".rs"])
     if (file.includes(`${path.sep}tests${path.sep}`) || file.endsWith(".test.ts") || file.endsWith(".test.tsx")) return true;
     return file.includes(`${path.sep}crates${path.sep}`) && fs.readFileSync(file, "utf8").includes("#[cfg(test)]");
   });
-const tests = testFiles.map((file) => fs.readFileSync(file, "utf8")).join("\n");
+const testSources = testFiles.map((file) => ({ file, text: fs.readFileSync(file, "utf8") }));
+const tests = testSources.map(({ text }) => text).join("\n");
 const verifyIndex = process.argv.indexOf("--verify-ac");
+const strictIndex = process.argv.indexOf("--strict-ac");
+const reportAc = process.argv.includes("--report-ac");
 const requestedId = verifyIndex >= 0 ? process.argv[verifyIndex + 1] : undefined;
 const requestedFeature = requestedId?.startsWith("F-") ? featureById.get(requestedId) : undefined;
 const required = new Set(roadmap.features.filter((feature) => feature.status === "done").flatMap((feature) => feature.acceptance ?? []));
@@ -38,5 +41,92 @@ if (requestedId) {
   if (!requested.length || (requestedFeature === undefined && !/^AC-\d{3}-\d{2}$/.test(requestedId))) fail(`unknown acceptance target: ${requestedId}`);
   for (const acceptance of requested) required.add(acceptance);
 }
-for (const acceptance of required) if (!tests.includes(acceptance)) fail(`no test reference for ${acceptance}`);
+const structuredTestIds = strictIndex >= 0
+  ? new Set(testSources.flatMap(({ text }) => [...testNameAcIds(text)]))
+  : new Set();
+for (const acceptance of required) {
+  if (!tests.includes(acceptance) && !structuredTestIds.has(acceptance)) {
+    fail(`no test reference for ${acceptance}`);
+  }
+}
+
+function stripComments(source) {
+  let output = "";
+  let mode = "code";
+  let quote = "";
+  for (let index = 0; index < source.length; index += 1) {
+    const current = source[index];
+    const next = source[index + 1];
+    if (mode === "line") {
+      if (current === "\n") {
+        mode = "code";
+        output += current;
+      } else output += " ";
+      continue;
+    }
+    if (mode === "block") {
+      if (current === "*" && next === "/") {
+        mode = "code";
+        output += "  ";
+        index += 1;
+      } else output += current === "\n" ? "\n" : " ";
+      continue;
+    }
+    if (quote) {
+      output += current;
+      if (current === "\\") {
+        output += next ?? "";
+        index += 1;
+      } else if (current === quote) quote = "";
+      continue;
+    }
+    if (current === "/" && next === "/") {
+      mode = "line";
+      output += "  ";
+      index += 1;
+    } else if (current === "/" && next === "*") {
+      mode = "block";
+      output += "  ";
+      index += 1;
+    } else {
+      output += current;
+      if (["'", '"', "`"].includes(current)) quote = current;
+    }
+  }
+  return output;
+}
+
+function testNameAcIds(source) {
+  const code = stripComments(source);
+  const ids = new Set();
+  for (const match of code.matchAll(/\b(?:it|test|describe)\s*\(\s*(["'`])([\s\S]*?)\1/g)) {
+    for (const id of match[2].matchAll(/AC-\d{3}-\d{2}/g)) ids.add(id[0]);
+  }
+  for (const match of code.matchAll(/\bfn\s+([A-Za-z0-9_]*ac_\d{3}_\d{2}[A-Za-z0-9_]*)/g)) {
+    const id = match[1].match(/ac_(\d{3})_(\d{2})/i);
+    if (id) ids.add(`AC-${id[1]}-${id[2]}`);
+  }
+  return ids;
+}
+
+if (strictIndex >= 0 || reportAc) {
+  const strictTarget = strictIndex >= 0 ? process.argv[strictIndex + 1] : undefined;
+  const strictFeature = strictTarget?.startsWith("F-") ? featureById.get(strictTarget) : undefined;
+  const requested = strictFeature?.acceptance
+    ?? requestedFeature?.acceptance
+    ?? (strictTarget?.match(/^AC-\d{3}-\d{2}$/) ? [strictTarget] : undefined)
+    ?? (requestedId?.match(/^AC-\d{3}-\d{2}$/) ? [requestedId] : undefined);
+  const allAcceptance = requested ?? roadmap.features.flatMap((feature) => feature.acceptance ?? []);
+  const realNames = new Set(testSources.flatMap(({ text }) => [...testNameAcIds(text)]));
+  const commentOnly = allAcceptance.filter((acceptance) => tests.includes(acceptance) && !realNames.has(acceptance));
+  const missingReal = allAcceptance.filter((acceptance) => !realNames.has(acceptance));
+  if (strictIndex >= 0 && missingReal.length) {
+    fail(`strict AC test-name check failed:\n${missingReal.join("\n")}`);
+  }
+  if (reportAc) {
+    const featureForAcceptance = new Map(roadmap.features.flatMap((feature) => (feature.acceptance ?? []).map((acceptance) => [acceptance, feature.id])));
+    console.log(`check-specs: report-ac ${commentOnly.length} comment-only/self-reference ACs`);
+    for (const acceptance of commentOnly) console.log(`${featureForAcceptance.get(acceptance) ?? "unknown"} ${acceptance}`);
+  }
+}
 console.log("check-specs: ok");

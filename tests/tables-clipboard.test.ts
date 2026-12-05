@@ -178,9 +178,14 @@ describe("F-006 AC-006-02 clipboard", () => {
       (_, index) => `<tr><td class="xl65">${index}</td><td>value</td></tr>`,
     ).join("");
     const html = `<style>.xl65{background: #FFF2CC; color: #C00000; mso-number-format: General}</style><table>${rows}</table>`;
-    const started = performance.now();
-    const result = normalizeClipboardHtml(html, editorSchema);
-    expect(performance.now() - started).toBeLessThan(budgetMs);
+    let result: ReturnType<typeof normalizeClipboardHtml> | undefined;
+    const elapsed = perfBudget(50, () => {
+      const started = performance.now();
+      result = normalizeClipboardHtml(html, editorSchema);
+      return performance.now() - started;
+    });
+    expect(elapsed).toBeLessThan(budgetMs);
+    if (!result) throw new Error("clipboard sampler did not produce a result");
     expect(() => result.doc.check()).not.toThrow();
   });
 });

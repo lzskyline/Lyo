@@ -2,6 +2,16 @@
 
 > 仅滚动保留最近 20 条，更早记录留在 git 历史。
 
+- **2026-12-05** | 主控：MiniMax M4 | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-047
+  - 门禁与证据加固（`F-047`）：`check-tokens` 增加 `var(--lyo-*)` 存在性校验（与 `packages/design-tokens/src/generated/tokens.css` 的定义集合比对，缺失按 `path:line --token` 失败；10 个组件局部派生变量显式豁免，主控逐个核实：9 个在产品 CSS 有定义，`--lyo-shell-depth` 由 `packages/ui/src/index.tsx` 内联样式提供并在 `ui.css` 带 fallback）；`tests/perf-budget.ts` 的 `perfBudget(base, measure?)` 增加采样支持，默认 3 次取中位数（`LYO_PERF_BUDGET_SAMPLES=1` 可回到单次），**预算值不变**（100 行 Excel 粘贴仍 50ms）；`check-specs` 新增 `--strict-ac`（AC id 必须出现在 `it(` / `test(` / `describe(` 字符串参数或 Rust `fn ac_0xx_0y_` 名称中，注释经 `stripComments` 剔除）与 `--report-ac`（默认不阻塞）；新增 `scripts/perf/editor-perf.mjs`（无头 Chrome + CDP，接入 `just nightly`）、`scripts/perf/dist-size.mjs`（`apps/lyo-app/dist` ≤40MiB，接入 `just verify`）与 `scripts/harness/check-evidence-paths.mjs`（默认 report-only，`--strict` 才失败）。
+  - 主控审查 diff（316+/8-，无越界文件）后自行修补 4 处：`editor-perf.mjs` 原版在首页直接粘贴到 `document.body`（测的是空编辑器，阈值会假通过）、未设设备度量、`shellMs` 依赖应用并不产生的 `window.__lyoMarks`（恒 NaN ⇒ 脚本必红）、Chrome stderr 走管道无人消费、profile 建在仓库根、`rmSync` 覆盖退出码 → 改为先点「新建页面」等 `.ProseMirror`、设 1440×900@2x、注入 shell / editor 计时、profile 进 `os.tmpdir()`、滚动与文档形状对齐 F-043 基线（1501 块 / scrollHeight 123890）、清理等 Chrome 退出；`check-tokens` 合并两类违规后统一失败并恢复 must-fail fixture 的硬编码颜色 / 字号覆盖（rule ↔ fixture 目录一一对应，不能新增第二个目录）；`justfile` nightly 显式 `LYO_PERF_URL=http://127.0.0.1:5198/`（preview 绑 `127.0.0.1`，默认 `localhost` 在 macOS 可能先解析 `::1`）；`docs/specs/044` / `045` / `046` 中指向系统临时目录的证据路径改为「临时产物，未入库」。
+  - 判别性测试：`tests/harness.test.ts` 的 `AC-047-01`（自建临时 fixture 缺失 token，报告文件与行号）、`AC-047-02`（`[7,2,5]` → 5、`SAMPLES=1` → 9）、`AC-047-03`（注释失败 / TypeScript 测试名成功 / Rust 函数名成功）、`AC-047-04`（dist 缺失与证据路径 report-only 与 `--strict`）。
+  - 实测：`node scripts/perf/editor-perf.mjs --json` 连跑 3 次全绿（首跑暴露 3 个真实问题后修正）：输入脚本 7.28 / 7.54 / 7.30 ms 每字符（阈值 ≤10，F-043 基线 8.15–8.47）、LayoutCount 80 / 80 / 81、RecalcStyleCount 55 / 56 / 56、滚动 avg 16.57 / 16.60 / 16.57、p95 18.40 / 18.30 / 18.40、max 18.60 / 18.90 / 19.10、启动 shell 79.3 / 77.8 / 87.1、FCP 92 / 92 / 104；`node scripts/perf/dist-size.mjs` 27.36 MiB / 40.00 MiB（最大 `plantuml-sandbox.js` 8.77 MiB、`plantuml-*.wasm` 4.24 MiB、`loro_wasm_bg-*.wasm` 4.01 MiB）。
+  - 门禁：`just check` 退出码 0；**连续 3 次全量 `just verify` 全部退出码 0**（每次 366 Vitest + 89 Rust nextest + 5 fuzz + 10/10 harness + Vite build + dist-size）；`check-specs --verify-ac F-047` 与 `--strict-ac F-047` 均输出 `check-specs: ok`；`--report-ac` 报 23 个 comment-only / self-reference AC；`check-evidence-paths` 报 8 个缺失仓库路径 + 78 个临时目录引用（均不阻塞）。
+  - roadmap 收口：`B-17` / `B-20` / `B-21` 标为 resolved by `F-047`；`B-18` 收窄为剩余缺口；新增 `B-22`（历史证据路径迁移并把脚本切到 `--strict`）与 `B-23`（23 个 comment-only AC 补真实测试）。
+  - 已知限制：`just nightly` 未端到端实跑（`fuzz-sync 10000` 与 `verify-recovery` 耗时过长），等价的 build → preview → perf → dist-size 序列已实跑通过且 recipe 语法经 `just -n nightly` 检查；体积门禁只覆盖 `apps/lyo-app/dist`，未覆盖打包产物（`tauri.conf.json` 的 `bundle.active` 仍为 false）。
+  - 下一步：A/B/C 排期（F-040–F-047）全部闭环；剩余 backlog 保持 parked。
+
 - **2026-12-05** | 主控：MiniMax M4 | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-046
   - 块级排版能力（`F-046`）：图片 NodeView 增加 25/50/75/100% 宽度档位、左中右对齐与真实 `figcaption` 编辑入口（选中图片才显示工具条），新增可选 `widthPercent`；表格启用 `columnResizing({ handleWidth: 8, defaultCellMinWidth: 0 })` 并让 `colwidth` 通过 `data-colwidth` 在 DOM 与 ProseMirror 之间往返；图表预览支持缩放（按钮与 `+` / `-` / `0` 快捷键，0.25–4）与指针拖拽平移、双击复位，纯视图态不写入文档。`packages/doc-schema/schema.json` 仅新增 `image.widthPercent` / `align` / `caption` 与 `table_cell` / `table_header` 的 `colwidth` 可选属性（`schema_version` 未变）；Rust 侧 Markdown / Typst 导出补图注，投影把 image caption 并入 plain text 与 chunks。
   - 主控审查 diff（584+/30-，无越界文件）后自行修补 8 处：不存在的 `--lyo-accent-primary` 改为 `--lyo-accent`；列宽手柄改 `pointer-events: none`（插件靠 mousemove 的 clientX 判定拖拽起点，手柄拦截事件会让拖拽失效）；新增 `.tableWrapper` 横向滚动与 `.resize-cursor`；`defaultCellMinWidth: 0`（默认 100px 会给未设列宽的表加 `min-width`，把宽表推出正文列）；缩放只变换已渲染 `<svg>` 并在写入 `innerHTML` 后立即 `applyViewport()`；预览态双击改为「已缩放才复位，否则进入分栏」；`image.parseDOM` 追加 `figure[data-type=image] > figcaption` 的 ignore 规则（否则带图注的图片复制再粘贴会多出一个图注段落）；图注跟随图片对齐（`text-align: start` / `end`）。
@@ -128,8 +138,3 @@
   - 标题空串即无名页面，侧栏/提及/选择器置灰占位；名为「未命名页面」的真实标题显示实色；导出文件名回落 Untitled。
   - 回收站支持「连带子页面 / 仅此页面」，同批级联恢复；过期清理先迁出存活后代，修复整棵子树被连带删除的零丢数隐患。
   - 主控独立审查 storage 事务并合并 worktree 分支，合并后 just verify 全绿；残余风险：跨设备同毫秒批次误关联（仅多恢复）。
-
-- **2026-12-04** | 主控：Claude Opus 5.5 | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-028
-  - 代码块禁正文 mark（粘贴纯文本、旧快照加载时清洗），修复部分代码块无法换行/选中。
-  - 跨块选区可删除/替换，整块剪切粘贴保序且不残留空段；块控件文案不可选，跨块高亮只覆盖文字。
-  - just verify 通过（性能用例负载抖动单独复跑通过）；系统输入法候选窗待 Tauri 实机确认。
