@@ -1176,7 +1176,7 @@
       "title": "门禁与证据加固（token 存在性 / 性能采样 / AC 结构化校验 / 性能与体积门禁）",
       "phase": "P3",
       "spec": "docs/specs/047-harness-hardening.md",
-      "status": "todo",
+      "status": "in_progress",
       "depends_on": [],
       "acceptance": [
         "AC-047-01",
