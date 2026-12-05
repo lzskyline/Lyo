@@ -670,7 +670,8 @@ fn resolve_relative(page: &Path, url: &str) -> Result<Option<PathBuf>> {
 }
 
 fn read_single_asset(root: &Path, relative: &Path) -> Result<Option<Vec<u8>>> {
-    let mut path = root.to_path_buf();
+    let root = root.canonicalize().map_err(map_io)?;
+    let mut path = root.clone();
     for part in relative.components() {
         path.push(part);
         match fs::symlink_metadata(&path) {
@@ -686,7 +687,8 @@ fn read_single_asset(root: &Path, relative: &Path) -> Result<Option<Vec<u8>>> {
     if !metadata.is_file() {
         return Ok(None);
     }
-    if !path.canonicalize().map_err(map_io)?.starts_with(root) {
+    let canonical_path = path.canonicalize().map_err(map_io)?;
+    if !canonical_path.starts_with(&root) {
         return Err(invalid("import attachment escapes folder"));
     }
     read_bounded(File::open(&path).map_err(map_io)?).map(Some)

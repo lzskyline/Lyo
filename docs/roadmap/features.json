@@ -350,11 +350,19 @@
       "title": "Windows 交叉构建、tauri-driver 桌面冒烟与签名发布",
       "phase": "P4",
       "spec": "docs/specs/014-windows-release.md",
-      "status": "deferred",
+      "status": "in_progress",
       "depends_on": ["F-013"],
-      "acceptance": [],
+      "acceptance": [
+        "AC-014-01",
+        "AC-014-02",
+        "AC-014-03",
+        "AC-014-04",
+        "AC-014-05",
+        "AC-014-06",
+        "AC-014-07"
+      ],
       "evidence": null,
-      "notes": "本期仅保持架构与接口兼容，下一期实现"
+      "notes": "本期（Mac 侧）交付平台配置、平台 UI、路径与权限、落地健壮性、门禁跨平台化、发布与 CI 骨架；Windows 专属的编译/链接、图标、打包、真机冒烟与门禁实跑见 spec 014 §8 续做清单，全部通过前不得标 done；两轮实施已由主控审查验收（修补轮修 8 处缺陷，主控另补 planWindowsRelease 的 bundle.active warnings），全量门禁 375 Vitest / 96 Rust nextest / 5 fuzz / dist 27.36 MiB 全绿，evidence 保持 null 直至 §8 通过"
     },
     {
       "id": "F-015",

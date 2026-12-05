@@ -384,6 +384,7 @@ const workspaceEntry = (async () => {
 
 async function renderWorkspace(
   seed?: (bridge: InMemoryHostBridge) => Promise<void>,
+  platform = "MacIntel",
 ) {
   const bridge = new InMemoryHostBridge(() => createLoroSession().doc);
   const page = await bridge.createPage(null, "测试页面");
@@ -392,6 +393,7 @@ async function renderWorkspace(
   const { window } = new JSDOM("<!doctype html><body></body>");
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: vi.fn() });
   vi.stubGlobal("window", window);
+  vi.stubGlobal("navigator", { platform, userAgent: "" });
   for (const key of [
     "document",
     "Event",
@@ -663,6 +665,34 @@ describe("F-016 UI foundation", () => {
     } finally {
       await act(async () => ui.root.unmount());
       ui.window.close();
+    }
+  });
+
+  it("AC-014-02 renders Windows shortcut labels and removes titlebar inset", async () => {
+    const ui = await renderWorkspace(undefined, "Win32");
+    try {
+      expect(ui.select(".lyo-search-trigger kbd").textContent).toBe("Ctrl K");
+      expect(ui.select(".lyo-home-card kbd").textContent).toBe("Ctrl N");
+      expect(ui.window.document.documentElement.dataset.platform).toBe(
+        "windows",
+      );
+      expect(css).toContain(':root[data-platform="windows"]');
+      expect(css).toContain("--lyo-size-titlebar-inset: 0px;");
+      expect(css).toContain("--lyo-size-traffic-light-center: 0px;");
+    } finally {
+      await act(async () => ui.root.unmount());
+      ui.window.close();
+    }
+    const mac = await renderWorkspace(undefined, "MacIntel");
+    try {
+      expect(mac.select(".lyo-search-trigger kbd").textContent).toBe("⌘ K");
+      expect(mac.select(".lyo-home-card kbd").textContent).toBe("⌘N");
+      expect(mac.window.document.documentElement.dataset.platform).toBe(
+        "macos",
+      );
+    } finally {
+      await act(async () => mac.root.unmount());
+      mac.window.close();
     }
   });
 

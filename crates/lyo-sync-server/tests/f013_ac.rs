@@ -75,6 +75,7 @@ fn webhook() -> (String, thread::JoinHandle<String>) {
 
 #[test]
 // AC-013-01
+#[cfg(unix)]
 fn ac_013_01_backup_and_weekly_drill_run_with_sanitised_heartbeats() {
     let root = temp_dir();
     let data = root.join("data");
@@ -160,6 +161,12 @@ fn ac_013_01_backup_and_weekly_drill_run_with_sanitised_heartbeats() {
     assert!(failed_report.contains("\"status\":\"failed\""));
     assert!(!failed_report.contains(password));
     fs::remove_dir_all(root).expect("cleanup");
+}
+
+#[cfg(not(unix))]
+#[test]
+fn ac_014_05_windows_skips_unix_backup_scripts_explicitly() {
+    eprintln!("AC-014-05 skipped: backup scripts require Unix bash and restic");
 }
 
 #[test]

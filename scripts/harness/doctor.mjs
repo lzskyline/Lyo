@@ -1,10 +1,12 @@
 import fs from "node:fs";
 import { spawnSync } from "node:child_process";
+import { commandLookupArgs, lookupCommand } from "./platform.mjs";
 const tools = ["rustc", "cargo", "node", "pnpm", "just", "lefthook", "cargo-nextest", "cargo-deny", "rclone", "restic"];
 const root = process.cwd();
+const lookup = lookupCommand(process.platform);
 let failed = false;
 for (const tool of tools) {
-  const result = spawnSync("which", [tool], { encoding: "utf8" });
+  const result = spawnSync(lookup, commandLookupArgs(tool), { encoding: "utf8" });
   const ok = result.status === 0;
   console.log(`doctor: ${ok ? "ok" : "missing"} ${tool}${ok ? ` (${result.stdout.trim()})` : ""}`);
   if (!ok) failed = true;

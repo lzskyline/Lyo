@@ -5,6 +5,11 @@ body {
   margin: 0;
 }
 
+:root[data-platform="windows"] {
+  --lyo-size-titlebar-inset: 0px;
+  --lyo-size-traffic-light-center: 0px;
+}
+
 .lyo-workspace {
   --lyo-color-primary: var(--lyo-accent);
   --lyo-color-text: var(--lyo-fg-primary);

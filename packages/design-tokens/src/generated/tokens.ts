@@ -137,7 +137,7 @@ export const tokens = {
   "weight-medium": "500",
   "weight-semibold": "600",
   "weight-bold": "700",
-  "font-ui": "-apple-system, BlinkMacSystemFont, PingFang SC, Hiragino Sans GB, Helvetica Neue, sans-serif",
+  "font-ui": "-apple-system, BlinkMacSystemFont, PingFang SC, Hiragino Sans GB, Helvetica Neue, Segoe UI, Microsoft YaHei UI, sans-serif",
   "opacity-disabled": "0.45",
   "opacity-muted": "0.64",
   "duration-fast": "120ms",

@@ -6,3 +6,4 @@ tests/reports/
 .DS_Store
 *.db-wal
 *.db-shm
+apps/lyo-app/src-tauri/gen/schemas/windows-schema.json

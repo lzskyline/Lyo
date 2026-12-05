@@ -46,6 +46,7 @@ import {
   untitledPageLabel,
 } from "./HomeView";
 import { Icon, type IconName } from "./Icon";
+import { detectPlatform, shortcutLabel } from "./platform";
 
 type Width = "standard" | "wide";
 type Theme = "system" | "light" | "dark";
@@ -326,6 +327,12 @@ function LoadingSkeleton({
 }
 
 export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
+  const platform = detectPlatform(
+    typeof navigator === "undefined" ? undefined : navigator,
+  );
+  useLayoutEffect(() => {
+    document.documentElement.dataset.platform = platform;
+  }, [platform]);
   const [pages, setPages] = useState<PageEntry[]>([]);
   const [recent, setRecent] = useState<PageEntry[]>([]);
   const [trash, setTrash] = useState<PageEntry[]>([]);
@@ -1708,7 +1715,8 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
               setPanel("search");
             }}
           >
-            <Icon name="search" /> 搜索页面 <kbd className="lyo-kbd">⌘ K</kbd>
+            <Icon name="search" /> 搜索页面{" "}
+            <kbd className="lyo-kbd">{shortcutLabel(platform, "K")}</kbd>
           </button>
           <div className="lyo-left__scroll lyo-scroll">
             <button

@@ -13,6 +13,7 @@ use std::time::Instant;
 
 use serde::Serialize;
 
+use crate::blobs::publish_rename;
 use crate::projection::{extract_document_ast, DocumentNode};
 use crate::storage::{map_io, VaultStorage};
 use crate::{CoreError, Result as CoreResult};
@@ -532,13 +533,16 @@ fn write_export_file(path: &Path, bytes: &[u8]) -> CoreResult<()> {
         .write(true)
         .open(&temporary)
         .map_err(map_io)?;
-    let result = file.write_all(bytes).and_then(|()| file.sync_all());
+    let result = file
+        .write_all(bytes)
+        .map_err(map_io)
+        .and_then(|()| file.sync_all().map_err(map_io));
     drop(file);
-    let result = result.and_then(|()| fs::rename(&temporary, path));
+    let result = result.and_then(|()| publish_rename(&temporary, path));
     if result.is_err() {
         let _ = fs::remove_file(temporary);
     }
-    result.map_err(map_io)
+    result
 }
 
 fn valid_svg(bytes: &[u8]) -> bool {

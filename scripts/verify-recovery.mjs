@@ -4,8 +4,13 @@ import { join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import net from "node:net";
+import { shouldSkipRecovery } from "./harness/platform.mjs";
 
 const root = process.cwd();
+if (shouldSkipRecovery(process.platform)) {
+  console.log(`verify-recovery: skipped on ${process.platform}, requires Unix shell tooling`);
+  process.exit(0);
+}
 const run = (command, args, env = {}) => {
   const result = spawnSync(command, args, {
     cwd: root,

@@ -1,6 +1,7 @@
 import { type ReactNode, useId, useRef, useState } from "react";
 import type { PageEntry } from "../../host-bridge/src";
 import { Icon } from "./Icon";
+import { detectPlatform, shortcutLabel } from "./platform";
 
 export const untitledPageLabel = "未命名页面";
 export const isUntitled = (page: Pick<PageEntry, "title">) =>
@@ -120,6 +121,9 @@ export function HomeView({
   pageActions: (page: PageEntry) => ReactNode;
 }) {
   const [tab, setTab] = useState(0);
+  const platform = detectPlatform(
+    typeof navigator === "undefined" ? undefined : navigator,
+  );
   const prefix = useId();
   const now = new Date();
   const rows = tab === 0 ? recent : pinned;
@@ -133,7 +137,7 @@ export function HomeView({
             <Icon name="page-plus" />
           </span>
           <span>
-            新建页面 <kbd>⌘N</kbd>
+            新建页面 <kbd>{shortcutLabel(platform, "N", true)}</kbd>
           </span>
         </button>
         <button

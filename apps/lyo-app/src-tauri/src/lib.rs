@@ -162,7 +162,37 @@ fn write_sync_config(path: &std::path::Path, config: &PersistedSyncConfig) -> Co
         fs::set_permissions(&temporary, fs::Permissions::from_mode(0o600))
             .map_err(|_| String::from("无法设置同步配置权限"))?;
     }
+    #[cfg(windows)]
+    {
+        if let Some(args) =
+            sync_config_permission_args("windows", &temporary, env::var("USERNAME").ok().as_deref())
+        {
+            match Command::new("icacls").args(args).status() {
+                Ok(status) if status.success() => {}
+                Ok(status) => eprintln!("icacls exited with status {status}"),
+                Err(error) => eprintln!("icacls unavailable: {error}"),
+            }
+        }
+    }
     fs::rename(&temporary, path).map_err(|_| String::from("无法保存同步配置"))
+}
+
+#[cfg(any(windows, test))]
+fn sync_config_permission_args(
+    platform: &str,
+    path: &Path,
+    username: Option<&str>,
+) -> Option<Vec<std::ffi::OsString>> {
+    if platform != "windows" {
+        return None;
+    }
+    let username = username.filter(|value| !value.is_empty())?;
+    Some(vec![
+        path.as_os_str().to_owned(),
+        "/inheritance:r".into(),
+        "/grant:r".into(),
+        format!("{username}:(R,W)").into(),
+    ])
 }
 
 fn sync_config_view(config: &PersistedSyncConfig) -> SyncConfigView {
@@ -1135,11 +1165,18 @@ struct ImportSummary {
 #[tauri::command]
 #[specta]
 fn default_export_dir() -> CommandResult<String> {
-    Ok(export_dir_for_home(env::var_os("HOME")))
+    Ok(export_dir_for_environment(
+        env::var_os("HOME"),
+        env::var_os("USERPROFILE"),
+    ))
 }
 
-fn export_dir_for_home(home: Option<std::ffi::OsString>) -> String {
-    home.filter(|home| !home.is_empty())
+fn export_dir_for_environment(
+    home: Option<std::ffi::OsString>,
+    userprofile: Option<std::ffi::OsString>,
+) -> String {
+    home.filter(|value| !value.is_empty())
+        .or_else(|| userprofile.filter(|value| !value.is_empty()))
         .map(|home| PathBuf::from(home).join("Documents"))
         .unwrap_or_else(env::temp_dir)
         .to_string_lossy()
@@ -1461,7 +1498,7 @@ pub fn run() {
         .setup(move |app| {
             let root = match env::var_os("LYO_DATA_DIR") {
                 Some(path) => PathBuf::from(path),
-                None => app.path().app_data_dir()?.join("Lyo"),
+                None => app.path().app_local_data_dir()?.join("Lyo"),
             };
             app.manage(AppState::open(root).map_err(std::io::Error::other)?);
             for config in &initial_windows {
@@ -1500,11 +1537,51 @@ mod tests {
     use tauri::webview::InvokeRequest;
 
     #[test]
+    // AC-023-04
     fn ac_023_04_export_directory_falls_back_to_temp_without_home() {
-        assert_eq!(export_dir_for_home(None), env::temp_dir().to_string_lossy());
         assert_eq!(
-            export_dir_for_home(Some("/home/lyo".into())),
-            "/home/lyo/Documents"
+            export_dir_for_environment(None, None),
+            env::temp_dir().to_string_lossy()
+        );
+        assert_eq!(
+            export_dir_for_environment(Some("/home/lyo".into()), None),
+            PathBuf::from("/home/lyo")
+                .join("Documents")
+                .to_string_lossy()
+        );
+    }
+
+    #[test]
+    // AC-014-03
+    fn ac_014_03_export_directory_uses_userprofile_before_temp() {
+        assert_eq!(
+            export_dir_for_environment(None, Some("C:\\Users\\lyo".into())),
+            PathBuf::from("C:\\Users\\lyo")
+                .join("Documents")
+                .to_string_lossy()
+        );
+    }
+
+    #[test]
+    fn ac_014_03_builds_windows_sync_acl_arguments_without_running_icacls() {
+        let args =
+            sync_config_permission_args("windows", Path::new("sync-config.json"), Some("lyo"))
+                .expect("windows acl args");
+        assert_eq!(
+            args.get(1).and_then(|value| value.to_str()),
+            Some("/inheritance:r")
+        );
+        assert_eq!(
+            args.get(2).and_then(|value| value.to_str()),
+            Some("/grant:r")
+        );
+        assert_eq!(
+            args.get(3).and_then(|value| value.to_str()),
+            Some("lyo:(R,W)")
+        );
+        assert!(
+            sync_config_permission_args("unix", Path::new("sync-config.json"), Some("lyo"))
+                .is_none()
         );
     }
 

@@ -136,7 +136,7 @@
 #let lyo-weight-medium = "500"
 #let lyo-weight-semibold = "600"
 #let lyo-weight-bold = "700"
-#let lyo-font-ui = "-apple-system, BlinkMacSystemFont, PingFang SC, Hiragino Sans GB, Helvetica Neue, sans-serif"
+#let lyo-font-ui = "-apple-system, BlinkMacSystemFont, PingFang SC, Hiragino Sans GB, Helvetica Neue, Segoe UI, Microsoft YaHei UI, sans-serif"
 #let lyo-opacity-disabled = "0.45"
 #let lyo-opacity-muted = "0.64"
 #let lyo-duration-fast = "120ms"

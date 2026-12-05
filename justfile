@@ -1,4 +1,5 @@
 set shell := ["zsh", "-cu"]
+set windows-shell := ["bash", "-cu"]
 doctor:
     @node scripts/harness/doctor.mjs
 status:
@@ -49,7 +50,7 @@ verify:
 verify-recovery:
     @node scripts/verify-recovery.mjs
 release target="mac":
-    @node scripts/release-mac.mjs {{target}}
+    @if [ "{{target}}" = "win" ]; then node scripts/release-win.mjs; else node scripts/release-mac.mjs {{target}}; fi
 nightly:
     @just verify
     @just fuzz-sync 10000

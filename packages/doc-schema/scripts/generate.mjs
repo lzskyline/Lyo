@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { fileURLToPath } from "node:url";
 
 const args = process.argv.slice(2);
 const rootArg = args.indexOf("--root");
@@ -9,7 +10,7 @@ const outArg = args.indexOf("--out-dir");
 const check = args.includes("--check");
 const root = rootArg >= 0 && args[rootArg + 1]
   ? path.resolve(args[rootArg + 1])
-  : path.resolve(new URL(".", import.meta.url).pathname, "../../..");
+  : path.resolve(fileURLToPath(new URL(".", import.meta.url)), "../../..");
 const outDir = outArg >= 0 && args[outArg + 1]
   ? path.resolve(args[outArg + 1])
   : check

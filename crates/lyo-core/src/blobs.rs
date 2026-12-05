@@ -10,6 +10,90 @@ use ulid::Ulid;
 
 const ATTACHMENT_NAME_BYTES: usize = 255;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LandingMethod {
+    Rename,
+    HardLink,
+}
+
+pub fn land_file(source: &Path, target: &Path, method: LandingMethod) -> Result<()> {
+    land_with(source, target, method, |from, to| match method {
+        LandingMethod::Rename => fs::rename(from, to),
+        LandingMethod::HardLink => fs::hard_link(from, to),
+    })
+}
+
+pub(crate) fn land_with<F>(
+    source: &Path,
+    target: &Path,
+    method: LandingMethod,
+    primary: F,
+) -> Result<()>
+where
+    F: FnOnce(&Path, &Path) -> std::io::Result<()>,
+{
+    match method {
+        LandingMethod::Rename => match primary(source, target) {
+            Ok(()) => Ok(()),
+            Err(_) => {
+                let parent = target
+                    .parent()
+                    .ok_or_else(|| CoreError::InvalidInput("invalid landing target".to_owned()))?;
+                let temporary = parent.join(format!(".lyo-retry-{}.tmp", Ulid::new()));
+                let result = copy_create_new(source, &temporary).and_then(|()| {
+                    match fs::rename(&temporary, target) {
+                        Ok(()) => {}
+                        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                            fs::remove_file(target).map_err(map_io)?;
+                            fs::rename(&temporary, target).map_err(map_io)?;
+                        }
+                        Err(error) => return Err(map_io(error)),
+                    }
+                    fs::remove_file(source).map_err(map_io)
+                });
+                if result.is_err() {
+                    let _ = fs::remove_file(&temporary);
+                }
+                result
+            }
+        },
+        LandingMethod::HardLink => match primary(source, target) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Err(map_io(error)),
+            Err(_) => {
+                copy_create_new(source, target)?;
+                if fs::remove_file(source).is_err() {
+                    return Ok(());
+                }
+                Ok(())
+            }
+        },
+    }
+}
+
+pub(crate) fn publish_rename(source: &Path, target: &Path) -> Result<()> {
+    land_with(source, target, LandingMethod::Rename, |from, to| {
+        fs::rename(from, to)
+    })
+}
+
+pub(crate) fn publish_hard_link(source: &Path, target: &Path) -> Result<()> {
+    land_with(source, target, LandingMethod::HardLink, |from, to| {
+        fs::hard_link(from, to)
+    })
+}
+
+fn copy_create_new(source: &Path, target: &Path) -> Result<()> {
+    let mut input = File::open(source).map_err(map_io)?;
+    let mut output = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(target)
+        .map_err(map_io)?;
+    std::io::copy(&mut input, &mut output).map_err(map_io)?;
+    output.sync_all().map_err(map_io)
+}
+
 pub fn sanitize_attachment_name(name: &str) -> String {
     let mut name: String = name
         .chars()
@@ -74,7 +158,7 @@ pub fn materialize_attachment(
     let bytes = read_blob(&source, sha256)?;
     fs::create_dir_all(&directory).map_err(map_io)?;
     with_blob_temp(&directory, &bytes, |temp| {
-        fs::rename(temp, &path).map_err(map_io)?;
+        publish_rename(temp, &path)?;
         Ok(path)
     })
 }
@@ -114,10 +198,10 @@ pub fn copy_attachment_to_downloads(
             let path = downloads_dir.join(candidate);
             // Linking the complete temporary file publishes it atomically,
             // and fails if another download already claimed this name.
-            match fs::hard_link(temp, &path) {
+            match publish_hard_link(temp, &path) {
                 Ok(()) => return Ok(path),
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-                Err(error) => return Err(map_io(error)),
+                Err(_) if path.exists() => {}
+                Err(error) => return Err(error),
             }
         }
         Err(CoreError::Io("no available download filename".to_owned()))
@@ -188,7 +272,7 @@ impl BlobStore {
             if path.exists() {
                 read_blob(&path, sha256)?;
             } else {
-                fs::rename(temp, &path).map_err(map_io)?;
+                publish_rename(temp, &path)?;
             }
             Ok(())
         })?;
@@ -431,6 +515,114 @@ fn validate_sha256(value: &str) -> Result<()> {
         Err(CoreError::InvalidInput(
             "invalid SHA-256 identifier".to_owned(),
         ))
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::items_after_test_module, clippy::expect_used)]
+mod landing_tests {
+    use super::*;
+
+    fn sandbox(label: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!("lyo-landing-{label}-{}", Ulid::new()));
+        fs::create_dir_all(&path).expect("sandbox");
+        path
+    }
+
+    #[test]
+    // AC-014-04
+    fn ac_014_04_hard_link_failure_falls_back_without_clobbering() {
+        let root = sandbox("hard-link");
+        let source = root.join("source");
+        let target = root.join("target");
+        fs::write(&source, b"new").expect("source");
+        fs::write(&target, b"old").expect("target");
+        assert!(land_with(
+            &source,
+            &target,
+            LandingMethod::HardLink,
+            |_source, _target| { Err(std::io::Error::other("injected hard link failure")) }
+        )
+        .is_err());
+        assert_eq!(fs::read(&target).expect("target bytes"), b"old");
+        fs::write(&source, b"new").expect("source");
+        let fresh = root.join("fresh");
+        land_with(
+            &source,
+            &fresh,
+            LandingMethod::HardLink,
+            |_source, _target| Err(std::io::Error::other("injected hard link failure")),
+        )
+        .expect("copy fallback");
+        assert_eq!(fs::read(&fresh).expect("fresh bytes"), b"new");
+        assert!(!source.exists());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    // AC-014-04
+    fn ac_014_04_rename_failure_uses_copy_fallback() {
+        let root = sandbox("rename");
+        let source = root.join("source");
+        let target = root.join("target");
+        fs::write(&source, b"payload").expect("source");
+        land_with(
+            &source,
+            &target,
+            LandingMethod::Rename,
+            |_source, _target| Err(std::io::Error::other("injected rename failure")),
+        )
+        .expect("rename fallback");
+        assert_eq!(fs::read(&target).expect("target bytes"), b"payload");
+        assert!(!source.exists());
+        fs::write(&source, b"new").expect("source");
+        fs::write(&target, b"existing").expect("target");
+        land_with(
+            &source,
+            &target,
+            LandingMethod::Rename,
+            |_source, _target| Err(std::io::Error::other("injected rename failure")),
+        )
+        .expect("rename overwrite fallback");
+        assert_eq!(fs::read(&target).expect("target bytes"), b"new");
+        assert!(!source.exists());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    // AC-014-04
+    fn ac_014_04_rename_landing_overwrites_an_existing_file() {
+        let root = sandbox("rename-overwrite");
+        let source = root.join("source");
+        let target = root.join("target");
+        fs::write(&source, b"new").expect("source");
+        fs::write(&target, b"old").expect("target");
+        land_file(&source, &target, LandingMethod::Rename).expect("overwrite");
+        assert_eq!(fs::read(&target).expect("target bytes"), b"new");
+        assert!(!source.exists());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    // AC-014-04
+    fn ac_014_04_rename_landing_replaces_a_symlink_without_following_it() {
+        use std::os::unix::fs::symlink;
+        let root = sandbox("rename-symlink");
+        let source = root.join("source");
+        let target = root.join("target");
+        let pointed = root.join("pointed");
+        fs::write(&source, b"new").expect("source");
+        fs::write(&pointed, b"old").expect("pointed");
+        symlink(&pointed, &target).expect("symlink");
+        land_file(&source, &target, LandingMethod::Rename).expect("replace symlink");
+        assert!(fs::symlink_metadata(&target)
+            .expect("target metadata")
+            .file_type()
+            .is_file());
+        assert_eq!(fs::read(&target).expect("target bytes"), b"new");
+        assert_eq!(fs::read(&pointed).expect("pointed bytes"), b"old");
+        let _ = fs::remove_dir_all(root);
     }
 }
 

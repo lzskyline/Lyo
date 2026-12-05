@@ -2,8 +2,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { defaultChromePath } from "../harness/platform.mjs";
 
-const chrome = process.env.LYO_CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const defaultChrome = defaultChromePath(process.platform);
+const chrome = process.env.LYO_CHROME || defaultChrome;
 const url = process.env.LYO_PERF_URL || "http://localhost:5198/";
 const jsonOutput = process.argv.includes("--json");
 const thresholds = {

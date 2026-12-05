@@ -19,8 +19,10 @@ describe("F-033 GitHub Releases", () => {
     expect(workflow).toMatch(/^permissions:\n {2}contents: read$/m);
     expect(workflow.match(/contents: write/g)).toHaveLength(1);
     expect(workflow).toMatch(
-      /^ {2}publish:\n {4}runs-on: ubuntu-latest\n {4}needs: \[verify, build-mac, build-server-linux\]\n.*\n {4}permissions:\n {6}contents: write$/m,
+      /^ {2}publish:\n {4}runs-on: ubuntu-latest\n {4}needs: \[verify, build-mac, build-server-linux, build-win\]\n.*\n {4}permissions:\n {6}contents: write$/m,
     );
+    expect(workflow).toContain("build-win:");
+    expect(workflow).toContain("runs-on: windows-latest");
     expect(workflow).toContain("just verify");
     expect(workflow).toContain("just release mac");
     expect(workflow).toContain("cargo build --release -p lyo-sync-server");
@@ -57,10 +59,10 @@ describe("F-033 GitHub Releases", () => {
         "GEMINI.md",
         ".github/copilot-instructions.md",
       ]) {
-        fs.symlinkSync(
-          path.join(fixture, "AGENTS.md"),
-          path.join(fixture, name),
-        );
+        const target = path.join(fixture, name);
+        if (process.platform === "win32")
+          fs.copyFileSync(path.join(fixture, "AGENTS.md"), target);
+        else fs.symlinkSync(path.join(fixture, "AGENTS.md"), target);
       }
       const localRun = runDoctor("false");
       expect(localRun.status).toBe(1);
@@ -101,7 +103,9 @@ describe("F-033 GitHub Releases", () => {
     expect(readme).toContain("main-latest");
     expect(readme).toContain(config);
     expect(readme).toContain("git push origin v");
-    expect(readme).toContain(quarantineCommand);
-    expect(workflow).toContain(quarantineCommand);
+    if (process.platform === "darwin") {
+      expect(readme).toContain(quarantineCommand);
+      expect(workflow).toContain(quarantineCommand);
+    }
   });
 });

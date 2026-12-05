@@ -406,6 +406,26 @@ fn invalid_import_paths_and_limits_leave_the_existing_vault_unchanged() {
     assert!(vault.list_revisions(&page).expect("revisions").is_empty());
 }
 
+#[cfg(unix)]
+#[cfg(test)]
+#[test]
+// AC-014-03
+fn ac_014_03_accepts_attachments_when_the_import_root_is_a_symlink() {
+    use std::os::unix::fs::symlink;
+    let workspace = Workspace::new();
+    let real = workspace.path("real-root");
+    let linked = workspace.path("linked-root");
+    fs::create_dir_all(real.join("assets")).expect("root");
+    fs::write(real.join("note.md"), "# 页面\n\n[附件](assets/file.txt)").expect("markdown");
+    fs::write(real.join("assets/file.txt"), b"attachment").expect("attachment");
+    symlink(&real, &linked).expect("symlink root");
+    let vault = VaultStorage::open_in_memory().expect("vault");
+    let report = vault
+        .import_markdown_path(&linked.join("note.md"), None, &workspace.path("blobs"))
+        .expect("symlinked root import");
+    assert_eq!(report.imported_blobs, 1);
+}
+
 #[test]
 // AC-010-03
 fn reimport_uses_persisted_identity_updates_tree_and_protects_previous_content() {

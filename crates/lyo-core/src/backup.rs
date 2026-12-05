@@ -1,5 +1,6 @@
 //! Local rolling snapshots backed by SQLite VACUUM INTO and zstd.
 
+use crate::blobs::publish_rename;
 use crate::storage::{map_io, now_ms, sha256_hex, VaultStorage};
 use crate::{CoreError, Result};
 use rusqlite::Connection;
@@ -84,9 +85,9 @@ impl VaultStorage {
         let temporary_checksum = checksum_path.with_extension("sha256.tmp");
         let checksum = sha256_hex(&compressed);
         fs::write(&temporary_snapshot, &compressed).map_err(map_io)?;
-        fs::rename(&temporary_snapshot, &snapshot_path).map_err(map_io)?;
+        publish_rename(&temporary_snapshot, &snapshot_path)?;
         fs::write(&temporary_checksum, format!("{checksum}\n")).map_err(map_io)?;
-        fs::rename(&temporary_checksum, &checksum_path).map_err(map_io)?;
+        publish_rename(&temporary_checksum, &checksum_path)?;
         fs::remove_file(&temporary).map_err(map_io)?;
         cleanup_snapshots(snapshots_dir)?;
         self.set_backup_timestamp("last_snapshot_at", timestamp_ms)?;
@@ -201,7 +202,7 @@ pub fn restore_local_snapshot(snapshot_path: &Path, target_db: &Path) -> Result<
     if target_db.exists() {
         fs::remove_file(target_db).map_err(map_io)?;
     }
-    fs::rename(&temporary, target_db).map_err(map_io)
+    publish_rename(&temporary, target_db)
 }
 
 fn checksum_path(snapshot_path: &Path) -> PathBuf {

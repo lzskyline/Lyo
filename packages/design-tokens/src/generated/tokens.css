@@ -137,7 +137,7 @@
   --lyo-weight-medium: 500;
   --lyo-weight-semibold: 600;
   --lyo-weight-bold: 700;
-  --lyo-font-ui: -apple-system, BlinkMacSystemFont, PingFang SC, Hiragino Sans GB, Helvetica Neue, sans-serif;
+  --lyo-font-ui: -apple-system, BlinkMacSystemFont, PingFang SC, Hiragino Sans GB, Helvetica Neue, Segoe UI, Microsoft YaHei UI, sans-serif;
   --lyo-opacity-disabled: 0.45;
   --lyo-opacity-muted: 0.64;
   --lyo-duration-fast: 120ms;
