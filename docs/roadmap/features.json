@@ -1099,7 +1099,7 @@
       "title": "体验与构建打磨（块菜单 a11y / 同步播报 / 骨架屏 / 产物体积）",
       "phase": "P3",
       "spec": "docs/specs/044-polish-a11y-build.md",
-      "status": "todo",
+      "status": "in_progress",
       "depends_on": ["F-041", "F-032", "F-019"],
       "acceptance": [
         "AC-044-01",

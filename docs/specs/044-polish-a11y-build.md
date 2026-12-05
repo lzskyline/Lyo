@@ -10,10 +10,16 @@
 | # | 位置 | 问题 |
 |---|---|---|
 | 1 | `packages/editor/src/LyoEditor.tsx:3055` | 块菜单 `role="menu"` 容器持焦点、每项 `tabIndex=-1`、用 `aria-current` 标记高亮、**无 `aria-activedescendant`**；斜杠菜单（`:1897-1916`）的做法是对的，块菜单应与其一致 |
-| 2 | `packages/ui/src/index.tsx:1626` | 同步状态胶囊无 live region（全 UI 唯一 `aria-live` 在 `:2446`），「仅本地保存 → 同步中 → 已同步」不会被播报 |
-| 3 | `packages/ui/src/index.tsx:1526,1544` | 文档加载态只有一行文字，**无骨架屏**，首屏观感偏平 |
-| 4 | `apps/lyo-app/vite.config.ts:19` | PlantUML sandbox `minify:false` → 单文件 8.8MB（PlantUML 合计占 dist 26MB 的 60%） |
-| 5 | `apps/lyo-app/vite.config.ts:92` | 无 `chunkSizeWarningLimit`，构建告警噪声；无 sourcemap 策略说明 |
+| 2 | `packages/ui/src/index.tsx`（同步胶囊） | F-041 已给胶囊加 `aria-live="polite"` + `aria-label={syncLabel}`，但**失败原因不会播报**（`syncFailed` 只切 `data-state="error"`），且没有「相同状态不重复播报」的去重保证 |
+| 3 | `packages/ui/src/index.tsx`（文档加载态） | 文档加载态只有一行文字，**无骨架屏**，首屏观感偏平；大纲 / 反向链接、历史版本、回收站、同步面板同样没有加载骨架 |
+| 4 | `apps/lyo-app/vite.config.ts:19` | PlantUML sandbox `minify:false` → 单文件 9.19MB（`dist/plantuml-sandbox.js`，PlantUML 合计占 dist 的 60% 左右） |
+| 5 | `apps/lyo-app/vite.config.ts:92` | 无 `chunkSizeWarningLimit`，构建每次都报「Some chunks are larger than 500 kB」告警；无 sourcemap 策略说明 |
+
+补充约束（来自已验收的 F-041 / F-042 / F-043，不得破坏）：
+
+- 同步胶囊的 `aria-live="polite"` / `aria-label` 与 `performSync` / `scheduleAutoSync` / 启动拉取 / 5 分钟 `setInterval` / `visibilitychange` / `lyo-auto-sync` 开关语义必须保持；F-041 的既有自动同步测试必须继续通过。
+- 保存回调的 `if (!changed) return;` 短路（F-042）不得被骨架屏或播报逻辑绕过。
+- `<Editor>` 已被 `memo` 隔离、标题 `IntersectionObserver` 改为缓存 + 仅标题增删时同步（F-043）：骨架屏必须是 `.ProseMirror` **之外**的兄弟/覆盖层，不得向 `.ProseMirror` 内部插入节点，也不得让输入路径重新触发 `querySelectorAll(".ProseMirror :is(h1,h2,h3,h4)")`（F-043 既有断言必须继续通过）。
 
 ## 2. 目标
 
