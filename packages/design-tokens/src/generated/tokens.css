@@ -18,7 +18,7 @@
   --lyo-content-width: 760px;
   --lyo-font-macos: PingFang SC, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif;
   --lyo-font-windows: Microsoft YaHei UI, Segoe UI, Roboto, sans-serif;
-  --lyo-font-android: Noto Sans CJK, Roboto, sans-serif;
+  --lyo-font-android: Noto Sans CJK SC, Noto Sans CJK, Roboto, sans-serif;
   --lyo-font-code: JetBrains Mono, SFMono-Regular, Menlo, Consolas, monospace;
   --lyo-semantic-default-text: #1F2329;
   --lyo-semantic-default-bg: #FFFFFF;
@@ -137,7 +137,7 @@
   --lyo-weight-medium: 500;
   --lyo-weight-semibold: 600;
   --lyo-weight-bold: 700;
-  --lyo-font-ui: -apple-system, BlinkMacSystemFont, PingFang SC, Hiragino Sans GB, Helvetica Neue, Segoe UI, Microsoft YaHei UI, sans-serif;
+  --lyo-font-ui: -apple-system, BlinkMacSystemFont, PingFang SC, Hiragino Sans GB, Helvetica Neue, Segoe UI, Microsoft YaHei UI, Noto Sans CJK SC, Noto Sans CJK, Roboto, sans-serif;
   --lyo-opacity-disabled: 0.45;
   --lyo-opacity-muted: 0.64;
   --lyo-duration-fast: 120ms;
@@ -195,6 +195,10 @@
   --lyo-size-task-check-width: 5px;
   --lyo-size-task-check-height: 9px;
   --lyo-size-list-indent: 20px;
+  --lyo-size-touch-target: 44px;
+  --lyo-size-mobile-bar: 52px;
+  --lyo-size-mobile-toolbar: 44px;
+  --lyo-size-mobile-doc-pad-inline: 16px;
   --lyo-size-doc-pad-inline: 56px;
   --lyo-size-dialog-md: 560px;
   --lyo-size-dialog-lg: 680px;

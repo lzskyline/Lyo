@@ -1,7 +1,7 @@
 import { type ReactNode, useId, useRef, useState } from "react";
 import type { PageEntry } from "../../host-bridge/src";
 import { Icon } from "./Icon";
-import { detectPlatform, shortcutLabel } from "./platform";
+import { detectPlatform, isMobilePlatform, shortcutLabel } from "./platform";
 
 export const untitledPageLabel = "未命名页面";
 export const isUntitled = (page: Pick<PageEntry, "title">) =>
@@ -137,7 +137,10 @@ export function HomeView({
             <Icon name="page-plus" />
           </span>
           <span>
-            新建页面 <kbd>{shortcutLabel(platform, "N", true)}</kbd>
+            新建页面{" "}
+            {!isMobilePlatform(platform) && (
+              <kbd>{shortcutLabel(platform, "N", true)}</kbd>
+            )}
           </span>
         </button>
         <button

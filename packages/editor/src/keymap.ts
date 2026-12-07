@@ -17,7 +17,12 @@ import {
 import { canSplit, ReplaceStep } from "prosemirror-transform";
 import fixtureTextSource from "../../../tests/fixtures/editor/keymatrix.yaml?raw";
 import { moveBlockTransaction } from "./blockActions";
-import { applyMarkdownBlockOnEnter, undoMarkdownInput } from "./inputRules";
+import {
+  applyMarkdownBlockOnEnter,
+  type ImeInputRuleGuard,
+  isAndroidEditor,
+  undoMarkdownInput,
+} from "./inputRules";
 import { editorSchema } from "./schema";
 import { adjacentBlockSelection, returnToToggleSummary } from "./toggleView";
 
@@ -834,7 +839,7 @@ export function runKeyAction(
   return handled;
 }
 
-export function createEditorKeymap(): Plugin {
+export function createEditorKeymap(guard?: ImeInputRuleGuard): Plugin {
   return new Plugin({
     view(view) {
       const keepEditorFocus = (event: KeyboardEvent) => {
@@ -862,6 +867,35 @@ export function createEditorKeymap(): Plugin {
       };
     },
     props: {
+      handleDOMEvents: {
+        beforeinput(view, event) {
+          if (
+            !isAndroidEditor(view) ||
+            !view.editable ||
+            view.composing ||
+            guard?.isComposing() ||
+            event.isComposing ||
+            !event.cancelable
+          )
+            return false;
+          const key =
+            event.inputType === "insertParagraph"
+              ? "Enter"
+              : event.inputType === "deleteContentBackward"
+                ? "Backspace"
+                : null;
+          if (!key) return false;
+          const handled =
+            (key === "Backspace" &&
+              view.state.selection.empty &&
+              (undoMarkdownInput(view) || returnToToggleSummary(view))) ||
+            runKeyAction(key, view.state, (tr) =>
+              view.dispatch(tr.scrollIntoView()),
+            );
+          if (handled) event.preventDefault();
+          return handled;
+        },
+      },
       handleKeyDown(view, event) {
         const mod = event.metaKey || event.ctrlKey;
         if (event.key === "Tab" && !mod && !event.altKey && view.editable) {

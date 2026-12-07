@@ -393,7 +393,7 @@ describe("AC-020-05 diagram theme and card", () => {
       primaryColor: darkTokens["diagram-node-fill"],
       lineColor: darkTokens["diagram-line"],
       clusterBorder: darkTokens["diagram-cluster-border"],
-      fontFamily: tokens["font-macos"],
+      fontFamily: tokens["font-ui"],
     });
     expect(JSON.stringify(colors)).not.toContain("var(");
     const light = await diagramCacheKey("mermaid", mermaidSource);

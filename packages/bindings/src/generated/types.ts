@@ -156,6 +156,35 @@ export type SearchHit_Serialize = {
 	deleted_at: number | null,
 };
 
+export type SharedAttachmentRequest = {
+	name: string,
+	mime: string,
+	data_base64: string,
+};
+
+export type SharedCaptureResult = {
+	inbox_id: string,
+	doc_id: string,
+	title: string,
+	imported_blobs: number,
+};
+
+export type SharedContentRequest = SharedContentRequest_Serialize | SharedContentRequest_Deserialize;
+
+export type SharedContentRequest_Deserialize = {
+	title?: string | null,
+	text?: string | null,
+	url?: string | null,
+	attachments: SharedAttachmentRequest[],
+};
+
+export type SharedContentRequest_Serialize = {
+	title: string | null,
+	text: string | null,
+	url: string | null,
+	attachments: SharedAttachmentRequest[],
+};
+
 export type SyncConfigView = SyncConfigView_Serialize | SyncConfigView_Deserialize;
 
 export type SyncConfigView_Deserialize = {

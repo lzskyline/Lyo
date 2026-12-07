@@ -5,6 +5,7 @@ import {
   type MouseEvent,
   memo,
   type ReactNode,
+  type Ref,
   Suspense,
   useCallback,
   useEffect,
@@ -29,6 +30,7 @@ import type {
   PdfExportSummary,
   Revision,
   SearchHit,
+  SharedCaptureResult,
   SyncConfigView,
   SyncRunSummary,
   VaultStatus,
@@ -46,11 +48,24 @@ import {
   untitledPageLabel,
 } from "./HomeView";
 import { Icon, type IconName } from "./Icon";
-import { detectPlatform, shortcutLabel } from "./platform";
+import {
+  defaultDeviceName,
+  detectPlatform,
+  isAndroidPlatform,
+  type Platform,
+  shortcutLabel,
+} from "./platform";
 
 type Width = "standard" | "wide";
 type Theme = "system" | "light" | "dark";
-type Panel = "search" | "trash" | "history" | "backup" | "transfer" | null;
+type Panel =
+  | "search"
+  | "trash"
+  | "history"
+  | "backup"
+  | "transfer"
+  | "capture"
+  | null;
 
 type EditorHeading = { level: number; text: string; position: number };
 type MentionPage = {
@@ -72,7 +87,12 @@ type DiagramRequest = {
 type DiagramOutput = { svg: string; error?: string; errorLine?: number };
 type AttachmentDownload = { sha256: string; name: string; path: string };
 
+type MobileEditorHandle = {
+  act(action: "h2" | "task" | "list" | "code" | "undo" | "dismiss"): void;
+};
+
 type EditorProps = {
+  mobileEditorRef?: Ref<MobileEditorHandle>;
   docId: string;
   initialSnapshot: Uint8Array;
   widthMode: Width;
@@ -330,6 +350,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
   const platform = detectPlatform(
     typeof navigator === "undefined" ? undefined : navigator,
   );
+  const android = isAndroidPlatform(platform);
   useLayoutEffect(() => {
     document.documentElement.dataset.platform = platform;
   }, [platform]);
@@ -389,13 +410,21 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
       typeof matchMedia === "function" &&
       matchMedia("(prefers-color-scheme: dark)").matches,
   );
-  const [left, setLeft] = useState(widePreference);
-  const [right, setRight] = useState(widePreference);
+  const [left, setLeft] = useState(() => !android && widePreference());
+  const [right, setRight] = useState(() => !android && widePreference());
   const [panel, setPanel] = useState<Panel>(null);
   const [error, setError] = useState("");
   const [downloadedAttachment, setDownloadedAttachment] =
     useState<AttachmentDownload | null>(null);
   const [opening, setOpening] = useState(true);
+  const [workspaceReady, setWorkspaceReady] = useState(false);
+  const [captureNotice, setCaptureNotice] = useState(false);
+  const [captureError, setCaptureError] = useState("");
+  const [capturing, setCapturing] = useState(false);
+  const mobileEditor = useRef<MobileEditorHandle>(null);
+  const capturingRef = useRef(false);
+  const [keyboardInset, setKeyboardInset] = useState(0);
+
   const [popup, setPopup] = useState<Popup | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const [revisions, setRevisions] = useState<Revision[]>([]);
@@ -622,7 +651,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
       if (id === active.current) {
         setOpening(false);
         setPopup(null);
-        if (!widePreference()) setLeft(false);
+        if (android || !widePreference()) setLeft(false);
         if (titleFocus) focusDocumentTitle(titleFocus);
         return;
       }
@@ -668,7 +697,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
         setEditorOutline(null);
         setLinks([]);
         setPopup(null);
-        if (!widePreference()) setLeft(false);
+        if (android || !widePreference()) setLeft(false);
         await bridge.recordPageOpened(id);
         await Promise.all([refresh(), refreshContext(id), remember(id)]);
       } finally {
@@ -676,6 +705,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
       }
     },
     [
+      android,
       bridge,
       refresh,
       refreshContext,
@@ -709,7 +739,10 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
           if (initial) await openPage(initial.doc_id);
           else await refresh();
         } finally {
-          if (current) setOpening(false);
+          if (current) {
+            setOpening(false);
+            setWorkspaceReady(true);
+          }
         }
       })(),
     );
@@ -717,6 +750,111 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
       current = false;
     };
   }, [bridge, openPage, refresh, report, safely]);
+
+  const openCapture = useCallback(
+    async (capture: SharedCaptureResult) => {
+      setCollapsed((previous) => {
+        if (!previous.has(capture.inbox_id)) return previous;
+        const next = new Set(previous);
+        next.delete(capture.inbox_id);
+        return next;
+      });
+      setPanel(null);
+      setCaptureNotice(true);
+      scheduleAutoSync();
+      await openPage(capture.doc_id);
+    },
+    [openPage, scheduleAutoSync],
+  );
+
+  useEffect(() => {
+    if (!workspaceReady) return;
+    let current = true;
+    let draining = false;
+    let requested = false;
+    const drain = async () => {
+      requested = true;
+      if (draining) return;
+      draining = true;
+      try {
+        do {
+          requested = false;
+          let capture = await bridge.takePendingSharedCapture();
+          while (current && capture) {
+            await openCapture(capture);
+            if (!current) break;
+            capture = await bridge.takePendingSharedCapture();
+          }
+        } while (current && requested);
+      } catch (error) {
+        if (current) report(error);
+      } finally {
+        draining = false;
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void drain();
+    };
+    const onShare = () => {
+      if (document.visibilityState !== "hidden") void drain();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("lyo-pending-share", onShare);
+    void drain();
+    return () => {
+      current = false;
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("lyo-pending-share", onShare);
+    };
+  }, [bridge, openCapture, report, workspaceReady]);
+
+  useEffect(() => {
+    if (!android) return;
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const adjust = () =>
+      setKeyboardInset(
+        Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop),
+      );
+    viewport.addEventListener("resize", adjust);
+    viewport.addEventListener("scroll", adjust);
+    adjust();
+    return () => {
+      viewport.removeEventListener("resize", adjust);
+      viewport.removeEventListener("scroll", adjust);
+    };
+  }, [android]);
+
+  async function submitCapture(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (capturingRef.current) return;
+    const form = new FormData(event.currentTarget);
+    const title = String(form.get("title") ?? "").trim();
+    const body = String(form.get("body") ?? "");
+    const url = /^https?:\/\/\S+$/iu.test(body.trim()) ? body.trim() : null;
+    if (!body.trim()) {
+      setCaptureError("请输入正文或链接");
+      return;
+    }
+    capturingRef.current = true;
+    setCapturing(true);
+    setCaptureError("");
+    try {
+      await openCapture(
+        await bridge.captureSharedContent({
+          title,
+          text: url ? null : body,
+          url,
+          attachments: [],
+        }),
+      );
+    } catch (error) {
+      setCaptureError(error instanceof Error ? error.message : String(error));
+    } finally {
+      capturingRef.current = false;
+      setCapturing(false);
+    }
+  }
 
   useEffect(() => {
     const media =
@@ -729,7 +867,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
   }, []);
 
   useEffect(() => {
-    if (typeof matchMedia !== "function") return;
+    if (android || typeof matchMedia !== "function") return;
     const viewport = matchMedia("(min-width: 900px)");
     const resize = (event: MediaQueryListEvent) => {
       setLeft(event.matches);
@@ -737,7 +875,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
     };
     viewport.addEventListener("change", resize);
     return () => viewport.removeEventListener("change", resize);
-  }, []);
+  }, [android]);
 
   useEffect(() => {
     localStorage.setItem("lyo-theme", theme);
@@ -845,7 +983,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
   useEffect(() => installFocusModality(), []);
 
   useEffect(() => {
-    if (!left || widePreference()) return;
+    if (!left || (!android && widePreference())) return;
     queueMicrotask(() => searchTriggerRef.current?.focus());
     const onKeyDown = (event: KeyboardEvent) => {
       if (!event.defaultPrevented && event.key === "Escape") {
@@ -856,7 +994,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [left]);
+  }, [android, left]);
 
   useEffect(() => {
     if (!right || typeof matchMedia !== "function") return;
@@ -1093,7 +1231,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
       if (request !== transition.current) return;
       clearDocument();
       setPopup(null);
-      if (!widePreference()) setLeft(false);
+      if (android || !widePreference()) setLeft(false);
     } finally {
       if (request === transition.current) setOpening(false);
     }
@@ -1564,6 +1702,14 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
       data-theme={
         theme === "dark" || (theme === "system" && dark) ? "dark" : "light"
       }
+      data-keyboard={android && keyboardInset > 0 ? "open" : undefined}
+      style={
+        android
+          ? ({
+              "--mobile-keyboard-inset": `${keyboardInset}px`,
+            } as CSSProperties)
+          : undefined
+      }
       data-left={left ? "open" : "closed"}
       data-right={right ? "open" : "closed"}
     >
@@ -1578,7 +1724,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
             aria-controls="lyo-left"
             onClick={() => {
               setLeft(!left);
-              if (!widePreference()) setRight(false);
+              if (android || !widePreference()) setRight(false);
             }}
           >
             <Icon name="sidebar-left" />
@@ -1671,7 +1817,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
             aria-controls="lyo-right"
             onClick={() => {
               setRight(!right);
-              if (!widePreference()) setLeft(false);
+              if (android || !widePreference()) setLeft(false);
             }}
           >
             <Icon name="sidebar-right" />
@@ -1831,6 +1977,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
                     renderDiagram={diagramRenderer}
                     showContextMenu={showContextMenu}
                     attachments={attachments}
+                    mobileEditorRef={android ? mobileEditor : null}
                   />
                 </Suspense>
               )}
@@ -1947,7 +2094,99 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
           </span>
         )}
       </footer>
+      {android && (
+        <nav className="lyo-mobile-bar" aria-label="移动导航">
+          <button
+            type="button"
+            aria-expanded={left}
+            aria-controls="lyo-left"
+            onClick={() => {
+              setLeft(!left);
+              setRight(false);
+            }}
+          >
+            <Icon name="sidebar-left" />
+            页面
+          </button>
+          <button type="button" onClick={() => setPanel("search")}>
+            <Icon name="search" />
+            搜索
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setCaptureError("");
+              setPanel("capture");
+            }}
+          >
+            <Icon name="plus" />
+            速记
+          </button>
+          <button
+            type="button"
+            className="lyo-sync-pill"
+            data-state={syncState}
+            title={syncLabel}
+            onClick={() => setPanel("backup")}
+          >
+            <span className="lyo-status-dot" />
+            同步
+          </button>
+        </nav>
+      )}
+      {android && doc && !doc.meta.read_only && !panel && (
+        <fieldset className="lyo-mobile-format-bar" aria-label="编辑格式">
+          {(
+            [
+              ["h2", "H2"],
+              ["task", "待办"],
+              ["list", "列表"],
+              ["code", "代码"],
+              ["undo", "撤销"],
+              ["dismiss", "收起键盘"],
+            ] as const
+          ).map(([action, label]) => (
+            <button
+              key={action}
+              type="button"
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={() => mobileEditor.current?.act(action)}
+            >
+              {label}
+            </button>
+          ))}
+        </fieldset>
+      )}
+      {android && panel === "capture" && (
+        <Dialog
+          label="速记"
+          close={() => {
+            if (!capturing) setPanel(null);
+          }}
+        >
+          <form className="lyo-quick-capture" onSubmit={submitCapture}>
+            <label>
+              标题（选填）
+              <input name="title" maxLength={120} />
+            </label>
+            <label>
+              正文或链接
+              <textarea name="body" rows={4} />
+            </label>
+            {captureError && <p role="alert">{captureError}</p>}
+            <button
+              type="submit"
+              className="lyo-btn"
+              data-variant="primary"
+              disabled={capturing}
+            >
+              保存到收集箱
+            </button>
+          </form>
+        </Dialog>
+      )}
       {(error ||
+        captureNotice ||
         downloadedAttachment ||
         bulkAlerts.some((alert) => !alert.dismissed)) && (
         <div className="lyo-toast-region">
@@ -1965,26 +2204,41 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
               </button>
             </div>
           )}
+          {captureNotice && (
+            <div className="lyo-toast" data-tone="success" role="status">
+              <span>已保存到收集箱</span>
+              <button
+                type="button"
+                className="lyo-icon-btn"
+                aria-label="关闭收集箱提示"
+                onClick={() => setCaptureNotice(false)}
+              >
+                <Icon name="close" />
+              </button>
+            </div>
+          )}
           {downloadedAttachment && (
             <div className="lyo-toast" data-tone="success" role="status">
               <Icon name="check-circle" />
               <span>已保存到「下载」</span>
-              <button
-                type="button"
-                className="lyo-btn"
-                data-variant="ghost"
-                onClick={() =>
-                  safely(
-                    bridge.revealAttachment(
-                      downloadedAttachment.sha256,
-                      downloadedAttachment.name,
-                      downloadedAttachment.path,
-                    ),
-                  )
-                }
-              >
-                在 Finder 中显示
-              </button>
+              {!android && (
+                <button
+                  type="button"
+                  className="lyo-btn"
+                  data-variant="ghost"
+                  onClick={() =>
+                    safely(
+                      bridge.revealAttachment(
+                        downloadedAttachment.sha256,
+                        downloadedAttachment.name,
+                        downloadedAttachment.path,
+                      ),
+                    )
+                  }
+                >
+                  在 Finder 中显示
+                </button>
+              )}
               <button
                 type="button"
                 className="lyo-icon-btn"
@@ -2370,6 +2624,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
       )}
       {panel === "backup" && (
         <SyncDialog
+          platform={platform}
           bridge={bridge}
           status={status}
           syncConfig={syncConfig}
@@ -2837,6 +3092,7 @@ function TransferSummary({ result }: { result: TransferResult }) {
 }
 
 function SyncDialog({
+  platform,
   bridge,
   status,
   syncConfig,
@@ -2856,6 +3112,7 @@ function SyncDialog({
   setError,
   close,
 }: {
+  platform: Platform;
   bridge: LyoHostBridge;
   status: VaultStatus | null;
   syncConfig: SyncConfigView | null;
@@ -3098,7 +3355,10 @@ function SyncDialog({
             </label>
             <label>
               设备名
-              <input name="deviceName" defaultValue="Mac" />
+              <input
+                name="deviceName"
+                defaultValue={defaultDeviceName(platform)}
+              />
             </label>
             <div className="lyo-form-actions">
               <button

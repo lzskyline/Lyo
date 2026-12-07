@@ -10,7 +10,7 @@ const quarantineCommand =
   "xattr -dr com.apple.quarantine /Applications/Lyo.app";
 
 describe("F-033 GitHub Releases", () => {
-  it("AC-033-01 gates the publish job behind verification and both builds", () => {
+  it("AC-033-01 gates the publish job behind verification and all platform builds", () => {
     expect(workflow).toContain("branches: [main]");
     expect(workflow).toContain("tags: ['v*']");
     expect(workflow).toContain("workflow_dispatch:");
@@ -19,13 +19,38 @@ describe("F-033 GitHub Releases", () => {
     expect(workflow).toMatch(/^permissions:\n {2}contents: read$/m);
     expect(workflow.match(/contents: write/g)).toHaveLength(1);
     expect(workflow).toMatch(
-      /^ {2}publish:\n {4}runs-on: ubuntu-latest\n {4}needs: \[verify, build-mac, build-server-linux, build-win\]\n.*\n {4}permissions:\n {6}contents: write$/m,
+      /^ {2}publish:\n {4}runs-on: ubuntu-latest\n {4}needs: \[verify, build-mac, build-server-linux, build-win, build-android\]\n.*\n {4}permissions:\n {6}contents: write$/m,
     );
     expect(workflow).toContain("build-win:");
     expect(workflow).toContain("runs-on: windows-latest");
     expect(workflow).toContain("just verify");
     expect(workflow).toContain("just release mac");
     expect(workflow).toContain("cargo build --release -p lyo-sync-server");
+  });
+
+  it("AC-015-07 gates publishing on the Android frontend and release diagnosis", () => {
+    const job = workflow.slice(
+      workflow.indexOf("  build-android:"),
+      workflow.indexOf("  publish:"),
+    );
+    expect(job).toContain("runs-on: ubuntu-latest");
+    expect(job).toContain("needs: verify");
+    expect(job).toContain("aarch64-linux-android");
+    expect(job).toContain("java-version: '21'");
+    expect(job).toContain(
+      [
+        "      - name: Install Android SDK and NDK",
+        "        run: |",
+        '          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"',
+        "          yes | sdkmanager --licenses >/dev/null || true",
+        '          sdkmanager "platforms;android-37" "build-tools;35.0.0" "ndk;27.2.12479018"',
+        '          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"',
+      ].join("\n"),
+    );
+    expect(job).toContain("pnpm install --frozen-lockfile");
+    expect(job).toContain("pnpm --filter @lyo/app build");
+    expect(job).toContain("node scripts/perf/dist-size.mjs");
+    expect(job).toContain("node scripts/release-android.mjs --plan");
   });
 
   it("AC-033-02 reads the macOS release version from Tauri configuration", () => {

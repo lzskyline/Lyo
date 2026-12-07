@@ -1,6 +1,8 @@
 use std::env;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "android"))]
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -9,7 +11,11 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use lyo_core::blobs::{
     copy_attachment_to_downloads, materialize_attachment, sanitize_attachment_name, BlobMeta,
 };
-use lyo_core::VaultStorage;
+use lyo_core::inbox::{
+    SharedAttachmentInput, SharedCaptureResult as CoreCapture, SharedContentInput,
+    MAX_ATTACHMENT_BYTES,
+};
+use lyo_core::{CoreError, VaultStorage};
 use serde::{Deserialize, Serialize};
 use specta::{specta, Type};
 use tauri::{AppHandle, Manager, State};
@@ -24,6 +30,7 @@ struct AppPaths {
     snapshots: PathBuf,
     first_paint: PathBuf,
     blobs: PathBuf,
+    pending_shares: PathBuf,
     sync_config: PathBuf,
 }
 
@@ -45,6 +52,7 @@ impl AppState {
                 snapshots,
                 first_paint: cache.join("first-paint.json"),
                 blobs: root.join("blobs"),
+                pending_shares: root.join("pending-share"),
                 sync_config: root.join("sync-config.json"),
             },
         })
@@ -918,7 +926,6 @@ fn prune_diagram_cache(state: State<'_, AppState>, max_entries: u32) -> CommandR
     u32::try_from(removed).map_err(|_| String::from("图表缓存清理计数超出范围"))
 }
 
-const MAX_ATTACHMENT_BYTES: usize = 50 * 1024 * 1024;
 const ATTACHMENT_TOO_LARGE: &str = "附件超过 50 MB 上限";
 
 #[derive(Serialize, Type)]
@@ -948,12 +955,7 @@ impl TryFrom<BlobMeta> for AttachmentBlobMeta {
     }
 }
 
-fn save_attachment(
-    state: &AppState,
-    name: &str,
-    mime: &str,
-    data_base64: &str,
-) -> CommandResult<AttachmentMeta> {
+fn decode_attachment(data_base64: &str) -> CommandResult<Vec<u8>> {
     if data_base64.len() > MAX_ATTACHMENT_BYTES.div_ceil(3) * 4 {
         return Err(ATTACHMENT_TOO_LARGE.to_owned());
     }
@@ -963,6 +965,16 @@ fn save_attachment(
     if bytes.len() > MAX_ATTACHMENT_BYTES {
         return Err(ATTACHMENT_TOO_LARGE.to_owned());
     }
+    Ok(bytes)
+}
+
+fn save_attachment(
+    state: &AppState,
+    name: &str,
+    mime: &str,
+    data_base64: &str,
+) -> CommandResult<AttachmentMeta> {
+    let bytes = decode_attachment(data_base64)?;
     let mime = if mime.trim().is_empty() {
         "application/octet-stream"
     } else {
@@ -1028,6 +1040,223 @@ fn attachment_meta(
         .transpose()
 }
 
+#[derive(Deserialize, Type)]
+struct SharedAttachmentRequest {
+    name: String,
+    mime: String,
+    data_base64: String,
+}
+
+#[derive(Deserialize, Type)]
+struct SharedContentRequest {
+    title: Option<String>,
+    text: Option<String>,
+    url: Option<String>,
+    attachments: Vec<SharedAttachmentRequest>,
+}
+
+#[derive(Serialize, Type)]
+struct SharedCaptureResult {
+    inbox_id: String,
+    doc_id: String,
+    title: String,
+    imported_blobs: u32,
+}
+
+impl From<CoreCapture> for SharedCaptureResult {
+    fn from(result: CoreCapture) -> Self {
+        Self {
+            inbox_id: result.inbox_id,
+            doc_id: result.doc_id,
+            title: result.title,
+            imported_blobs: result.imported_blobs,
+        }
+    }
+}
+
+#[tauri::command]
+#[specta]
+async fn capture_shared_content(
+    app: AppHandle,
+    input: SharedContentRequest,
+) -> CommandResult<SharedCaptureResult> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let attachments = input
+            .attachments
+            .into_iter()
+            .map(|attachment| {
+                Ok(SharedAttachmentInput {
+                    bytes: decode_attachment(&attachment.data_base64)?,
+                    name: attachment.name,
+                    mime: attachment.mime,
+                })
+            })
+            .collect::<CommandResult<Vec<_>>>()?;
+        let input = SharedContentInput {
+            title: input.title,
+            text: input.text,
+            url: input.url,
+            attachments,
+        };
+        let state = app.state::<AppState>();
+        state
+            .with_vault(|vault| vault.capture_shared_to_inbox(&state.paths.blobs, &input))
+            .map(Into::into)
+    })
+    .await
+    .map_err(|_| "分享保存任务中断")?
+}
+
+#[derive(Deserialize)]
+struct PendingShare {
+    title: Option<String>,
+    text: Option<String>,
+    url: Option<String>,
+    attachments: Vec<PendingAttachment>,
+}
+
+#[derive(Deserialize)]
+struct PendingAttachment {
+    file: String,
+    name: String,
+    mime: String,
+}
+
+fn invalid_share() -> CoreError {
+    CoreError::InvalidInput("待保存的分享格式无效".into())
+}
+
+fn read_pending_file(directory: &Path, name: &str, max: usize) -> lyo_core::Result<Vec<u8>> {
+    if name.is_empty() || name.contains("..") || name.contains(['/', '\\', ':', '\0']) {
+        return Err(invalid_share());
+    }
+    let path = directory.join(name);
+    let read_error = |error: std::io::Error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            invalid_share()
+        } else {
+            CoreError::Io(error.to_string())
+        }
+    };
+    let metadata = fs::symlink_metadata(&path).map_err(read_error)?;
+    if !metadata.is_file()
+        || metadata.len() > max as u64
+        || path.canonicalize().map_err(read_error)? != path
+    {
+        return Err(invalid_share());
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .map_err(read_error)?
+        .take(max as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(read_error)?;
+    if bytes.len() > max {
+        return Err(invalid_share());
+    }
+    Ok(bytes)
+}
+
+fn import_pending_share(
+    vault: &VaultStorage,
+    paths: &AppPaths,
+    directory: &Path,
+    manifest: &str,
+) -> lyo_core::Result<(CoreCapture, Vec<String>)> {
+    let stem = manifest.strip_suffix(".json").ok_or_else(invalid_share)?;
+    let (timestamp, key) = stem.split_once('-').ok_or_else(invalid_share)?;
+    if timestamp.len() != 13
+        || !timestamp.bytes().all(|byte| byte.is_ascii_digit())
+        || key.len() != 32
+    {
+        return Err(invalid_share());
+    }
+    let capture_id = u128::from_str_radix(key, 16).map_err(|_| invalid_share())?;
+    let bytes = read_pending_file(directory, manifest, 1024 * 1024)?;
+    let pending: PendingShare = serde_json::from_slice(&bytes).map_err(|_| invalid_share())?;
+    let mut files = Vec::new();
+    let mut attachments = Vec::new();
+    for (index, attachment) in pending.attachments.into_iter().enumerate() {
+        if attachment.file != format!("{stem}-{index}.blob") {
+            return Err(invalid_share());
+        }
+        let bytes = read_pending_file(directory, &attachment.file, MAX_ATTACHMENT_BYTES)?;
+        files.push(attachment.file);
+        attachments.push(SharedAttachmentInput {
+            name: attachment.name,
+            mime: attachment.mime,
+            bytes,
+        });
+    }
+    let input = SharedContentInput {
+        title: pending.title,
+        text: pending.text,
+        url: pending.url,
+        attachments,
+    };
+    let result = vault.capture_shared_to_inbox_with_id(&paths.blobs, &input, capture_id)?;
+    Ok((result, files))
+}
+
+fn consume_pending_share(
+    vault: &VaultStorage,
+    paths: &AppPaths,
+) -> lyo_core::Result<Option<CoreCapture>> {
+    let io = |error: std::io::Error| CoreError::Io(error.to_string());
+    let directory = match paths.pending_shares.canonicalize() {
+        Ok(path) => path,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(io(error)),
+    };
+    let mut manifests = Vec::new();
+    for entry in fs::read_dir(&directory).map_err(io)? {
+        let entry = entry.map_err(io)?;
+        if let Ok(name) = entry.file_name().into_string() {
+            if name.ends_with(".json") {
+                manifests.push(name);
+            }
+        }
+    }
+    manifests.sort_unstable();
+    let mut first_error = None;
+    for manifest in manifests {
+        let path = directory.join(&manifest);
+        match import_pending_share(vault, paths, &directory, &manifest) {
+            Ok((capture, files)) => {
+                // Leave the attachment files intact if removing the manifest fails.
+                // A retry reuses the document ID even after the database commit.
+                fs::remove_file(path).map_err(io)?;
+                for file in files {
+                    let _ = fs::remove_file(directory.join(file));
+                }
+                return Ok(Some(capture));
+            }
+            Err(error @ CoreError::InvalidInput(_)) => {
+                // Preserve rejected payloads for recovery without blocking later shares.
+                fs::rename(&path, directory.join(format!("{manifest}.invalid"))).map_err(io)?;
+                first_error.get_or_insert(error);
+            }
+            Err(error) => {
+                first_error.get_or_insert(error);
+            }
+        }
+    }
+    first_error.map_or(Ok(None), Err)
+}
+
+#[tauri::command]
+#[specta]
+async fn take_pending_shared_capture(app: AppHandle) -> CommandResult<Option<SharedCaptureResult>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        state
+            .with_vault(|vault| consume_pending_share(vault, &state.paths))
+            .map(|result| result.map(Into::into))
+    })
+    .await
+    .map_err(|_| "分享读取任务中断")?
+}
+
 fn attachment_cache_path(app: &AppHandle, sha256: &str, name: &str) -> CommandResult<PathBuf> {
     let cache = app.path().app_cache_dir().map_err(|_| "无法定位附件缓存")?;
     let state = app.state::<AppState>();
@@ -1035,6 +1264,12 @@ fn attachment_cache_path(app: &AppHandle, sha256: &str, name: &str) -> CommandRe
         .map_err(|_| "无法读取本机附件".to_owned())
 }
 
+#[cfg(target_os = "android")]
+fn run_attachment_action(_path: &Path, _reveal: bool) -> CommandResult<()> {
+    Err("Android 端暂不支持外部打开附件，请先保存到本机目录".to_owned())
+}
+
+#[cfg(not(target_os = "android"))]
 fn run_attachment_action(path: &Path, reveal: bool) -> CommandResult<()> {
     #[cfg(target_os = "macos")]
     let mut command = {
@@ -1105,7 +1340,7 @@ async fn attachment_download(
 ) -> CommandResult<String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        let downloads = app.path().download_dir().map_err(|_| "无法定位下载目录")?;
+        let downloads = attachment_download_dir(&app)?;
         let path = copy_attachment_to_downloads(&state.paths.blobs, &downloads, &sha256, &name)
             .map_err(|_| "无法将附件保存到下载目录")?;
         Ok(path.to_string_lossy().into_owned())
@@ -1128,7 +1363,7 @@ fn downloaded_attachment_path(downloads: &Path, requested: &Path) -> CommandResu
 async fn attachment_reveal(app: AppHandle, sha256: String, name: String) -> CommandResult<()> {
     tauri::async_runtime::spawn_blocking(move || {
         let path = if sha256.is_empty() {
-            let downloads = app.path().download_dir().map_err(|_| "无法定位下载目录")?;
+            let downloads = attachment_download_dir(&app)?;
             downloaded_attachment_path(&downloads, Path::new(&name))?
         } else {
             attachment_cache_path(&app, &sha256, &name)?
@@ -1162,15 +1397,57 @@ struct ImportSummary {
     warnings: Vec<String>,
 }
 
+#[cfg(any(target_os = "android", test))]
+fn resolve_android_export_dir(
+    document: Option<PathBuf>,
+    app_data: Option<PathBuf>,
+) -> Option<PathBuf> {
+    document.or_else(|| app_data.map(|path| path.join("exports")))
+}
+
+#[cfg(any(target_os = "android", test))]
+fn resolve_download_dir(
+    downloads: Option<PathBuf>,
+    document: Option<PathBuf>,
+    app_data: Option<PathBuf>,
+) -> Option<PathBuf> {
+    downloads.or_else(|| document.or(app_data).map(|path| path.join("downloads")))
+}
+
+fn attachment_download_dir(app: &AppHandle) -> CommandResult<PathBuf> {
+    let path = app.path();
+    #[cfg(target_os = "android")]
+    let directory = resolve_download_dir(
+        path.download_dir().ok(),
+        path.document_dir().ok(),
+        path.app_local_data_dir().ok(),
+    );
+    #[cfg(not(target_os = "android"))]
+    let directory = path.download_dir().ok();
+    directory.ok_or_else(|| "无法定位下载目录".to_owned())
+}
+
 #[tauri::command]
 #[specta]
-fn default_export_dir() -> CommandResult<String> {
+fn default_export_dir(_app: AppHandle) -> CommandResult<String> {
+    #[cfg(target_os = "android")]
+    {
+        let paths = _app.path();
+        return resolve_android_export_dir(
+            paths.document_dir().ok(),
+            paths.app_local_data_dir().ok(),
+        )
+        .map(|path| path.to_string_lossy().into_owned())
+        .ok_or_else(|| "无法定位导出目录".to_owned());
+    }
+    #[cfg(not(target_os = "android"))]
     Ok(export_dir_for_environment(
         env::var_os("HOME"),
         env::var_os("USERPROFILE"),
     ))
 }
 
+#[cfg(not(target_os = "android"))]
 fn export_dir_for_environment(
     home: Option<std::ffi::OsString>,
     userprofile: Option<std::ffi::OsString>,
@@ -1403,6 +1680,8 @@ pub fn typed_commands() -> Commands<tauri::Wry> {
             get_diagram_svg,
             put_diagram_svg,
             prune_diagram_cache,
+            capture_shared_content,
+            take_pending_shared_capture,
             attachment_put,
             attachment_read,
             attachment_meta,
@@ -1456,6 +1735,8 @@ pub fn typed_commands() -> Commands<tauri::Wry> {
                 get_diagram_svg,
                 put_diagram_svg,
                 prune_diagram_cache,
+                capture_shared_content,
+                take_pending_shared_capture,
                 attachment_put,
                 attachment_read::<tauri::Wry>,
                 attachment_meta,
@@ -1466,6 +1747,18 @@ pub fn typed_commands() -> Commands<tauri::Wry> {
             accessor_names: std::collections::BTreeMap::new(),
         }),
     )
+}
+
+#[cfg(target_os = "android")]
+#[allow(non_snake_case)]
+#[jni::jni_mangle("com.lyo.app.MainActivity")]
+pub fn initRustls<'local>(
+    mut env: jni::EnvUnowned<'local>,
+    _activity: jni::objects::JObject<'local>,
+    context: jni::objects::JObject<'local>,
+) {
+    env.with_env(|env| rustls_platform_verifier::android::init_with_env(env, context))
+        .resolve::<jni::errors::ThrowRuntimeExAndDefault>();
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1485,6 +1778,11 @@ pub fn run() {
                 "'unsafe-inline'".into(),
             ])
         });
+        #[cfg(target_os = "android")]
+        if let Some(connect) = directives.get_mut("connect-src") {
+            // Android delivers IPC responses through Wry's virtual local origin.
+            connect.push("http://ipc.localhost");
+        }
         *policy = tauri::utils::config::Csp::DirectiveMap(directives);
     }
     let mut initial_windows = Vec::new();
@@ -1498,6 +1796,9 @@ pub fn run() {
         .setup(move |app| {
             let root = match env::var_os("LYO_DATA_DIR") {
                 Some(path) => PathBuf::from(path),
+                #[cfg(target_os = "android")]
+                None => app.path().app_local_data_dir()?.join("files").join("Lyo"),
+                #[cfg(not(target_os = "android"))]
                 None => app.path().app_local_data_dir()?.join("Lyo"),
             };
             app.manage(AppState::open(root).map_err(std::io::Error::other)?);
@@ -1535,6 +1836,81 @@ mod tests {
     use tauri::ipc::{CallbackFn, InvokeBody, InvokeResponseBody};
     use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, INVOKE_KEY};
     use tauri::webview::InvokeRequest;
+
+    #[test]
+    fn ac_015_05_pending_share_consumes_in_order_and_quarantines_invalid_manifests() {
+        let root =
+            env::temp_dir().join(format!("lyo-f015-ipc-{}-{}", std::process::id(), now_ms()));
+        let state = AppState::open(root.clone()).expect("open vault");
+        let queue = &state.paths.pending_shares;
+        fs::create_dir(queue).expect("queue");
+        let invalid = "1234567890000-00000000000000000000000000000001.json";
+        fs::write(
+            queue.join(invalid),
+            r#"{"attachments":[{"file":"../lyo.db","name":"bad","mime":"text/plain"}]}"#,
+        )
+        .expect("invalid manifest");
+        let first = "1234567890001-00000000000000000000000000000002";
+        let first_json = queue.join(format!("{first}.json"));
+        let file = format!("{first}-0.blob");
+        fs::write(queue.join(&file), b"attachment bytes").expect("attachment");
+        let manifest = serde_json::json!({
+            "text": "first share",
+            "attachments": [{"file": file, "name": "report.txt", "mime": "text/plain"}]
+        });
+        fs::write(&first_json, manifest.to_string()).expect("first");
+        let second = queue.join("1234567890002-00000000000000000000000000000003.json");
+        fs::write(&second, r#"{"text":"second share","attachments":[]}"#).expect("second");
+
+        let consume = || state.with_vault(|vault| consume_pending_share(vault, &state.paths));
+        let captured = consume().expect("consume").expect("first capture");
+        assert_eq!(captured.title, "first share");
+        assert_eq!(captured.imported_blobs, 1);
+        assert!(!first_json.exists());
+        assert!(!queue.join(&file).exists());
+        assert!(queue.join(format!("{invalid}.invalid")).is_file());
+        assert!(root.join("lyo.db").is_file());
+        assert!(second.is_file());
+        assert_eq!(
+            consume().expect("consume").expect("second capture").title,
+            "second share"
+        );
+        assert!(consume().expect("empty queue").is_none());
+        drop(state);
+        fs::remove_dir_all(root).expect("clean sandbox");
+    }
+
+    #[test]
+    fn ac_015_06_android_paths_fall_back_to_app_data() {
+        let root = PathBuf::from("app-local");
+        let documents = PathBuf::from("documents");
+        let downloads = PathBuf::from("system-downloads");
+        assert_eq!(
+            resolve_android_export_dir(Some(documents.clone()), Some(root.clone())),
+            Some(documents.clone())
+        );
+        assert_eq!(
+            resolve_android_export_dir(None, Some(root.clone())),
+            Some(root.join("exports"))
+        );
+        assert_eq!(
+            resolve_download_dir(
+                Some(downloads.clone()),
+                Some(documents.clone()),
+                Some(root.clone())
+            ),
+            Some(downloads)
+        );
+        assert_eq!(
+            resolve_download_dir(None, Some(documents.clone()), Some(root.clone())),
+            Some(documents.join("downloads"))
+        );
+        assert_eq!(
+            resolve_download_dir(None, None, Some(root.clone())),
+            Some(root.join("downloads"))
+        );
+        assert_eq!(resolve_download_dir(None, None, None), None);
+    }
 
     #[test]
     // AC-023-04
@@ -1732,6 +2108,7 @@ mod tests {
                     snapshots: PathBuf::new(),
                     first_paint: PathBuf::new(),
                     blobs: PathBuf::new(),
+                    pending_shares: PathBuf::new(),
                     sync_config: PathBuf::new(),
                 },
             })
@@ -1798,6 +2175,7 @@ mod tests {
                     snapshots: PathBuf::new(),
                     first_paint: PathBuf::new(),
                     blobs: PathBuf::new(),
+                    pending_shares: PathBuf::new(),
                     sync_config: PathBuf::new(),
                 },
             })

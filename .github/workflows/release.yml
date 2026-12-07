@@ -140,9 +140,39 @@ jobs:
       - run: pnpm --filter @lyo/app build
       - run: node scripts/perf/dist-size.mjs
 
+  build-android:
+    runs-on: ubuntu-latest
+    needs: verify
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: Install Android SDK and NDK
+        run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-37" "build-tools;35.0.0" "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @lyo/app build
+      - run: node scripts/perf/dist-size.mjs
+      - run: node scripts/release-android.mjs --plan
+
   publish:
     runs-on: ubuntu-latest
-    needs: [verify, build-mac, build-server-linux, build-win]
+    needs: [verify, build-mac, build-server-linux, build-win, build-android]
     if: github.ref == 'refs/heads/main' || (github.ref_type == 'tag' && startsWith(github.ref_name, 'v'))
     permissions:
       contents: write

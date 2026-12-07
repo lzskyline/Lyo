@@ -1,6 +1,7 @@
 {
   "identifier": "main",
   "description": "Allow the local workspace to save before the window closes",
+  "platforms": ["macOS", "windows", "linux"],
   "windows": ["main"],
   "permissions": [
     "core:event:default",

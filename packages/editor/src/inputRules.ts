@@ -535,13 +535,21 @@ function isInlineInsertion(tr: Transaction): boolean {
   );
 }
 
+export function isAndroidEditor(view: EditorView): boolean {
+  return view.dom.ownerDocument.documentElement.dataset.platform === "android";
+}
+
+export const androidCompositionSettleMs = 32;
+
 export function createMarkdownInputRulesPlugin(
   schema: Schema = editorSchema,
   guard = new ImeInputRuleGuard(),
 ): Plugin {
   setActiveImeGuard(guard);
   let view: EditorView | undefined;
-  let pendingInput: object | undefined;
+  let pendingInput: { committed: boolean } | undefined;
+  let settleTimer: ReturnType<typeof setTimeout> | undefined;
+  let compositionEpoch = 0;
   let composedDoc: ProseMirrorNode | undefined;
 
   return new Plugin<InputRuleUndo | null>({
@@ -559,6 +567,7 @@ export function createMarkdownInputRulesPlugin(
       view = editor;
       return {
         destroy: () => {
+          clearTimeout(settleTimer);
           view = undefined;
         },
       };
@@ -568,7 +577,9 @@ export function createMarkdownInputRulesPlugin(
       if (!changes.length) return null;
       const [transaction] = changes;
       const composing = !guard.shouldRun() || view?.composing;
-      const committed = transaction.getMeta("composition") !== undefined;
+      const committed =
+        pendingInput?.committed ||
+        transaction.getMeta("composition") !== undefined;
       const local = pendingInput || composing || committed;
       pendingInput = undefined;
       composedDoc = undefined;
@@ -591,36 +602,54 @@ export function createMarkdownInputRulesPlugin(
         beforeinput(_view, event) {
           if (
             event.inputType === "insertText" ||
-            event.inputType === "insertReplacementText"
+            event.inputType === "insertReplacementText" ||
+            event.inputType === "insertFromComposition"
           ) {
-            const input = {};
+            const input = {
+              committed: event.inputType === "insertFromComposition",
+            };
             pendingInput = input;
             // MutationObserver can report this input after the browser returns.
-            setTimeout(() => {
-              if (pendingInput === input) pendingInput = undefined;
-            }, 0);
+            setTimeout(
+              () => {
+                if (pendingInput === input) pendingInput = undefined;
+              },
+              input.committed ? androidCompositionSettleMs : 0,
+            );
           } else pendingInput = undefined;
           return false;
         },
         compositionstart() {
+          compositionEpoch++;
+          clearTimeout(settleTimer);
           composedDoc = undefined;
           guard.compositionStart();
           return false;
         },
         compositionend(view) {
-          // ProseMirror clears its composition flag and may queue a DOM flush
-          // after this handler returns. Inspect the resulting state within the checkpoint.
-          queueMicrotask(() =>
-            queueMicrotask(() => {
-              if (view.isDestroyed || view.composing) return;
-              guard.compositionEnd();
-              const doc = composedDoc;
-              composedDoc = undefined;
-              if (!view.editable || !doc || view.state.doc !== doc) return;
-              const tr = view.state.tr;
-              if (convertInput(tr, true)) view.dispatch(tr);
-            }),
-          );
+          const epoch = compositionEpoch;
+          const settle = () => {
+            if (
+              epoch !== compositionEpoch ||
+              view.isDestroyed ||
+              view.composing
+            )
+              return;
+            guard.compositionEnd();
+            const doc = composedDoc;
+            composedDoc = undefined;
+            if (!view.editable || !doc || view.state.doc !== doc) return;
+            const tr = view.state.tr;
+            if (convertInput(tr, true)) view.dispatch(tr);
+          };
+          // Chromium can deliver the final mutation on a separate task after
+          // compositionend. Desktop can inspect the observer microtask directly.
+          if (isAndroidEditor(view)) {
+            clearTimeout(settleTimer);
+            settleTimer = setTimeout(settle, androidCompositionSettleMs);
+          } else {
+            queueMicrotask(() => queueMicrotask(settle));
+          }
           return false;
         },
       },
@@ -642,7 +671,7 @@ export function createMarkdownInputRulesPlugin(
           return false;
         const tr = view.state.tr.insertText(text, from, to);
         tr.setSelection(TextSelection.create(tr.doc, from + text.length));
-        if (!convertInput(tr)) return false;
+        if (!convertInput(tr, pendingInput?.committed)) return false;
         view.dispatch(tr);
         return true;
       },

@@ -9,6 +9,11 @@ import {
 } from "../../../packages/host-bridge/src";
 import { LyoWorkspaceApp } from "../../../packages/ui/src";
 import {
+  detectPlatform,
+  isAndroidPlatform,
+  registerWorkspaceCloseGuard,
+} from "../../../packages/ui/src/platform";
+import {
   blockReleaseWebviewShortcuts,
   showNativeContextMenu,
 } from "./nativeContextMenu";
@@ -26,20 +31,20 @@ async function start(element: HTMLElement) {
   if (isTauri()) {
     if (import.meta.env.PROD)
       document.addEventListener("keydown", blockReleaseWebviewShortcuts, true);
-    const bridge = new TauriHostBridge(commands, invoke, showNativeContextMenu);
-    const registerCloseGuard = (flush: () => Promise<void>) => {
-      const window = getCurrentWindow();
-      return window.onCloseRequested(async (event) => {
-        event.preventDefault();
-        try {
-          await flush();
-          await window.destroy();
-        } catch {
-          // The workspace retains unsaved updates so the user can retry.
-          globalThis.dispatchEvent(new Event("blur"));
-        }
-      });
-    };
+    const android = isAndroidPlatform(detectPlatform(navigator));
+    const bridge = new TauriHostBridge(
+      commands,
+      invoke,
+      android ? undefined : showNativeContextMenu,
+    );
+    const registerCloseGuard = (flush: () => Promise<void>) =>
+      registerWorkspaceCloseGuard(
+        android,
+        flush,
+        document,
+        window,
+        getCurrentWindow,
+      );
     root.render(
       <LyoWorkspaceApp
         bridge={bridge}
@@ -49,7 +54,12 @@ async function start(element: HTMLElement) {
     );
   } else {
     const { createLoroSession } = await import("@lyo/editor/src/index");
-    const bridge = new InMemoryHostBridge(() => createLoroSession().doc);
+    const { createCaptureSnapshot } = await import("@lyo/editor/src/LyoEditor");
+    const bridge = new InMemoryHostBridge(
+      () => createLoroSession().doc,
+      Date.now,
+      createCaptureSnapshot,
+    );
     root.render(<LyoWorkspaceApp bridge={bridge} Editor={Editor} />);
   }
 }

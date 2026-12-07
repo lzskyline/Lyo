@@ -189,20 +189,24 @@ export function mathBlockView(
       return;
     event.preventDefault();
     event.stopPropagation();
+    enterEdit();
+  });
+  function enterEdit() {
     if (!view.editable) return;
     source.hidden = false;
     preview.hidden = true;
     dom.dataset.mode = "source";
     source.focus();
+  }
+  preview.addEventListener("click", (event) => {
+    if (
+      document.documentElement.dataset.platform === "android" ||
+      (event as PointerEvent).pointerType === "touch" ||
+      document.defaultView?.matchMedia?.("(hover: none)").matches
+    )
+      enterEdit();
   });
-  dom.addEventListener("dblclick", () => {
-    if (view.editable) {
-      source.hidden = false;
-      preview.hidden = true;
-      dom.dataset.mode = "source";
-      source.focus();
-    }
-  });
+  dom.addEventListener("dblclick", enterEdit);
   syncSource();
   updateVisibility();
   void render();

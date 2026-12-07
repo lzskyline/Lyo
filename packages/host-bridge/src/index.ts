@@ -12,10 +12,14 @@ import type {
   PageEntry_Serialize,
   Revision,
   SearchHit_Serialize,
+  SharedCaptureResult,
+  SharedContentRequest_Deserialize,
   SyncConfigView,
   SyncRunSummary,
   VaultStatus_Serialize,
 } from "../../bindings/src/generated/types";
+
+import { createDomContextMenu } from "./memory";
 
 export type PageEntry = PageEntry_Serialize;
 export type DocumentMeta = DocumentMeta_Serialize;
@@ -31,6 +35,8 @@ export type {
   KoofrCredentials,
   OutlineItem,
   Revision,
+  SharedCaptureResult,
+  SharedContentRequest_Deserialize as SharedContentRequest,
   SyncConfigView,
   SyncRunSummary,
 };
@@ -134,6 +140,10 @@ export interface LyoHostBridge {
   listPages(): Promise<PageEntry[]>;
   listTrash(): Promise<PageEntry[]>;
   listRecent(limit: number): Promise<PageEntry[]>;
+  captureSharedContent(
+    input: SharedContentRequest_Deserialize,
+  ): Promise<SharedCaptureResult>;
+  takePendingSharedCapture(): Promise<SharedCaptureResult | null>;
   createPage(parentId: string | null, title: string): Promise<string>;
   renamePage(docId: string, title: string): Promise<void>;
   setPageIcon(docId: string, icon: string | null): Promise<void>;
@@ -245,7 +255,7 @@ export class TauriHostBridge implements LyoHostBridge {
   constructor(
     private readonly bindings: CommandBindings,
     private readonly invoke: RawInvoke,
-    readonly showContextMenu: ShowContextMenu = async () => null,
+    readonly showContextMenu: ShowContextMenu = createDomContextMenu(),
   ) {}
   defaultExportDir() {
     return this.bindings.defaultExportDir();
@@ -278,6 +288,14 @@ export class TauriHostBridge implements LyoHostBridge {
   listRecent(limit: number) {
     return this.bindings.listRecent(limit);
   }
+  captureSharedContent(input: SharedContentRequest_Deserialize) {
+    return this.bindings.captureSharedContent(input);
+  }
+
+  takePendingSharedCapture() {
+    return this.bindings.takePendingSharedCapture();
+  }
+
   createPage(parentId: string | null, title: string) {
     return this.bindings.createPage(parentId, title);
   }

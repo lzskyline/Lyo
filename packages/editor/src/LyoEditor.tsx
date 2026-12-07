@@ -39,10 +39,15 @@ import {
   EditorView,
   type NodeView,
 } from "prosemirror-view";
-import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
+import type {
+  KeyboardEvent as ReactKeyboardEvent,
+  ReactNode,
+  Ref,
+} from "react";
 import {
   useCallback,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
@@ -118,7 +123,12 @@ import {
   createLoroSession,
   ImeRemoteUpdateQueue,
 } from "./index";
-import { createMarkdownInputRulesPlugin } from "./inputRules";
+import {
+  androidCompositionSettleMs,
+  createMarkdownInputRulesPlugin,
+  ImeInputRuleGuard,
+  isAndroidEditor,
+} from "./inputRules";
 import { createEditorKeymap } from "./keymap";
 import { createMathInlinePlugin, mathBlockView } from "./mathView";
 import { insertPageMention, type PageResult } from "./mentions";
@@ -171,7 +181,29 @@ export type DiagramRenderOutput = {
   errorLine?: number;
 };
 export type EditorHeading = { level: number; text: string; position: number };
+export type MobileEditorAction =
+  | "h2"
+  | "task"
+  | "list"
+  | "code"
+  | "undo"
+  | "dismiss";
+export type MobileEditorHandle = { act(action: MobileEditorAction): void };
+
+/** Encode a standalone snapshot for the in-memory host. */
+export function createCaptureSnapshot(ast: unknown): Uint8Array {
+  const session = createLoroSession();
+  const schema = createEditorSchema();
+  const state = EditorState.create({
+    doc: parseDocumentJson(ast, schema),
+    plugins: createLoroPlugins(session),
+  });
+  updateLoroToPmState(session.doc as LoroDocType, new Map(), state);
+  return session.doc.export({ mode: "snapshot" });
+}
+
 export type LyoEditorProps = {
+  mobileEditorRef?: Ref<MobileEditorHandle>;
   docId: string;
   initialSnapshot?: unknown;
   remoteUpdate?: Uint8Array;
@@ -1159,9 +1191,48 @@ export function LyoEditor({
   showContextMenu,
   renderDiagramSlot,
   renderDiagram,
+  mobileEditorRef,
 }: LyoEditorProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const mobileUndo = useRef<(() => void) | undefined>(undefined);
+  useImperativeHandle(
+    mobileEditorRef,
+    () => ({
+      act(action) {
+        const view = viewRef.current;
+        if (!view) return;
+        if (action === "dismiss") {
+          const active = view.dom.ownerDocument.activeElement;
+          if (active instanceof HTMLElement) active.blur();
+          return;
+        }
+        if (!view.editable || view.composing || queueRef.current?.isComposing())
+          return;
+        if (action === "undo") {
+          mobileUndo.current?.();
+        } else {
+          const types = {
+            h2: "heading",
+            task: "task_list",
+            list: "bullet_list",
+            code: "code_block",
+          };
+          const state = view.state;
+          const transaction = convertBlockTransaction(
+            state,
+            state.selection.$from.index(0),
+            types[action],
+            action === "h2" ? { level: 2 } : undefined,
+          );
+          if (transaction?.docChanged)
+            view.dispatch(transaction.scrollIntoView());
+        }
+        view.focus();
+      },
+    }),
+    [],
+  );
   const diagramViews = useRef(new Set<DiagramNodeView>());
   const attachmentViews = useRef(new Map<Node, FileAttachmentView>());
   const imageViews = useRef(new Map<Node, ImageView>());
@@ -1255,6 +1326,7 @@ export function LyoEditor({
     if (initialSnapshot instanceof Uint8Array)
       session.doc.import(initialSnapshot);
     const queue = new ImeRemoteUpdateQueue(session.doc);
+    const imeGuard = new ImeInputRuleGuard();
     queueRef.current = queue;
     setTrigger(undefined);
     setColorPopover(null);
@@ -1309,7 +1381,7 @@ export function LyoEditor({
             return true;
           },
         ),
-        createEditorKeymap(),
+        createEditorKeymap(imeGuard),
         gapCursor(),
         createHighlightPlugin(),
         createMathInlinePlugin(),
@@ -1340,7 +1412,7 @@ export function LyoEditor({
             },
           },
         }),
-        createMarkdownInputRulesPlugin(schema),
+        createMarkdownInputRulesPlugin(schema, imeGuard),
         ...createLoroPlugins(session),
       ],
     });
@@ -1880,6 +1952,9 @@ export function LyoEditor({
     });
     caretView = view;
     viewRef.current = view;
+    mobileUndo.current = () => {
+      runHistory(view, undo);
+    };
     if (!(initialSnapshot instanceof Uint8Array)) {
       outlined.current = outlineOf(view.state.doc);
       callbacks.current.onOutlineChange?.(outlined.current);
@@ -1905,14 +1980,17 @@ export function LyoEditor({
     };
     const onCompositionEnd = () => {
       // Allow ProseMirror to read the composed text and run the input rule first.
-      compositionEnd = setTimeout(() => {
-        if (!view.composing) {
-          queue.compositionEnd();
-          caretComposing = false;
-          refreshCodeCaret();
-          setComposing(false);
-        }
-      }, 0);
+      compositionEnd = setTimeout(
+        () => {
+          if (!view.composing) {
+            queue.compositionEnd();
+            caretComposing = false;
+            refreshCodeCaret();
+            setComposing(false);
+          }
+        },
+        isAndroidEditor(view) ? androidCompositionSettleMs : 0,
+      );
     };
     const startSelection = (event: MouseEvent) => {
       if (
@@ -1950,6 +2028,7 @@ export function LyoEditor({
       loroSyncPluginKey.getState(view.state)?.docSubscription?.();
       view.destroy();
       viewRef.current = null;
+      mobileUndo.current = undefined;
       queueRef.current = null;
     };
   }, [docId, initialSnapshot]);

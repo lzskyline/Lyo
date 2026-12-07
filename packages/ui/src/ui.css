@@ -2017,3 +2017,190 @@ body {
 .lyo-workspace .lyo-select:has(option[data-untitled="true"]:checked) {
   color: var(--lyo-fg-tertiary);
 }
+
+:root[data-platform="android"] {
+  --lyo-size-titlebar-inset: 0px;
+  --lyo-size-traffic-light-center: 0px;
+}
+
+:root[data-platform="android"] .lyo-workspace {
+  --mobile-footer: calc(
+    var(--lyo-size-mobile-bar) +
+    env(safe-area-inset-bottom)
+  );
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: var(--lyo-size-touch-target) minmax(0, 1fr) auto auto;
+  grid-template-areas: "top" "doc" "format" "mobile";
+  padding-block-start: env(safe-area-inset-top);
+  padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+  transition: none;
+}
+
+:root[data-platform="android"] .lyo-workspace[data-keyboard="open"] {
+  --mobile-footer: 0px;
+  block-size: calc(100dvh - var(--mobile-keyboard-inset));
+}
+
+:root[data-platform="android"]
+  .lyo-workspace
+  :is(kbd, .lyo-status, .lyo-nav-toggle) {
+  display: none;
+}
+
+:root[data-platform="android"]
+  .lyo-workspace
+  :is(button, select, input:not([type="checkbox"])) {
+  min-block-size: var(--lyo-size-touch-target);
+}
+
+:root[data-platform="android"] .lyo-workspace button {
+  min-inline-size: var(--lyo-size-touch-target);
+}
+
+:root[data-platform="android"] .lyo-workspace .lyo-top {
+  padding-inline: var(--lyo-space-3);
+}
+
+:root[data-platform="android"] .lyo-workspace[data-left="open"] .lyo-left {
+  position: fixed;
+  inset-block: env(safe-area-inset-top) var(--mobile-footer);
+  inset-inline-start: env(safe-area-inset-left);
+  z-index: var(--lyo-z-drawer);
+  inline-size: min(var(--lyo-size-sidebar), 84vw);
+  box-shadow: var(--lyo-shadow-drawer);
+}
+
+:root[data-platform="android"] .lyo-workspace[data-right="open"] .lyo-right {
+  position: fixed;
+  inset-block: calc(env(safe-area-inset-top) + var(--lyo-size-touch-target))
+    var(--mobile-footer);
+  inset-inline-end: env(safe-area-inset-right);
+  z-index: var(--lyo-z-drawer);
+  inline-size: min(var(--lyo-size-rail), 84vw);
+  background: var(--lyo-surface-elevated);
+}
+
+:root[data-platform="android"] :is(.lyo-left, .lyo-right)[hidden] {
+  display: none;
+}
+
+:root[data-platform="android"] .lyo-mobile-scrim {
+  display: block;
+  position: fixed;
+  inset: 0 0 var(--mobile-footer);
+  z-index: calc(var(--lyo-z-drawer) - 1);
+  background: var(--lyo-overlay-scrim);
+}
+
+:root[data-platform="android"] .lyo-tree-row {
+  min-block-size: var(--lyo-size-touch-target);
+}
+
+:root[data-platform="android"]
+  .lyo-workspace
+  :is(.lyo-tree-add, .lyo-tree-menu, .lyo-home-menu) {
+  display: inline-grid;
+}
+
+:root[data-platform="android"] .lyo-toast-region {
+  inset-block-end: calc(
+    var(--mobile-footer) +
+    var(--lyo-size-mobile-toolbar) +
+    var(--lyo-space-2)
+  );
+  inset-inline-end: var(--lyo-space-3);
+  max-inline-size: calc(100% - var(--lyo-space-3) * 2);
+}
+
+:root[data-platform="android"] .lyo-dialog {
+  max-inline-size: calc(
+    100% -
+    env(safe-area-inset-left) -
+    env(safe-area-inset-right) -
+    var(--lyo-space-3) *
+    2
+  );
+  max-block-size: calc(
+    100dvh -
+    env(safe-area-inset-top) -
+    env(safe-area-inset-bottom) -
+    var(--mobile-keyboard-inset, 0px) -
+    var(--lyo-space-3) *
+    2
+  );
+}
+
+:root[data-platform="android"] .lyo-mobile-bar,
+:root[data-platform="android"] .lyo-mobile-format-bar {
+  display: grid;
+  align-items: center;
+  border-block-start: var(--lyo-space-px) solid var(--lyo-border-hairline);
+  background: var(--lyo-surface-canvas);
+  min-inline-size: 0;
+}
+
+:root[data-platform="android"] .lyo-mobile-bar {
+  grid-area: mobile;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  block-size: var(--mobile-footer);
+  padding-block-end: env(safe-area-inset-bottom);
+}
+
+:root[data-platform="android"]
+  .lyo-workspace[data-keyboard="open"]
+  .lyo-mobile-bar {
+  display: none;
+}
+
+:root[data-platform="android"] .lyo-mobile-bar > button {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: var(--lyo-space-1);
+  justify-self: stretch;
+  padding: 0;
+}
+
+:root[data-platform="android"] .lyo-mobile-format-bar {
+  grid-area: format;
+  margin: 0;
+  padding: 0;
+  border-inline: 0;
+  border-block-end: 0;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(max-content, 1fr);
+  min-block-size: var(--lyo-size-mobile-toolbar);
+  overflow-x: auto;
+}
+
+:root[data-platform="android"] .lyo-mobile-format-bar > button {
+  white-space: nowrap;
+}
+
+:root[data-platform="android"] .lyo-quick-capture,
+:root[data-platform="android"] .lyo-quick-capture label {
+  display: grid;
+  gap: var(--lyo-space-2);
+}
+
+:root[data-platform="android"] .lyo-quick-capture {
+  gap: var(--lyo-space-4);
+}
+
+:root[data-platform="android"] .lyo-quick-capture textarea {
+  inline-size: 100%;
+  font: inherit;
+  color: inherit;
+  padding: var(--lyo-space-2);
+  border: var(--lyo-space-px) solid var(--lyo-border-default);
+  border-radius: var(--lyo-radius-sm);
+  background: var(--lyo-field-bg);
+  resize: vertical;
+}
+
+@media (hover: none) {
+  .lyo-workspace :is(.lyo-tree-add, .lyo-tree-menu, .lyo-home-menu) {
+    display: inline-grid;
+  }
+}

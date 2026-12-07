@@ -9,6 +9,8 @@ import type {
   PageEntry,
   Revision,
   SearchHit,
+  SharedCaptureResult,
+  SharedContentRequest,
   ShowContextMenu,
   SyncConfigView,
   SyncRunSummary,
@@ -81,55 +83,11 @@ function diff(before: string[], after: string[]): DiffBlock[] {
   return result;
 }
 
-export class InMemoryHostBridge implements LyoHostBridge {
-  private readonly pages = new Map<string, StoredPage>();
-  private readonly attachments = new Map<
-    string,
-    { bytes: Uint8Array; name: string; mime: string }
-  >();
-  readonly openedAttachments: Array<{ sha256: string; name: string }> = [];
-  readonly downloadedAttachments: Array<{
-    sha256: string;
-    name: string;
-    path: string;
-  }> = [];
-  readonly revealedAttachments: Array<{
-    sha256: string;
-    name: string;
-    path?: string;
-  }> = [];
-  private readonly diagramCache = new Map<
-    string,
-    { svg: string; lastUsedAt: number }
-  >();
-  private diagramAccess = 0;
-  private readonly order: string[] = [];
-  private readonly batches = new Set<string>();
-  private readonly deviceId = crypto.randomUUID();
-  private pending = 0;
-  private cache: FirstPaintCache | null = null;
-  private snapshotAt: number | null = null;
-  private backupAt: number | null = null;
-  private syncConfig: SyncConfigView = {
-    vps_url: null,
-    workspace_id: null,
-    paired_device_id: null,
-    vps_paired: false,
-    koofr_configured: false,
-    koofr_username: null,
-    koofr_webdav_url: null,
-  };
-  private readonly bulkAlerts: BulkDeleteAlertView[] = [];
+export function createDomContextMenu(): ShowContextMenu {
+  let dismissContextMenu: (() => void) | undefined;
 
-  constructor(
-    private readonly createReplica: () => DocumentReplica,
-    private readonly clock: () => number = Date.now,
-  ) {}
-
-  private dismissContextMenu: (() => void) | undefined;
-
-  showContextMenu: ShowContextMenu = (items, at) => {
-    this.dismissContextMenu?.();
+  return (items, at) => {
+    dismissContextMenu?.();
     if (!items.length || typeof document === "undefined")
       return Promise.resolve(null);
 
@@ -150,7 +108,7 @@ export class InMemoryHostBridge implements LyoHostBridge {
         layer.remove();
         document.removeEventListener("pointerdown", outside, true);
         window.removeEventListener("blur", dismiss);
-        this.dismissContextMenu = undefined;
+        dismissContextMenu = undefined;
         if (restore && hadFocus && previousFocus instanceof HTMLElement)
           previousFocus.focus({ preventScroll: true });
         resolve(id);
@@ -160,7 +118,7 @@ export class InMemoryHostBridge implements LyoHostBridge {
         if (event.target instanceof Node && !layer.contains(event.target))
           finish(null, false);
       };
-      this.dismissContextMenu = dismiss;
+      dismissContextMenu = dismiss;
       document.addEventListener("pointerdown", outside, true);
       window.addEventListener("blur", dismiss);
 
@@ -281,6 +239,55 @@ export class InMemoryHostBridge implements LyoHostBridge {
       open(items, at);
     });
   };
+}
+
+export class InMemoryHostBridge implements LyoHostBridge {
+  private readonly pages = new Map<string, StoredPage>();
+  private readonly attachments = new Map<
+    string,
+    { bytes: Uint8Array; name: string; mime: string }
+  >();
+  readonly openedAttachments: Array<{ sha256: string; name: string }> = [];
+  readonly downloadedAttachments: Array<{
+    sha256: string;
+    name: string;
+    path: string;
+  }> = [];
+  readonly revealedAttachments: Array<{
+    sha256: string;
+    name: string;
+    path?: string;
+  }> = [];
+  private readonly diagramCache = new Map<
+    string,
+    { svg: string; lastUsedAt: number }
+  >();
+  private diagramAccess = 0;
+  private readonly order: string[] = [];
+  private readonly batches = new Set<string>();
+  private readonly deviceId = crypto.randomUUID();
+  private pending = 0;
+  private cache: FirstPaintCache | null = null;
+  private snapshotAt: number | null = null;
+  private backupAt: number | null = null;
+  private syncConfig: SyncConfigView = {
+    vps_url: null,
+    workspace_id: null,
+    paired_device_id: null,
+    vps_paired: false,
+    koofr_configured: false,
+    koofr_username: null,
+    koofr_webdav_url: null,
+  };
+  private readonly bulkAlerts: BulkDeleteAlertView[] = [];
+
+  constructor(
+    private readonly createReplica: () => DocumentReplica,
+    private readonly clock: () => number = Date.now,
+    private readonly encodeCapture?: (ast: unknown) => Uint8Array,
+  ) {}
+
+  readonly showContextMenu = createDomContextMenu();
 
   async defaultExportDir() {
     return "~/Documents";
@@ -385,7 +392,11 @@ export class InMemoryHostBridge implements LyoHostBridge {
     return count;
   }
 
-  async putAttachment(name: string, mime: string, bytes: Uint8Array) {
+  private async prepareAttachment(
+    name: string,
+    mime: string,
+    bytes: Uint8Array,
+  ) {
     if (bytes.byteLength > MAX_ATTACHMENT_BYTES) {
       throw new Error(ATTACHMENT_TOO_LARGE);
     }
@@ -400,8 +411,27 @@ export class InMemoryHostBridge implements LyoHostBridge {
         .trim()
         .replace(/[.\s]+$/u, "") || "attachment";
     const type = mime.trim() ? mime : "application/octet-stream";
-    this.attachments.set(sha256, { bytes: copy, name: filename, mime: type });
-    return { sha256, name: filename, mime: type, size: copy.byteLength };
+    return {
+      sha256,
+      name: filename,
+      mime: type,
+      size: copy.byteLength,
+      bytes: copy,
+    };
+  }
+
+  async putAttachment(name: string, mime: string, bytes: Uint8Array) {
+    const {
+      sha256,
+      bytes: copy,
+      ...meta
+    } = await this.prepareAttachment(name, mime, bytes);
+    this.attachments.set(sha256, {
+      bytes: copy,
+      name: meta.name,
+      mime: meta.mime,
+    });
+    return { sha256, ...meta };
   }
 
   async readAttachment(sha256: string) {
@@ -471,11 +501,128 @@ export class InMemoryHostBridge implements LyoHostBridge {
       .slice(0, limit);
   }
 
+  private readonly pendingShares: SharedContentRequest[] = [];
+  private pendingShareCapture:
+    | ReturnType<InMemoryHostBridge["captureSharedContent"]>
+    | undefined;
+
+  enqueuePendingSharedCapture(input: SharedContentRequest) {
+    this.pendingShares.push(structuredClone(input));
+  }
+
+  async takePendingSharedCapture(): Promise<SharedCaptureResult | null> {
+    if (this.pendingShareCapture) {
+      await this.pendingShareCapture;
+      return this.takePendingSharedCapture();
+    }
+    const share = this.pendingShares.shift();
+    if (!share) return null;
+    const capture = this.captureSharedContent(share);
+    this.pendingShareCapture = capture;
+    try {
+      return await capture;
+    } finally {
+      this.pendingShareCapture = undefined;
+    }
+  }
+
+  async captureSharedContent(input: SharedContentRequest) {
+    const text = input.text?.trim() ? input.text : undefined;
+    const url = input.url?.trim();
+    if (!text && !url && !input.attachments.length)
+      throw new Error("分享内容为空");
+    for (const attachment of input.attachments) {
+      if (
+        attachment.data_base64.length >
+        Math.ceil(MAX_ATTACHMENT_BYTES / 3) * 4
+      )
+        throw new Error(ATTACHMENT_TOO_LARGE);
+      if (attachment.mime.includes("\0")) throw new Error("附件类型无效");
+    }
+    const attachments = await Promise.all(
+      input.attachments.map((attachment) =>
+        this.prepareAttachment(
+          attachment.name,
+          attachment.mime.trim(),
+          Uint8Array.from(atob(attachment.data_base64), (value) =>
+            value.charCodeAt(0),
+          ),
+        ),
+      ),
+    );
+
+    const rawTitle =
+      input.title?.trim() ||
+      text?.split(/\r?\n/u).find((line) => line.trim()) ||
+      url ||
+      input.attachments[0]?.name ||
+      "速记";
+    const title = Array.from(rawTitle).slice(0, 120).join("");
+    if (title.includes("\0")) throw new Error("标题无效");
+    const blocks: JsonObject[] = [];
+    if (text) {
+      blocks.push(
+        ...text.split(/\r?\n/u).map((line) => ({
+          type: "paragraph",
+          content: line ? [{ type: "text", text: line }] : [],
+        })),
+      );
+    }
+    if (url) {
+      blocks.push({
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            text: url,
+            marks: [{ type: "link", attrs: { href: url, title: null } }],
+          },
+        ],
+      });
+    }
+    for (const { sha256, name, mime, size } of attachments) {
+      blocks.push(
+        mime.toLowerCase().startsWith("image/")
+          ? { type: "image", attrs: { src: `cas:${sha256}`, alt: name } }
+          : {
+              type: "file_attachment",
+              attrs: { id: sha256, name, mime, size },
+            },
+      );
+    }
+    if (!this.encodeCapture) throw new Error("速记文档编码器不可用");
+    const snapshot = this.encodeCapture({ type: "doc", content: blocks });
+    const existing = [...this.pages.values()].find(
+      ({ entry }) =>
+        entry.parent_id === null &&
+        entry.deleted_at === null &&
+        entry.title === "收集箱",
+    );
+    const inboxId = existing?.entry.doc_id ?? this.insertPage(null, "收集箱");
+    const docId = this.insertPage(inboxId, title, snapshot);
+    for (const attachment of attachments)
+      this.attachments.set(attachment.sha256, attachment);
+    return {
+      inbox_id: inboxId,
+      doc_id: docId,
+      title,
+      imported_blobs: new Set(attachments.map(({ sha256 }) => sha256)).size,
+    };
+  }
+
   async createPage(parentId: string | null, title: string) {
     this.requireParent(parentId);
+    return this.insertPage(parentId, title);
+  }
+
+  private insertPage(
+    parentId: string | null,
+    title: string,
+    bytes = this.createReplica().export({ mode: "snapshot" }),
+  ) {
     const id = crypto.randomUUID();
     this.pages.set(id, {
-      bytes: this.createReplica().export({ mode: "snapshot" }),
+      bytes,
       revisions: [],
       entry: {
         node_id: id,

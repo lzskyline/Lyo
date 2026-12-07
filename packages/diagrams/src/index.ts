@@ -73,7 +73,7 @@ export function mermaidTheme(theme?: DiagramTheme, fontStack?: string) {
     fontFamily:
       fontStack && fontStack !== "system" && !fontStack.includes("var(")
         ? fontStack
-        : tokens["font-macos"],
+        : tokens["font-ui"],
   };
 }
 
@@ -82,6 +82,7 @@ export function plantumlSkin(theme?: DiagramTheme): string {
   return [
     "skinparam backgroundColor transparent",
     "skinparam shadowing false",
+    "skinparam defaultFontName sans-serif",
     `skinparam defaultFontColor ${palette["diagram-text"]}`,
     `skinparam ArrowColor ${palette["diagram-line"]}`,
     `skinparam LineColor ${palette["diagram-line"]}`,

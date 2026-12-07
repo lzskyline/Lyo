@@ -4,7 +4,7 @@
   color: var(--lyo-fg-primary);
   font:
     var(--lyo-weight-regular) var(--lyo-font-size-body) /
-    var(--lyo-line-height-body) var(--lyo-font-macos);
+    var(--lyo-line-height-body) var(--lyo-font-ui);
 }
 
 .lyo-editor {
@@ -13,7 +13,7 @@
   color: var(--lyo-fg-primary);
   font:
     var(--lyo-weight-regular) var(--lyo-font-size-body) /
-    var(--lyo-line-height-body) var(--lyo-font-macos);
+    var(--lyo-line-height-body) var(--lyo-font-ui);
 }
 
 .lyo-editor--wide {
@@ -1760,4 +1760,52 @@
     inline-size: 100%;
     animation: none;
   }
+}
+
+:root[data-platform="android"] {
+  --lyo-font-ui: var(--lyo-font-android);
+  --lyo-font-size-body: var(--lyo-font-size-mobile-body);
+  --lyo-size-doc-pad-inline: var(--lyo-size-mobile-doc-pad-inline);
+}
+
+.lyo-editor .ProseMirror :is(.tableWrapper, .lyo-code pre) {
+  max-inline-size: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+@media (hover: none) {
+  .lyo-code .lyo-code__actions,
+  .lyo-diagram-block[data-mode="preview"] > .lyo-diagram-block__controls {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+[data-platform="android"] .lyo-code .lyo-code__actions,
+[data-platform="android"]
+  .lyo-diagram-block[data-mode="preview"]
+  > .lyo-diagram-block__controls,
+[data-platform="android"]
+  .lyo-attachment[data-state="available"]
+  .lyo-attachment__controls {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+[data-platform="android"] .lyo-editor :is(button, .lyo-math-block__preview) {
+  min-inline-size: var(--lyo-size-touch-target);
+  min-block-size: var(--lyo-size-touch-target);
+}
+
+[data-platform="android"] .lyo-code__head {
+  block-size: auto;
+  flex-wrap: wrap;
+}
+
+[data-platform="android"]
+  .lyo-diagram-block[data-mode="preview"]
+  > .lyo-diagram-block__controls {
+  position: static;
+  box-shadow: none;
 }

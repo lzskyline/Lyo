@@ -7,3 +7,6 @@ tests/reports/
 *.db-wal
 *.db-shm
 apps/lyo-app/src-tauri/gen/schemas/windows-schema.json
+apps/lyo-app/src-tauri/gen/android/
+apps/lyo-app/src-tauri/gen/schemas/android-schema.json
+apps/lyo-app/src-tauri/gen/schemas/mobile-schema.json

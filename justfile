@@ -50,7 +50,7 @@ verify:
 verify-recovery:
     @node scripts/verify-recovery.mjs
 release target="mac":
-    @if [ "{{target}}" = "win" ]; then node scripts/release-win.mjs; else node scripts/release-mac.mjs {{target}}; fi
+    @if [ "{{target}}" = "win" ]; then node scripts/release-win.mjs; elif [ "{{target}}" = "android" ]; then node scripts/release-android.mjs; else node scripts/release-mac.mjs {{target}}; fi
 nightly:
     @just verify
     @just fuzz-sync 10000

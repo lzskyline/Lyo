@@ -3,6 +3,7 @@ pub mod blobs;
 pub mod crdt;
 pub mod export;
 pub mod importer;
+pub mod inbox;
 pub mod projection;
 pub mod schema_gen;
 pub mod search;

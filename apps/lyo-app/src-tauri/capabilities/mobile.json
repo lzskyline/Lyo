@@ -1,0 +1,7 @@
+{
+  "identifier": "mobile",
+  "description": "Allow the mobile workspace to receive lifecycle events",
+  "platforms": ["android", "iOS"],
+  "windows": ["main"],
+  "permissions": ["core:default", "core:event:default"]
+}

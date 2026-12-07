@@ -1,0 +1,10 @@
+{
+  "app": {
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' ipc: https://sync.lyo.local https://koofr.eu; script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; img-src 'self' blob: data:;"
+    }
+  },
+  "bundle": {
+    "android": { "minSdkVersion": 26 }
+  }
+}
