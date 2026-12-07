@@ -207,6 +207,46 @@
 - **原生库与 JNI**：APK 内 `lib/arm64-v8a/liblyo_app_lib.so` 为 `ARM aarch64, stripped`（原始 `75.51 MiB` → `Defl:N` 压缩 `35.72 MiB`），`llvm-nm -D` 确认动态符号 `Java_com_lyo_app_MainActivity_initRustls` 完整保留，仅链接 Android NDK 标准库（`libandroid/libdl/liblog/libm/libc`）。
 - **Manifest 与 R8**：`aapt2 dump badging/xmltree` 确认 `com.lyo.app`、`minSdkVersion=26`、`targetSdkVersion=36`、`windowSoftInputMode=adjustResize`（`0x10`）、`ACTION_SEND` + `ACTION_SEND_MULTIPLE`（`text/plain`、`image/*`、`*/*`）；`dexdump` 确认 R8 完整保留 `Lcom/lyo/app/MainActivity;` 与 `Lorg/rustls/platformverifier/{CertificateVerifier,StatusCode,VerificationResult};`。
 
+### 7.4 与 macOS 一致性修复（2026-12-07，主控直接修改）
+
+用户实测 APK 与 macOS 存在不一致后，由主控直接修改（用户明确授权覆盖「主控不写功能代码」红线）。审计与修复均基于无头 Chrome 仿真（`393x852@3x` + Android WebView UA + touch；对照 `1440x900@2x`），真机未参与（屏幕 `Dozing`、无 `INJECT_EVENTS` 权限、release APK 未开 WebView 调试）。
+
+| # | 位置 | 问题 | 处置 |
+|---|---|---|---|
+| 1 | `packages/ui/src/ui.css` | 整页唯一高度约束是 `.lyo-workspace { block-size: 100dvh }`，`html/body` 无高度与 `overflow`；edge-to-edge 下真机可能整页可滚动、底部导航落在折叠线以下 | `html, body { block-size: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; }`；Android `.lyo-workspace` 改 `position: fixed; inset: 0; block-size: auto`；键盘态改 `inset-block-end: var(--mobile-keyboard-inset)` |
+| 2 | `packages/ui/src/ui.css` / `packages/editor/src/editor.css` | 44px 触控最小尺寸无差别命中编辑器 chrome（工具栏、选区 pill、块手柄、代码块 actions），实测表格工具栏 11 按钮 44x44 总宽 484、选区工具栏 352、块手柄 44x44；首版 `:not(.lyo-editor *)` 无效，因为工具栏与手柄位于兄弟节点 `.lyo-editor__shell` 内 | ui.css 改 `:not(.lyo-editor__shell *)`；editor.css 删除 blanket 规则，只保留菜单项 `.lyo-editor__shell :is(.lyo-slash, .lyo-menu, .lyo-popover) :is(button, [role="menuitem"]):not(.lyo-color-swatch)` 与 `.lyo-math-block__preview` |
+| 3 | `packages/editor/src/blockHandle.ts` | 移动端正文内边距仅 16px，`editorRect.left - gutterWidth - gutterGap` 得到 `x = -40`，块手柄完全落在视口外 | 新增 `gutterViewportInset = 4`，`gutterPosition()` 用 `Math.max(原值 - shellLeft, gutterViewportInset - shellLeft)` |
+| 4 | `packages/editor/src/editor.css` | 待办复选框 16x16 未达 44px 触控热区 | `li[data-type="task-item"] > input { position: relative }` 加 `::before` 伪元素外扩 `calc((var(--lyo-size-touch-target) - var(--lyo-size-task-checkbox)) / -2)`（视觉尺寸不变） |
+| 5 | `packages/ui/src/index.tsx` | 格式栏常驻（只判断 `android && doc && !doc.meta.read_only && !panel`），与「编辑态」设计不符 | 新增 `editorFocused` state 与 `<article>` 的 `onFocus` / `onBlur`（`relatedTarget` 不在容器内才置 `false`），渲染条件追加 `(keyboardInset > 0 || editorFocused)` |
+| 6 | `scripts/release-android.mjs` + `apps/lyo-app/src-tauri/android-templates/app-icon.json` | 启动器图标是 Android 模板默认绿机器人（`#3DDC84`），未采用 `bundle.icon` | 新增 `app-icon.json`（`default: ../icons/icon.png`、`bg_color: #5B6CF0`、`android_fg_scale: 85`）与 `syncAndroidIcons()`（`pnpm dlx @tauri-apps/cli@2.13.0 icon` 生成后覆盖 `gen/android/app/src/main/res`，删除模板 `drawable*/ic_launcher_*`）；`required` 增加该 manifest 与 `icons/icon.png` |
+| 7 | `packages/editor/src/editor.css` | 窄屏表格工具栏 11 按钮单行溢出（外框被 `floating.ts` 夹到 377px） | `@media (max-width: 420px) { .lyo-editor__toolbar.lyo-table-bar { flex-wrap: wrap; block-size: auto; max-inline-size: calc(100vw - var(--lyo-space-4)); } }`；不给 `.lyo-editor__toolbar` 加 `overflow-x`，否则子元素 `.lyo-color-popover` 会被裁剪 |
+
+实测对照（同一 dist；Android 仿真 `393x852@3x` vs macOS `1440x900@2x`）：
+
+| 指标 | 修复前 Android | 修复后 Android | macOS |
+|---|---|---|---|
+| 表格工具栏按钮 / 总宽 / 外框 | 44x44 / 484 / 377（溢出） | 28x28 / 308 / 336x36 | 28x28 / 308 / 336x36 |
+| 选区工具栏按钮 / 总宽 | 44x44 / 352 | 24x24 / 192 | 24x24 / 192 |
+| 块手柄 gutter / 按钮 | `x = -40`（视口外）/ 44x44 | `x = 4` / 28x28 | `x = 328` / 28x28 |
+| 代码块 head / actions 按钮 | 44 / 44x44 | 26 / 高 26（宽 40-64） | 26 / 高 26 |
+| 斜杠菜单项高度 | 44 | 44（保持触控） | 30 |
+| `html` / `body` overflow | visible / visible | hidden / hidden | hidden / hidden |
+| 整页可滚动 / 底栏在视口内 | 仿真未复现 | false / true（`y = 800..852`） | false / true |
+| 格式栏（未聚焦 / 聚焦） | 常驻 / 常驻 | `null` / 45px | `null` / `null` |
+
+判别性验证：
+
+- 格式栏：仿真三步——初始 `bar: null`（active `INPUT.lyo-title`）；点正文后 `bar: 45`（active `.ProseMirror-focused`）；点文档外后 `bar: null`（active `BODY`，`focusout.relatedTarget = null`）。此前「失焦后仍显示」是场景问题（点在顶栏右缘，焦点未离开编辑器）。
+- 新增守卫用例 `tests/android-release.test.ts`「AC-015-01 keeps editor chrome on desktop metrics, enlarges only menus and clamps the block handle on Android」（该文件 25 条通过）：断言 `html, body` 的 `overflow: hidden` 与 `overscroll-behavior: none`、ui.css 使用 `:not(.lyo-editor__shell *)` 且不再出现 `:not(.lyo-editor *)`、Android `.lyo-workspace` 为 `position: fixed`、editor.css 菜单规则含 `:not(.lyo-color-swatch)` 且不再包含 blanket 规则、`blockHandle.ts` 含 `gutterViewportInset`、`syncAndroidIcons` 为函数、`app-icon.json` 指向 `../icons/icon.png`。
+- `AC-015-03` 调整为：先断言未聚焦时 `host.querySelector(".lyo-mobile-format-bar")` 为 `null`，键盘 resize 之后再取元素。
+
+未验证 / 待真机：
+
+- 整屏高度：仿真 safe-area 全 0、`100dvh` = 852，复现不了真机系统栏；修复已把唯一基准从 `100dvh` 换成 `position: fixed; inset: 0` 并给 `html/body` 加 `overflow: hidden`，仍需真机确认底部导航无需下滑。
+- 块菜单（`.lyo-menu`）的 44px 未实测：斜杠菜单已实测 44px（18 项，菜单 220x360、`scrollH 912 / clientH 360`、无横向溢出），块菜单在两种模式下均未能在仿真中打开。
+- 图标：`gen/android/app/src/main/res` 已生成 adaptive icon（`@mipmap/ic_launcher_foreground` + `@color/ic_launcher_background` = `#5B6CF0`），但未重新打包 APK、未在真机桌面核对。
+- 系统栏 insets 宿主注入未做（若真机确认 `env(safe-area-inset-*)` 为 0，需由宿主把 insets 写入 CSS 变量）。
+
 ## 8. Android 真机与 APK 实测续做清单（Spike ⑤ / APK / 真机冒烟）
 
 `F-015` 在本节各项取得可复跑实测证据前保持 `in_progress`，**不得**标 `done`（证据先于完成）。
@@ -220,3 +260,4 @@
 | A5 真机 IME 矩阵实测 | 按 `tests/smoke/release-android.md` 在真机分别用 Gboard、搜狗输入法、百度输入法、三星键盘执行中文拼音连打、Markdown 快捷转换、列表回车/退格及并发同步 | 零重复字、零吞字、零光标跳飞；组合期间远端更新不打断输入；软键盘弹出时 `.lyo-mobile-format-bar` 贴合键盘顶部 | 视具体 IME 怪癖补强 `inputRules.ts` / `keymap.ts` 并补充回归用例 |
 | A6 系统 Share Intent 真机闭环 | 从系统浏览器/相册/文件管理器分享纯文本、网页链接、图片、PDF 到 Lyo（分别测冷启动与后台热唤起） | 离线状态下原子写入「收集箱」新子页面，自动跳转展示且重启后数据完整保留；超过 50 MiB 友好拒收无残留 | 视 Android 13/14 权限或 `ContentResolver` MIME 边界修正 `ShareIntentBridge.kt` |
 | A7 双向同步与前后台切回 | 真机配对 VPS + Koofr，编辑后立即切后台/强杀重启，再切回前台同步 | `visibilitychange`/`pagehide` 落盘零丢数；前台切回 2s 内完成增量同步；TLS 证书校验正常 | 视 Android `rustls-platform-verifier` 运行表现补齐 Gradle/JNI 初始化 |
+| A8 APK 与 macOS 一致性真机复核（图标 / 整屏高度 / 编辑器 chrome 度量 / 格式栏） | 先 `just release android` 重打包以带上 §7.4 的图标与 CSS 修复并安装，再在真机依次核对：桌面启动器图标；首屏是否刚好一屏、底部导航是否无需下滑可见；打开含代码块、表格、公式、列表的文档，用真实触摸拖选与长按块手柄，核对工具栏、选区 pill、块手柄尺寸与位置；点正文与点文档外时格式栏显隐；深浅色两态 | 启动器图标与 `apps/lyo-app/src-tauri/icons/icon.png` 一致（不再出现 Android 模板绿机器人）；首屏无需滚动即见底部导航且整页不可滚动；表格工具栏、选区工具栏、块手柄与 macOS 同尺寸（28 / 24 / 28）且块手柄完整在屏幕内；代码块 head 与 actions 高度与 macOS 一致；菜单项保持 ≥ 44px 触控；格式栏仅在正文聚焦或键盘弹出时显示；无横向溢出 | 视真机结果补：系统栏 insets 注入（`MainActivity` + CSS 变量）、块菜单 44px 复核、`syncAndroidIcons` 产物与 adaptive icon 细节 |

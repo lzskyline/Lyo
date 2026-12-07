@@ -382,7 +382,7 @@
         "AC-015-08"
       ],
       "evidence": null,
-      "notes": "已完成架构与代码落地、真实 ARM64 签名 APK 实测构建（A1 通过：dist/android/Lyo-0.1.0-android-arm64.apk 实测 37.30 MiB ≤ 40 MiB Spike ⑤ 体积预算，apksigner v2/v3 通过、SHA-256 与 updates-latest.json 一致、stripped+Deflate .so 保留 initRustls JNI 与 rustls-platform-verifier R8 类、Manifest adjustResize 与 ACTION_SEND/SEND_MULTIPLE 就位）；Cargo release 启用 strip = symbols，release-android.mjs 与 release.yml 对齐 platforms;android-36 + build-tools;36.0.0 及可选 HTTPS Google Maven 镜像；§8 真机冷启动（A2 剩余）与 A3–A7 真机冒烟通过前保持 in_progress，evidence 保持 null"
+      "notes": "已完成架构与代码落地、真实 ARM64 签名 APK 实测构建（A1 通过：dist/android/Lyo-0.1.0-android-arm64.apk 实测 37.30 MiB ≤ 40 MiB Spike ⑤ 体积预算，apksigner v2/v3 通过、SHA-256 与 updates-latest.json 一致、stripped+Deflate .so 保留 initRustls JNI 与 rustls-platform-verifier R8 类、Manifest adjustResize 与 ACTION_SEND/SEND_MULTIPLE 就位）；Cargo release 启用 strip = symbols，release-android.mjs 与 release.yml 对齐 platforms;android-36 + build-tools;36.0.0 及可选 HTTPS Google Maven 镜像；§8 真机冷启动（A2 剩余）与 A3–A7 真机冒烟通过前保持 in_progress，evidence 保持 null；2026-12-07 主控直接修改（用户授权）修复 APK 与 macOS 的不一致并写入 §7.4：整页高度基准（html/body overflow hidden + Android workspace position fixed，去掉唯一 100dvh 依赖）、44px 触控误伤编辑器 chrome（ui.css 改 :not(.lyo-editor__shell *)，editor.css 只保留菜单项与公式预览，表格工具栏窄屏 wrap）、块手柄 clamp 进视口（gutterViewportInset）、待办复选框 44px 伪元素热区、格式栏仅编辑态显示（editorFocused）、启动器图标改用共享 app-icon.json（syncAndroidIcons）；仿真对照 Android 与 macOS 的工具栏/选区 pill/块手柄度量一致（28/24/28、308/192），菜单保持 44px，新增 AC-015-01 守卫用例（android-release 25 条通过）；新增 §8 A8 真机复核项；F-015 仍 in_progress、evidence 保持 null"
     },
     {
       "id": "F-016",
@@ -1299,13 +1299,10 @@
       "resolved_by": "F-047",
       "resolution": "check-tokens 现在把 CSS 中每个 var(--lyo-*)（含 fallback）与 packages/design-tokens/src/generated/tokens.css 的定义集合比对，缺失即按 path:line --token 失败；10 个组件局部派生变量在脚本内显式豁免并带 TODO(main-control)，主控已逐个核实（9 个在产品 CSS 有定义，--lyo-shell-depth 由 index.tsx 内联样式提供并在 ui.css 带 fallback）。两类违规合并收集后统一失败，must-fail fixture 同时覆盖硬编码值与缺失 token。"
     },
-    {
+        {
       "id": "B-21",
-      "title": "F-006 剪贴板性能预算用例（tests/tables-clipboard.test.ts 的「100 行 Excel 粘贴在性能预算内」，perfBudget(50) 单次墙钟采样）在全量并行门禁下偶发失败（实测 51.84ms，单独重跑 3 次均通过，重跑全量 just verify 通过）；建议改为多次采样取中位数或只在专用 perf 门禁里跑，不要直接放宽预算",
-      "area": "tests/tables-clipboard.test.ts + tests/perf-budget.ts",
-      "status": "resolved",
-      "resolved_by": "F-047",
-      "resolution": "tests/perf-budget.ts 的 perfBudget(base, measure?) 增加采样支持：默认 LYO_PERF_BUDGET_SAMPLES=3，取中位数（可用环境变量回到 1 次）；预算值本身未放宽（100 行 Excel 粘贴仍为 50ms，LYO_PERF_BUDGET_SCALE 语义不变）。主控连续 3 次全量 just verify 全部通过。"
+      "title": "F-006 剪贴板性能预算用例（tests/tables-clipboard.test.ts 的「100 行 Excel 粘贴在性能预算内」，perfBudget(50)）在全量并行门禁下仍会失败：F-047 已把采样改为默认 3 次取中位数（预算仍 50ms，未放宽），但 2026-12-07 连续两次全量 just verify 的中位数分别为 59.04ms 与 56.67ms（单独重跑该文件 13/13 通过；VITEST_MAX_FORKS=2 的全量 verify 通过），F-047 把它标 resolved 的结论被证伪；建议把该用例移出全量门禁（专用 perf 门禁或 just nightly）或在全量门禁中限制并发，不要放宽 50ms 预算",
+      "area": "tests/tables-clipboard.test.ts + tests/perf-budget.ts + justfile"
     },
     {
       "id": "B-22",
@@ -1316,6 +1313,11 @@
       "id": "B-23",
       "title": "为 node scripts/harness/check-specs.mjs --report-ac 列出的 23 个 comment-only / self-reference AC 补真实测试（或把这些 AC 改为可执行断言）：F-010 AC-010-01/02、F-013 AC-013-04、F-022 AC-022-03、F-024 AC-024-04、F-027 AC-027-03、F-028 AC-028-05、F-029 AC-029-02/05、F-030 AC-030-05、F-031 AC-031-05、F-032 AC-032-02/04/05、F-037 AC-037-03/04、F-038 AC-038-01..05、F-040 AC-040-01/04；补完后可考虑把 --strict-ac 接入 just check",
       "area": "tests/** + crates/lyo-core/tests/** + scripts/harness/check-specs.mjs"
+    },
+    {
+      "id": "B-24",
+      "title": "tests/android-release.test.ts 中「构建应用并以 data: URL 载入 bundle」的用例在测试环境拆除后仍有定时器触发：2026-12-07 一次全量 just verify 出现 1 个未处理错误 ReferenceError: document is not defined（Timeout._onTimeout，来源 data:text/javascript;base64 的应用 bundle；该次未导致任何用例失败，下一次全量复跑未复现）；需要在用例 teardown 中清理 bundle 内定时器与监听，或改为只断言构建产物而不执行 bundle",
+      "area": "tests/android-release.test.ts"
     }
   ]
 }

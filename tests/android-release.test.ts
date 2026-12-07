@@ -50,6 +50,7 @@ import {
 } from "../packages/ui/src/platform";
 import {
   planAndroidRelease,
+  syncAndroidIcons,
   syncAndroidTemplates,
   syncAndroidTls,
 } from "../scripts/release-android.mjs";
@@ -342,11 +343,12 @@ it("AC-015-03 opens the mobile drawer, search and quick capture and formats the 
   await vi.waitFor(() =>
     expect(element(host, ".ProseMirror").textContent).toBe("正文"),
   );
-  const format = element(host, ".lyo-mobile-format-bar");
+  expect(host.querySelector(".lyo-mobile-format-bar")).toBeNull();
   await act(async () => {
     viewport.height = 400;
     viewport.dispatchEvent(new Event("resize"));
   });
+  const format = element(host, ".lyo-mobile-format-bar");
   expect(shell.style.getPropertyValue("--mobile-keyboard-inset")).toBe("250px");
   await act(async () => {
     viewport.offsetTop = 20;
@@ -935,4 +937,38 @@ it("AC-015-08 keeps true APK, Spike ⑤, IME, share and parity evidence in the s
     "10 ms",
   ])
     expect(smoke).toContain(budget);
+});
+
+it("AC-015-01 keeps editor chrome on desktop metrics, enlarges only menus and clamps the block handle on Android", () => {
+  const ui = source("packages/ui/src/ui.css");
+  const editor = source("packages/editor/src/editor.css");
+  // The page itself must not scroll: the shell owns the viewport on every platform.
+  expect(ui).toMatch(
+    /html,\s*body\s*\{[^}]*overflow:\s*hidden[^}]*overscroll-behavior:\s*none/,
+  );
+  // Touch minimums apply to shell controls only; editor chrome keeps desktop metrics.
+  expect(ui).toMatch(
+    /:is\(button, select, input:not\(\[type="checkbox"\]\)\):not\(\s*\.lyo-editor__shell \*\s*\)/,
+  );
+  expect(ui).toMatch(/button:not\(\s*\.lyo-editor__shell \*\s*\)/);
+  expect(ui).not.toMatch(/:not\(\s*\.lyo-editor \*\s*\)/);
+  expect(ui).toMatch(
+    /\[data-platform="android"\]\s*\.lyo-workspace\s*\{[^}]*position:\s*fixed/,
+  );
+  // Menus stay list-like touch targets, colour swatches keep the desktop grid.
+  expect(editor).toMatch(
+    /\[data-platform="android"\]\s*\.lyo-editor__shell\s*:is\(\.lyo-slash, \.lyo-menu, \.lyo-popover\)\s*:is\(button, \[role="menuitem"\]\):not\(\.lyo-color-swatch\)/,
+  );
+  expect(editor).not.toContain(
+    '[data-platform="android"] .lyo-editor :is(button, .lyo-math-block__preview)',
+  );
+  // The block handle must stay inside the viewport on narrow screens.
+  expect(source("packages/editor/src/blockHandle.ts")).toContain(
+    "gutterViewportInset",
+  );
+  // Launcher icons come from the shared app icon instead of the Android template.
+  expect(typeof syncAndroidIcons).toBe("function");
+  expect(
+    source("apps/lyo-app/src-tauri/android-templates/app-icon.json"),
+  ).toContain('"default": "../icons/icon.png"');
 });

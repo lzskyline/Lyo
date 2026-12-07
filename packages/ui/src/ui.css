@@ -1,8 +1,12 @@
 /* biome-ignore-all lint/complexity/noImportantStyles: shell controls intentionally override the shared reset */
 /* biome-ignore-all lint/style/noDescendingSpecificity: the shell reset is intentionally declared before component rules */
 
+html,
 body {
+  block-size: 100%;
   margin: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
 }
 
 :root[data-platform="windows"] {
@@ -2028,6 +2032,11 @@ body {
     var(--lyo-size-mobile-bar) +
     env(safe-area-inset-bottom)
   );
+  /* Anchor to the WebView viewport. 100dvh can exceed the visible area when the
+     host draws edge to edge, which pushed the mobile bar below the fold. */
+  position: fixed;
+  inset: 0;
+  block-size: auto;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: var(--lyo-size-touch-target) minmax(0, 1fr) auto auto;
   grid-template-areas: "top" "doc" "format" "mobile";
@@ -2038,7 +2047,7 @@ body {
 
 :root[data-platform="android"] .lyo-workspace[data-keyboard="open"] {
   --mobile-footer: 0px;
-  block-size: calc(100dvh - var(--mobile-keyboard-inset));
+  inset-block-end: var(--mobile-keyboard-inset);
 }
 
 :root[data-platform="android"]
@@ -2047,13 +2056,16 @@ body {
   display: none;
 }
 
+/* Touch targets apply to shell controls only. Editor chrome (floating toolbars,
+   block handle, code block actions) keeps its desktop metrics so the rendered
+   document stays identical across platforms. */
 :root[data-platform="android"]
   .lyo-workspace
-  :is(button, select, input:not([type="checkbox"])) {
+  :is(button, select, input:not([type="checkbox"])):not(.lyo-editor__shell *) {
   min-block-size: var(--lyo-size-touch-target);
 }
 
-:root[data-platform="android"] .lyo-workspace button {
+:root[data-platform="android"] .lyo-workspace button:not(.lyo-editor__shell *) {
   min-inline-size: var(--lyo-size-touch-target);
 }
 

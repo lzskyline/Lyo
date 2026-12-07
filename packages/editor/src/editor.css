@@ -1793,9 +1793,54 @@
   pointer-events: auto;
 }
 
-[data-platform="android"] .lyo-editor :is(button, .lyo-math-block__preview) {
+/* Menu rows and the formula preview are list-like targets, so they keep the
+   touch minimum. Floating toolbars, the block handle and code block actions stay
+   on the desktop metrics: enlarging them misaligned the rendered document. */
+[data-platform="android"]
+  .lyo-editor__shell
+  :is(.lyo-slash, .lyo-menu, .lyo-popover)
+  :is(button, [role="menuitem"]):not(.lyo-color-swatch) {
   min-inline-size: var(--lyo-size-touch-target);
   min-block-size: var(--lyo-size-touch-target);
+}
+
+[data-platform="android"] .lyo-editor .lyo-math-block__preview {
+  min-inline-size: var(--lyo-size-touch-target);
+  min-block-size: var(--lyo-size-touch-target);
+}
+
+@media (max-width: 420px) {
+  .lyo-editor__toolbar.lyo-table-bar {
+    flex-wrap: wrap;
+    block-size: auto;
+    max-inline-size: calc(100vw - var(--lyo-space-4));
+  }
+}
+
+/* Keep the 16px checkbox but give it a 44px hit area. */
+[data-platform="android"]
+  .lyo-editor
+  .ProseMirror
+  li[data-type="task-item"]
+  > input {
+  position: relative;
+}
+
+[data-platform="android"]
+  .lyo-editor
+  .ProseMirror
+  li[data-type="task-item"]
+  > input::before {
+  content: "";
+  position: absolute;
+  inset-block: calc(
+    (var(--lyo-size-touch-target) - var(--lyo-size-task-checkbox)) /
+    -2
+  );
+  inset-inline: calc(
+    (var(--lyo-size-touch-target) - var(--lyo-size-task-checkbox)) /
+    -2
+  );
 }
 
 [data-platform="android"] .lyo-code__head {

@@ -6,6 +6,8 @@ import { isBlockList } from "./blockActions";
 const gutterWidth = Number.parseFloat(tokens["size-gutter"]);
 const gutterGap = Number.parseFloat(tokens["space-2"]);
 const gutterHeight = Number.parseFloat(tokens["size-control"]);
+// Narrow layouts have no room left of the content column; keep the handle on screen.
+const gutterViewportInset = 4;
 export const blockHandleLeaveDelay = 200;
 
 export type BlockHandleTarget = { topIndex: number; itemPos?: number };
@@ -130,10 +132,13 @@ function gutterPosition(
   const shell = view.dom.closest<HTMLElement>(".lyo-editor__shell");
   const editor = view.dom.closest<HTMLElement>(".lyo-editor");
   const shellRect = shell?.getBoundingClientRect();
-  const left =
+  const shellLeft = shellRect?.left ?? 0;
+  const left = Math.max(
     (leadingEdge === undefined
       ? blockHandleLeft(editor?.getBoundingClientRect() ?? shellRect ?? rect)
-      : leadingEdge - gutterWidth - gutterGap) - (shellRect?.left ?? 0);
+      : leadingEdge - gutterWidth - gutterGap) - shellLeft,
+    gutterViewportInset - shellLeft,
+  );
   // ProseMirror can return four coordinates instead of a DOMRect with height.
   const height = rect.bottom - rect.top;
   const offset =

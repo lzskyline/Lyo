@@ -424,6 +424,7 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
   const mobileEditor = useRef<MobileEditorHandle>(null);
   const capturingRef = useRef(false);
   const [keyboardInset, setKeyboardInset] = useState(0);
+  const [editorFocused, setEditorFocused] = useState(false);
 
   const [popup, setPopup] = useState<Popup | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
@@ -1936,7 +1937,17 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
             </button>
           </div>
         </nav>
-        <article ref={editorRoot} className="lyo-document lyo-scroll">
+        <article
+          ref={editorRoot}
+          className="lyo-document lyo-scroll"
+          onFocus={() => setEditorFocused(true)}
+          onBlur={(event) => {
+            if (
+              !event.currentTarget.contains(event.relatedTarget as Node | null)
+            )
+              setEditorFocused(false);
+          }}
+        >
           {doc ? (
             <div className="lyo-document-body" data-width={width}>
               <input
@@ -2134,29 +2145,33 @@ export function LyoWorkspaceApp({ bridge, Editor, registerCloseGuard }: Props) {
           </button>
         </nav>
       )}
-      {android && doc && !doc.meta.read_only && !panel && (
-        <fieldset className="lyo-mobile-format-bar" aria-label="编辑格式">
-          {(
-            [
-              ["h2", "H2"],
-              ["task", "待办"],
-              ["list", "列表"],
-              ["code", "代码"],
-              ["undo", "撤销"],
-              ["dismiss", "收起键盘"],
-            ] as const
-          ).map(([action, label]) => (
-            <button
-              key={action}
-              type="button"
-              onPointerDown={(event) => event.preventDefault()}
-              onClick={() => mobileEditor.current?.act(action)}
-            >
-              {label}
-            </button>
-          ))}
-        </fieldset>
-      )}
+      {android &&
+        doc &&
+        !doc.meta.read_only &&
+        !panel &&
+        (keyboardInset > 0 || editorFocused) && (
+          <fieldset className="lyo-mobile-format-bar" aria-label="编辑格式">
+            {(
+              [
+                ["h2", "H2"],
+                ["task", "待办"],
+                ["list", "列表"],
+                ["code", "代码"],
+                ["undo", "撤销"],
+                ["dismiss", "收起键盘"],
+              ] as const
+            ).map(([action, label]) => (
+              <button
+                key={action}
+                type="button"
+                onPointerDown={(event) => event.preventDefault()}
+                onClick={() => mobileEditor.current?.act(action)}
+              >
+                {label}
+              </button>
+            ))}
+          </fieldset>
+        )}
       {android && panel === "capture" && (
         <Dialog
           label="速记"

@@ -12,6 +12,7 @@ const APP = "apps/lyo-app";
 const NATIVE = `${APP}/src-tauri`;
 const MANIFEST = "AndroidManifest.share.xml";
 const BRIDGE = "ShareIntentBridge.kt";
+const ICON_MANIFEST = "app-icon.json";
 
 const readJson = (name) => JSON.parse(fs.readFileSync(name, "utf8"));
 
@@ -44,6 +45,8 @@ export function planAndroidRelease({ root, env, installedTargets, cliAvailable }
     `${NATIVE}/capabilities/mobile.json`,
     `${NATIVE}/android-templates/${MANIFEST}`,
     `${NATIVE}/android-templates/${BRIDGE}`,
+    `${NATIVE}/android-templates/${ICON_MANIFEST}`,
+    `${NATIVE}/icons/icon.png`,
   ];
   for (const file of required) {
     if (!fs.existsSync(path.join(root, file))) blockers.push(`恢复 ${file}`);
@@ -122,6 +125,36 @@ function run(command, args, cwd, env) {
   const result = spawnSync(command, args, { cwd, env, stdio: "inherit" });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`${command} ${args[0]} 退出码 ${result.status}`);
+}
+
+export function syncAndroidIcons(root, project, env) {
+  const manifest = path.join(root, NATIVE, "android-templates", ICON_MANIFEST);
+  const staging = path.join(project, "app", "build", "lyo-icons");
+  fs.rmSync(staging, { recursive: true, force: true });
+  fs.mkdirSync(staging, { recursive: true });
+  run("pnpm", [...CLI, "icon", manifest, "--output", staging], path.join(root, APP), env);
+  const source = path.join(staging, "android");
+  const res = path.join(project, "app", "src", "main", "res");
+  copyTree(source, res);
+  // The generated project ships template drawables that would shadow the
+  // adaptive icon written above.
+  for (const stale of [
+    path.join("drawable", "ic_launcher_background.xml"),
+    path.join("drawable-v24", "ic_launcher_foreground.xml"),
+  ]) {
+    fs.rmSync(path.join(res, stale), { force: true });
+  }
+  fs.rmSync(staging, { recursive: true, force: true });
+}
+
+function copyTree(from, to) {
+  fs.mkdirSync(to, { recursive: true });
+  for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
+    const source = path.join(from, entry.name);
+    const target = path.join(to, entry.name);
+    if (entry.isDirectory()) copyTree(source, target);
+    else fs.copyFileSync(source, target);
+  }
 }
 
 export function syncAndroidTls(root, project) {
@@ -295,6 +328,7 @@ function main() {
   if (!fs.existsSync(path.join(project, "gradlew")))
     run("pnpm", [...CLI, "android", "init", "--ci", "--skip-targets-install"], app, buildEnv);
   syncAndroidTemplates(root, project, { compileSdk: plan.compileSdk, googleMavenMirror });
+  syncAndroidIcons(root, project, buildEnv);
   syncAndroidTls(root, project);
   const outputs = path.join(project, "app", "build", "outputs", "apk");
   // Limit cleanup to generated APKs; the freshly initialized Gradle setup

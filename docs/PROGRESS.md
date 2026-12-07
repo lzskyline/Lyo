@@ -2,6 +2,13 @@
 
 > 仅滚动保留最近 20 条，更早记录留在 git 历史。
 
+- **2026-12-07** | 主控：MiniMax M4（用户授权直接改代码） | 执行：magpie/minimax-cn/MiniMax-M4 | Feature：F-015（APK 与 macOS 一致性修复）
+  - 用户实测 APK 与 macOS 不一致（图标、整屏高度、Markdown 图标错位）后，主控审计并直接修改（覆盖「主控不写功能代码」红线），写入 spec 015 §7.4 与 §8 A8：
+    - 整页高度：`packages/ui/src/ui.css` 改 `html, body { block-size: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; }`，Android `.lyo-workspace` 改 `position: fixed; inset: 0; block-size: auto`，键盘态改 `inset-block-end`（去掉对唯一 `100dvh` 基准的依赖）。
+    - 44px 触控误伤编辑器 chrome：关键结构事实是工具栏/选区 pill/块手柄位于 `.lyo-editor` 的**兄弟**节点 `.lyo-editor__shell` 内，首版 `:not(.lyo-editor *)` 未能命中；改用 `:not(.lyo-editor__shell *)`，`editor.css` 删除 blanket 规则只保留菜单项（排除 `.lyo-color-swatch`）与 `.lyo-math-block__preview`，并给窄屏表格工具栏加 `flex-wrap`。
+    - 块手柄 clamp 进视口（`blockHandle.ts` 新增 `gutterViewportInset = 4`，修复前 gutter `x = -40` 完全在屏外）；待办复选框 44px 伪元素热区（视觉仍 16×16）；格式栏改为仅编辑态显示（`editorFocused` + `onFocus`/`onBlur`）；启动器图标改用共享 `android-templates/app-icon.json` + `scripts/release-android.mjs` 的 `syncAndroidIcons()`（修复前是 Android 模板默认绿机器人 `#3DDC84`）。
+  - 实测（无头 Chrome 仿真 Android `393x852@3x` 对照 macOS `1440x900@2x`，同一 dist）：表格工具栏 28×28/总宽 308（修复前 44×44/484 溢出）、选区工具栏 24×24/192（修复前 44×44/352）、块手柄 gutter `x = 4` 按钮 28×28（修复前 -40/44×44）、代码块 head 26（修复前 44）、斜杠菜单项保持 44px（macOS 30）、`html`/`body` overflow hidden/hidden、整页不可滚动且底部导航在视口内（`y = 800..852`）、格式栏未聚焦 `null` / 聚焦 45px。新增守卫用例 `tests/android-release.test.ts`「AC-015-01 keeps editor chrome on desktop metrics, enlarges only menus and clamps the block handle on Android」（该文件 25 条通过）。
+  - 门禁：`just check` EXIT=0；全量 `just verify` 两次 EXIT=1，失败均为既有 B-21（100 行 Excel 粘贴 50ms 预算，全量并行下中位数 59.04ms / 56.67ms）→ 重新打开 B-21（F-047 的 resolved 结论被证伪），另记 B-24（`tests/android-release.test.ts` bundle 定时器 teardown 泄漏的一次未处理错误）。`F-015` 仍 `in_progress`、`evidence` 保持 `null`；真机整屏高度、块菜单 44px、重新打包后的图标待 §8 A8 复核。
 - **2026-12-07** | 主控：Antigravity (Gemini) | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-015（真实 APK 构建与体积验收）
   - 真实 ARM64 Release APK 构建闭环（`F-015` §8 A1 通过 + A2 体积通过）：本机接入 `/Users/lzskyline/soft/android-sdk`（`platforms;android-36` + `build-tools;36.0.0` + NDK `27.0.12077973`）与 JDK 21 跑通 `just release android`，并根据实测结果委派 GPT-6.2 Sol 落地四项工程收口：① 根 `Cargo.toml` 新增 `[profile.release]` `strip = "symbols"`，剥离 26 MiB 未用符号表，使签名 APK 从 40.71 MiB 降至 **37.30 MiB**（`39,114,832` 字节，满足 Spike ⑤ `≤ 40 MiB`，余量 `2.70 MiB`）；② `scripts/release-android.mjs` 与 `.github/workflows/release.yml` 对齐 `tauri@2.13.0` + AGP `9.5.2` 真实要求（强制检查 `platforms;android-36` 与 `build-tools;36.0.0`，支持选用更高已安装 SDK 作为应用 `compileSdk`/`targetSdk`），并通过 AGP 9 `useLegacyPackaging.set(true)` 压缩 release `.so`、支持可选 HTTPS `LYO_ANDROID_GOOGLE_MAVEN_MIRROR` 替换/幂等还原 `google()`；③ 同步 `apps/lyo-app/src-tauri/gen/schemas/capabilities.json` 反映桌面/移动能力拆分；④ 补齐 `tests/android-release.test.ts`、`tests/release-ci.test.ts` 与 `tests/smoke/release-android.md` 回归覆盖。
   - 实测产物核验：`dist/android/Lyo-0.1.0-android-arm64.apk` 为 **37.30 MiB**，SHA-256 `b73ec6e974abc548f235d9451ed88e959025f9941b83cd99af4985a3a20ce5f7` 与 `dist/android/updates-latest.json` 一致；`build-tools/36.0.0/apksigner verify`（v2/v3，RSA-3072 `CN=Lyo`）通过；APK 内 `lib/arm64-v8a/liblyo_app_lib.so` 为 stripped + `Defl:N`（75.51 MiB → 35.72 MiB）且 `llvm-nm -D` 保留 `Java_com_lyo_app_MainActivity_initRustls`；`aapt2` 与 `dexdump` 确认 `com.lyo.app`、`minSdk=26`/`targetSdk=36`、`windowSoftInputMode=adjustResize`、`ACTION_SEND`/`ACTION_SEND_MULTIPLE` 及 R8 保留 `org.rustls.platformverifier.*`。
@@ -137,9 +144,3 @@
   - 代码块光标仍丑：系统 WKWebView 在 pre 内所有行都按整行高绘制原生光标、上移且取 token 颜色；F-031 只覆盖空行，且 Playwright WebKit 未复现。
   - 改为代码块内任意折叠光标统一自绘：2px、fg-primary、字形盒高度居中，移动后实心 500ms 再闪烁，减少动态效果常亮；覆盖层定位失败时回退原生光标。
   - 主控复跑 just verify 通过（247 Vitest）；正式包原生输入法候选窗外观待实机复验。
-
-- **2026-12-04** | 主控：Claude Opus 5.5 | 执行：codex/icodeproxy/gpt-6.2-sol | Feature：F-033
-  - 新增 GitHub Actions 云端发布：main 推送更新滚动预发布 main-latest，v* tag 发正式版；产物为 mac arm64 app、mac/linux 同步服务端与 SHA256SUMS。
-  - 版本号单一来源 tauri.conf.json；doctor 在 CI 下跳过本地 hooks；README 增加下载与 Gatekeeper 放行说明。
-  - GPT 在最终复跑前因 iCodeProxy 余额不足中断，主控复跑 actionlint 与 CI 模式 just verify 通过；云端首跑待推送后核验。
-
