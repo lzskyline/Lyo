@@ -2,7 +2,11 @@
 
 ## 真实 APK 构建
 
-使用 JDK 21、Android SDK、NDK 27+ 和锁定版本的 Tauri CLI。Tauri 2.13 生成的 Gradle 工程需要 `platforms;android-37`，签名使用 `build-tools;35.0.0`。配置 `JAVA_HOME`、`ANDROID_HOME`、`ANDROID_NDK_HOME` 后执行：
+使用 JDK 21、Android SDK、NDK 27+ 和锁定版本的 Tauri CLI。执行 `sdkmanager "platforms;android-36" "build-tools;36.0.0"` 安装 Tauri 2.13.0 要求的 SDK 平台和 AGP 9.5.2 要求的构建工具。可以同时安装更高版本的 SDK 平台，发布脚本选用已安装的最高版本设置应用的 `compileSdk` 和 `targetSdk`。签名使用 `build-tools;36.0.0` 中的 `apksigner`。
+
+设置 `LYO_ANDROID_GOOGLE_MAVEN_MIRROR` 后，Gradle 使用指定的 HTTPS 镜像替换 `google()`。清空或取消设置该变量后，发布脚本会恢复 `google()`。工作区 `[profile.release]` 已启用 `strip = "symbols"`，以满足 Spike ⑤ 的 APK 体积预算（≤ 40 MiB）。构建成功时，发布脚本输出 APK 体积和 SHA-256。
+
+配置 `JAVA_HOME`、`ANDROID_HOME`、`ANDROID_NDK_HOME` 后执行以下命令。
 
 ```sh
 rustup target add aarch64-linux-android
@@ -13,7 +17,7 @@ shasum -a 256 dist/android/Lyo-*-android-arm64.apk
 adb install -r dist/android/Lyo-*-android-arm64.apk
 ```
 
-确认 APK 包含 `lib/arm64-v8a/liblyo_app_lib.so`，`apksigner verify` 成功且 SHA-256 与 `dist/android/updates-latest.json` 一致。可通过环境变量 `LYO_ANDROID_KEYSTORE`、`LYO_ANDROID_KEY_ALIAS`、`LYO_ANDROID_KEY_PASSWORD` 指定发行证书。本机冒烟密钥保存在 `dist/android-signing`，重复安装使用同一证书。
+用 `unzip -lv` 确认 APK 中的 `lib/arm64-v8a/liblyo_app_lib.so` 使用 Deflate 压缩。确认 `apksigner verify` 成功且 SHA-256 与 `dist/android/updates-latest.json` 一致。可通过环境变量 `LYO_ANDROID_KEYSTORE`、`LYO_ANDROID_KEY_ALIAS`、`LYO_ANDROID_KEY_PASSWORD` 指定发行证书。本机冒烟密钥保存在 `dist/android-signing`，重复安装使用同一证书。
 
 ## Spike ⑤ 冷启动与体积
 

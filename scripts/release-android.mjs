@@ -6,8 +6,8 @@ import { fileURLToPath } from "node:url";
 
 const TARGET = "aarch64-linux-android";
 const CLI = ["dlx", "@tauri-apps/cli@2.13.0"];
-const PLATFORM = "android-37";
-const BUILD_TOOLS = "35.0.0";
+const MIN_COMPILE_SDK = 36;
+const BUILD_TOOLS = "36.0.0";
 const APP = "apps/lyo-app";
 const NATIVE = `${APP}/src-tauri`;
 const MANIFEST = "AndroidManifest.share.xml";
@@ -19,10 +19,26 @@ function isDirectory(directory) {
   return Boolean(directory && fs.statSync(directory, { throwIfNoEntry: false })?.isDirectory());
 }
 
+function highestCompileSdk(sdk) {
+  const platforms = path.join(sdk, "platforms");
+  if (!isDirectory(platforms)) return null;
+
+  let compileSdk = null;
+  for (const entry of fs.readdirSync(platforms)) {
+    const version = Number(/^android-([1-9]\d*)$/.exec(entry)?.[1]);
+    if (Number.isSafeInteger(version) && version >= MIN_COMPILE_SDK &&
+        version > (compileSdk ?? 0) && isDirectory(path.join(platforms, entry))) {
+      compileSdk = version;
+    }
+  }
+  return compileSdk;
+}
+
 export function planAndroidRelease({ root, env, installedTargets, cliAvailable }) {
   const blockers = [];
   const warnings = [];
   let version = "0.0.0";
+  let compileSdk = null;
   const required = [
     `${NATIVE}/tauri.android.conf.json`,
     `${NATIVE}/capabilities/mobile.json`,
@@ -65,10 +81,12 @@ export function planAndroidRelease({ root, env, installedTargets, cliAvailable }
   if (!isDirectory(env.ANDROID_HOME)) {
     blockers.push("设置 ANDROID_HOME 指向 Android SDK");
   } else {
-    for (const [kind, version] of [["platforms", PLATFORM], ["build-tools", BUILD_TOOLS]]) {
-      if (!isDirectory(path.join(env.ANDROID_HOME, kind, version)))
-        blockers.push(`运行 sdkmanager "${kind};${version}"`);
+    compileSdk = highestCompileSdk(env.ANDROID_HOME);
+    if (!isDirectory(path.join(env.ANDROID_HOME, "platforms", `android-${MIN_COMPILE_SDK}`))) {
+      blockers.push(`运行 sdkmanager "platforms;android-${MIN_COMPILE_SDK}"`);
     }
+    if (!isDirectory(path.join(env.ANDROID_HOME, "build-tools", BUILD_TOOLS)))
+      blockers.push(`运行 sdkmanager "build-tools;${BUILD_TOOLS}"`);
   }
   if (!isDirectory(env.ANDROID_NDK_HOME)) {
     blockers.push('运行 sdkmanager "ndk;27.2.12479018"，并设置 ANDROID_NDK_HOME');
@@ -92,7 +110,7 @@ export function planAndroidRelease({ root, env, installedTargets, cliAvailable }
   }
   const output = path.join(root, "dist", "android");
   return {
-    version, blockers, warnings,
+    version, compileSdk, blockers, warnings,
     artifacts: [
       path.join(output, `Lyo-${version}-android-arm64.apk`),
       path.join(output, "updates-latest.json"),
@@ -133,6 +151,11 @@ android {
         }
     }
 }
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        variant.packaging.jniLibs.useLegacyPackaging.set(true)
+    }
+}
 // END Lyo TLS
 `);
   fs.writeFileSync(path.join(app, "lyo-tls.pro"), [
@@ -142,7 +165,42 @@ android {
   ].join("\n"));
 }
 
-function syncAndroidTemplates(root, project) {
+function parseGoogleMavenMirror(mirror) {
+  const value = mirror?.trim();
+  if (!value) return null;
+
+  const url = URL.parse(value);
+  if (!url || !/^https:\/\/[^/\\?#]/i.test(value) || /[\s\\]/.test(value))
+    throw new Error("LYO_ANDROID_GOOGLE_MAVEN_MIRROR 必须是有效的 HTTPS URL");
+  return url.href;
+}
+
+function syncAndroidRepositories(project, mirror) {
+  // Escape Kotlin string interpolation as well as the quotes and backslashes.
+  const kotlinUrl = mirror === null ? null : JSON.stringify(mirror).replaceAll("$", () => "\\$");
+  for (const script of ["buildSrc/build.gradle.kts", "build.gradle.kts"]) {
+    const file = path.join(project, script);
+    const source = fs.readFileSync(file, "utf8");
+    // Normalize both current blocks and legacy blocks followed by google().
+    const base = source.replace(
+      /^([ \t]*)\/\/ BEGIN Lyo Maven Mirror\r?\n[\s\S]*?^\1\/\/ END Lyo Maven Mirror([ \t]*)(\r?\n|$)(^\1google\(\)[ \t]*(?:\r?\n|$))?/gm,
+      (_, indent, trailing, lineEnd, legacyGoogle) =>
+        legacyGoogle ?? `${indent}google()${trailing}${lineEnd}`,
+    );
+    const configured = kotlinUrl === null ? base : base.replace(
+      /^([ \t]*)google\(\)([ \t]*)(\r?\n|$)/gm,
+      (_, indent, trailing, lineEnd) => [
+        `${indent}// BEGIN Lyo Maven Mirror`,
+        `${indent}maven { url = uri(${kotlinUrl}) }`,
+        `${indent}// END Lyo Maven Mirror${trailing}`,
+      ].join(lineEnd || "\n") + lineEnd,
+    );
+    if (configured !== source) fs.writeFileSync(file, configured);
+  }
+}
+
+export function syncAndroidTemplates(root, project, { compileSdk, googleMavenMirror }) {
+  const mirror = parseGoogleMavenMirror(googleMavenMirror);
   const templates = path.join(root, NATIVE, "android-templates");
   const { identifier } = readJson(path.join(root, NATIVE, "tauri.conf.json"));
   const sources = path.join(project, "app", "src", "main");
@@ -169,6 +227,15 @@ function syncAndroidTemplates(root, project) {
   fs.writeFileSync(manifest, left < 0
     ? base.replace("</activity>", `${block}\n        </activity>`)
     : `${base.slice(0, left)}${block}${base.slice(right + end.length)}`);
+
+  const gradle = path.join(project, "app", "build.gradle.kts");
+  const appBuild = fs.readFileSync(gradle, "utf8");
+  const configured = appBuild.replace(
+    /^([ \t]*(?:compileSdk|targetSdk)[ \t]*=[ \t]*)\d+\b/gm,
+    (_, assignment) => assignment + compileSdk,
+  );
+  if (configured !== appBuild) fs.writeFileSync(gradle, configured);
+  syncAndroidRepositories(project, mirror);
 }
 
 function apkOutputs(directory) {
@@ -210,6 +277,7 @@ function signingKey(root, env) {
 function main() {
   const root = process.cwd();
   const env = process.env;
+  const googleMavenMirror = parseGoogleMavenMirror(env.LYO_ANDROID_GOOGLE_MAVEN_MIRROR);
   const app = path.join(root, APP);
   const installedTargets = spawnSync("rustup", ["target", "list", "--installed"], { encoding: "utf8" })
     .stdout?.trim().split(/\s+/) ?? [];
@@ -226,7 +294,7 @@ function main() {
   const project = path.join(root, NATIVE, "gen", "android");
   if (!fs.existsSync(path.join(project, "gradlew")))
     run("pnpm", [...CLI, "android", "init", "--ci", "--skip-targets-install"], app, buildEnv);
-  syncAndroidTemplates(root, project);
+  syncAndroidTemplates(root, project, { compileSdk: plan.compileSdk, googleMavenMirror });
   syncAndroidTls(root, project);
   const outputs = path.join(project, "app", "build", "outputs", "apk");
   // Limit cleanup to generated APKs; the freshly initialized Gradle setup
@@ -249,7 +317,9 @@ function main() {
       "--ks-pass", "env:LYO_LOCAL_SIGNING_PASSWORD", "--out", temporary, candidates[0],
     ], root, { ...buildEnv, LYO_LOCAL_SIGNING_PASSWORD: key.password });
     run(path.join(tools, "apksigner"), ["verify", temporary], root, buildEnv);
-    const sha256 = createHash("sha256").update(fs.readFileSync(temporary)).digest("hex");
+    const signedApk = fs.readFileSync(temporary);
+    const sha256 = createHash("sha256").update(signedApk).digest("hex");
+    const apkMiB = (signedApk.length / (1024 * 1024)).toFixed(2);
     const update = {
       version: plan.version,
       sha256,
@@ -260,7 +330,7 @@ function main() {
     fs.writeFileSync(`${manifest}.tmp`, `${JSON.stringify(update, null, 2)}\n`);
     fs.renameSync(temporary, apk);
     fs.renameSync(`${manifest}.tmp`, manifest);
-    console.log(`release-android: ${apk} (${sha256})`);
+    console.log(`release-android: ${apk} (${apkMiB} MiB, ${sha256})`);
   } finally {
     for (const file of [temporary, `${temporary}.idsig`, `${manifest}.tmp`]) {
       fs.rmSync(file, { force: true });

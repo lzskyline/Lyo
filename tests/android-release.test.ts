@@ -50,6 +50,7 @@ import {
 } from "../packages/ui/src/platform";
 import {
   planAndroidRelease,
+  syncAndroidTemplates,
   syncAndroidTls,
 } from "../scripts/release-android.mjs";
 
@@ -680,7 +681,183 @@ it("AC-015-07 diagnoses missing release tools and stages both kinds of Android s
   expect(source("justfile")).toContain("node scripts/release-android.mjs");
 });
 
-it("AC-015-07 stages the TLS verifier and release keep rules idempotently", () => {
+it.each([
+  { platforms: [36], compileSdk: 36, requiredPlatformInstalled: true },
+  { platforms: [36, 37], compileSdk: 37, requiredPlatformInstalled: true },
+  { platforms: [37], compileSdk: 37, requiredPlatformInstalled: false },
+  { platforms: [35], compileSdk: null, requiredPlatformInstalled: false },
+])(
+  "AC-015-07 plans compileSdk $compileSdk for installed platforms $platforms",
+  ({ platforms, compileSdk, requiredPlatformInstalled }) => {
+    const sdk = mkdtempSync(join(tmpdir(), "lyo-android-sdk-"));
+    disposals.push(() => rmSync(sdk, { recursive: true, force: true }));
+    mkdirSync(join(sdk, "build-tools", "36.0.0"), { recursive: true });
+    for (const platform of platforms) {
+      mkdirSync(join(sdk, "platforms", `android-${platform}`), {
+        recursive: true,
+      });
+    }
+    mkdirSync(join(sdk, "platforms", "android-99-preview"));
+    writeFileSync(join(sdk, "platforms", "android-99"), "");
+
+    const plan = planAndroidRelease({
+      root: process.cwd(),
+      env: { ANDROID_HOME: sdk },
+      installedTargets: ["aarch64-linux-android"],
+      cliAvailable: true,
+    });
+
+    expect(plan.compileSdk).toBe(compileSdk);
+    expect(
+      plan.blockers.filter((blocker: string) => blocker.includes("platforms;")),
+    ).toEqual(
+      requiredPlatformInstalled
+        ? []
+        : ['运行 sdkmanager "platforms;android-36"'],
+    );
+    expect(plan.blockers).not.toContain('运行 sdkmanager "build-tools;36.0.0"');
+  },
+);
+
+it("AC-015-07 requires build tools 36.0.0 even with 35.0.0 installed", () => {
+  const sdk = mkdtempSync(join(tmpdir(), "lyo-android-sdk-"));
+  disposals.push(() => rmSync(sdk, { recursive: true, force: true }));
+  mkdirSync(join(sdk, "platforms", "android-36"), { recursive: true });
+  mkdirSync(join(sdk, "build-tools", "35.0.0"), { recursive: true });
+
+  const plan = planAndroidRelease({
+    root: process.cwd(),
+    env: { ANDROID_HOME: sdk },
+    installedTargets: ["aarch64-linux-android"],
+    cliAvailable: true,
+  });
+
+  expect(
+    plan.blockers.filter((blocker: string) => blocker.includes("build-tools;")),
+  ).toEqual(['运行 sdkmanager "build-tools;36.0.0"']);
+});
+
+it("AC-015-07 strips release symbols and installs the required Android SDK in CI", () => {
+  const releaseProfile = source("Cargo.toml")
+    .split(/^\[/m)
+    .find((section) => section.startsWith("profile.release]"));
+  expect(releaseProfile).toMatch(/^[ \t]*strip = "symbols"[ \t]*\r?$/m);
+  expect(source(".github/workflows/release.yml")).toContain(
+    'sdkmanager "platforms;android-36" "build-tools;36.0.0"',
+  );
+});
+
+it("AC-015-07 syncs generated SDK levels and Google Maven mirrors idempotently", () => {
+  const project = mkdtempSync(join(tmpdir(), "lyo-android-templates-"));
+  disposals.push(() => rmSync(project, { recursive: true, force: true }));
+  const app = join(project, "app");
+  const main = join(app, "src", "main");
+  mkdirSync(join(main, "java", "com", "lyo", "app"), { recursive: true });
+  mkdirSync(join(project, "buildSrc"));
+  const manifest = join(main, "AndroidManifest.xml");
+  const appGradle = join(app, "build.gradle.kts");
+  const buildSrcGradle = join(project, "buildSrc", "build.gradle.kts");
+  const rootGradle = join(project, "build.gradle.kts");
+  const repos = "repositories {\n    google()\n    mavenCentral()\n}\n";
+  const rootBuild = [
+    "buildscript {\n    repositories {\n        google()\n        mavenCentral()\n    }\n}\n",
+    "allprojects {\n    repositories {\n        google()\n        mavenCentral()\n    }\n}\n",
+  ].join("\n");
+  writeFileSync(
+    manifest,
+    "<manifest><application><activity></activity></application></manifest>",
+  );
+  writeFileSync(
+    appGradle,
+    [
+      "android {",
+      "    compileSdk = 37",
+      "    defaultConfig {",
+      "        minSdk = 26",
+      "        targetSdk = 37",
+      "    }",
+      "}",
+      "",
+    ].join("\n"),
+  );
+  writeFileSync(buildSrcGradle, repos);
+  writeFileSync(rootGradle, rootBuild);
+
+  const mirror = "https://sync.lyo.local/maven/google";
+  const sync = (googleMavenMirror?: string, compileSdk = 36) =>
+    syncAndroidTemplates(process.cwd(), project, {
+      compileSdk,
+      googleMavenMirror,
+    });
+  const outputs = () =>
+    [appGradle, buildSrcGradle, rootGradle, manifest].map(source);
+
+  const unconfigured = outputs();
+  for (const invalidMirror of [
+    "invalid-url",
+    "https://",
+    "http:",
+    "/maven/google",
+  ]) {
+    expect(() => sync(invalidMirror)).toThrow(
+      "LYO_ANDROID_GOOGLE_MAVEN_MIRROR",
+    );
+    expect(outputs()).toEqual(unconfigured);
+  }
+
+  sync(mirror);
+  const configured = outputs();
+  expect(source(appGradle)).toContain("compileSdk = 36");
+  expect(source(appGradle)).toContain("targetSdk = 36");
+  expect(source(appGradle)).toContain("minSdk = 26");
+  for (const [file, count] of [
+    [buildSrcGradle, 1],
+    [rootGradle, 2],
+  ] as const) {
+    const content = source(file);
+    expect(content.match(/\/\/ BEGIN Lyo Maven Mirror/g)).toHaveLength(count);
+    expect(content).not.toContain("google()");
+    expect(content.split(`maven { url = uri("${mirror}") }`)).toHaveLength(
+      count + 1,
+    );
+  }
+  sync(mirror);
+  expect(outputs()).toEqual(configured);
+
+  const otherMirror = "https://sync.lyo.local/alternate/google";
+  sync(otherMirror);
+  expect(outputs()).toEqual(
+    configured.map((content) => content.replaceAll(mirror, otherMirror)),
+  );
+
+  sync("", 37);
+  expect(source(appGradle)).toBe(unconfigured[0]);
+  expect(source(buildSrcGradle)).toBe(repos);
+  expect(source(rootGradle)).toBe(rootBuild);
+  sync(mirror);
+  sync();
+  expect(source(buildSrcGradle)).toBe(repos);
+  expect(source(rootGradle)).toBe(rootBuild);
+
+  for (const file of [buildSrcGradle, rootGradle]) {
+    const legacy = source(file).replace(
+      /^([ \t]*)google\(\)$/gm,
+      (google, indent) =>
+        [
+          `${indent}// BEGIN Lyo Maven Mirror`,
+          `${indent}maven { url = uri("${mirror}") }`,
+          `${indent}// END Lyo Maven Mirror`,
+          google,
+        ].join("\n"),
+    );
+    writeFileSync(file, legacy);
+  }
+  sync();
+  expect(source(buildSrcGradle)).toBe(repos);
+  expect(source(rootGradle)).toBe(rootBuild);
+});
+
+it("AC-015-07 stages TLS keep rules and compresses release native libraries idempotently", () => {
   const root = mkdtempSync(join(tmpdir(), "lyo-android-tls-"));
   try {
     const project = join(root, "android");
@@ -710,6 +887,9 @@ it("AC-015-07 stages the TLS verifier and release keep rules idempotently", () =
     );
     expect(tls).toMatch(
       /android\s*\{\s*buildTypes\s*\{\s*getByName\("release"\)\s*\{\s*proguardFiles\("lyo-tls\.pro"\)/,
+    );
+    expect(tls).toMatch(
+      /onVariants\(selector\(\)\.withBuildType\("release"\)\) \{ variant ->\s*variant\.packaging\.jniLibs\.useLegacyPackaging\.set\(true\)/,
     );
     expect(keepRules).toContain("org.rustls.platformverifier.**");
     expect(keepRules).toContain(

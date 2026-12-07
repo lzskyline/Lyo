@@ -192,14 +192,29 @@
 - `node scripts/harness/check-specs.mjs --verify-ac F-015` 与 `--strict-ac F-015` 均输出 `check-specs: ok`；`just -n release android` 展开正确；`node scripts/release-android.mjs --plan` 准确诊断本机缺失的 `ANDROID_HOME` / `ANDROID_NDK_HOME` / `JAVA_HOME`。
 - 按 §8 约束，真实 APK 打包、Spike ⑤ 真机指标、4 大 IME 与 Share Intent 真机冒烟完成前，`F-015` 保持 `in_progress`、`evidence` 保持 `null`。
 
+### 7.3 真实签名 ARM64 APK 构建与体积实测（2026-12-07）
+
+本机接入 JDK 21、NDK 27 (`27.0.12077973`) 与 Android SDK（`platforms;android-36` + `build-tools;36.0.0`）后，完整执行 `just release android` 实测出包，期间定位并委派 GPT-6.2 Sol 完成 4 项生产构建修补：
+1. **SDK 与 Build Tools 对齐**：实测确认 `tauri@2.13.0` 内置 `:tauri-android` 硬编码 `compileSdk = 36`，AGP `9.5.2` 硬编码要求 `build-tools;36.0.0`；更新 `scripts/release-android.mjs` 与 `.github/workflows/release.yml` 强制检查并安装 `platforms;android-36` + `build-tools;36.0.0`（同时允许 `app` 选用更高已安装 SDK 平台）。
+2. **可选 Google Maven 镜像**：`LYO_ANDROID_GOOGLE_MAVEN_MIRROR`（仅限 HTTPS）支持在 `gen/android/{buildSrc/build.gradle.kts,build.gradle.kts}` 中替换 `google()`，清空后幂等还原（不向仓库硬编码任何第三方镜像域名）。
+3. **ARM64 `.so` 压缩与符号剥离**：通过 AGP 9 `androidComponents` `useLegacyPackaging.set(true)` 压缩 APK 内 `.so`；首版未 strip 签名 APK 为 `40.71 MiB`（`.symtab`/`.strtab` 占 26 MiB），在根 `Cargo.toml` 启用 `[profile.release]` `strip = "symbols"` 后重打降至 **`37.30 MiB`**，顺利进入 Spike ⑤ `≤ 40 MiB` 预算（余量 `2.70 MiB`）。
+4. **同步 Tauri 生成能力清单**：更新 `apps/lyo-app/src-tauri/gen/schemas/capabilities.json` 以反映 `main`（桌面）与 `mobile`（Android/iOS）分离配置。
+
+实测签名产物核验（主控亲自执行）：
+- **预检**：`node scripts/release-android.mjs --plan` 退出码 0（`compileSdk: 36`，`blockers: []`）。
+- **产物与体积**：`dist/android/Lyo-0.1.0-android-arm64.apk` = **`39,114,832` 字节（`37.30 MiB` ≤ `40 MiB`）**；`dist/android/updates-latest.json` SHA-256 为 `b73ec6e974abc548f235d9451ed88e959025f9941b83cd99af4985a3a20ce5f7`，与 `shasum -a 256` 完全一致。
+- **签名校验**：`build-tools/36.0.0/apksigner verify --verbose --print-certs` 通过（APK Signature Scheme v2 & v3，RSA-3072 `CN=Lyo`）。
+- **原生库与 JNI**：APK 内 `lib/arm64-v8a/liblyo_app_lib.so` 为 `ARM aarch64, stripped`（原始 `75.51 MiB` → `Defl:N` 压缩 `35.72 MiB`），`llvm-nm -D` 确认动态符号 `Java_com_lyo_app_MainActivity_initRustls` 完整保留，仅链接 Android NDK 标准库（`libandroid/libdl/liblog/libm/libc`）。
+- **Manifest 与 R8**：`aapt2 dump badging/xmltree` 确认 `com.lyo.app`、`minSdkVersion=26`、`targetSdkVersion=36`、`windowSoftInputMode=adjustResize`（`0x10`）、`ACTION_SEND` + `ACTION_SEND_MULTIPLE`（`text/plain`、`image/*`、`*/*`）；`dexdump` 确认 R8 完整保留 `Lcom/lyo/app/MainActivity;` 与 `Lorg/rustls/platformverifier/{CertificateVerifier,StatusCode,VerificationResult};`。
+
 ## 8. Android 真机与 APK 实测续做清单（Spike ⑤ / APK / 真机冒烟）
 
 `F-015` 在本节各项取得可复跑实测证据前保持 `in_progress`，**不得**标 `done`（证据先于完成）。
 
 | 项 | 验证方法 | 判定标准 | 预计改动点 |
 |---|---|---|---|
-| A1 工具链与真实 APK 构建 | 本机或 CI 备齐 JDK 21、Android SDK (`platforms;android-37`, `build-tools;35.0.0`)、NDK 27+、`rustup target add aarch64-linux-android`、`@tauri-apps/cli`，执行 `just release android` | 成功编译 `liblyo_app_lib.so` 并产出已签名 `dist/android/Lyo-0.1.0-android-arm64.apk` 及 `dist/android/updates-latest.json`（SHA-256 校验通过） | 视交叉编译或 Gradle 报错修正 `scripts/release-android.mjs`、`android-templates/` 或 `Cargo.toml` |
-| A2 Spike ⑤ 体积与冷启动预算 | 真机（中端 ARM64 Android 12+）冷启动实测 + 检查 APK 体积 | APK ≤ 40 MiB；冷启动首屏可读 ≤ 1.5s、可编辑 ≤ 2.0s；打开 15KB 文档 ≤ 150ms；10k 笔记搜索 P95 ≤ 100ms；命中缓存图表 ≤ 10ms | 如超预算则分析 `dist-size`、SO strip 与 WebView 预热 |
+| A1 工具链与真实 APK 构建（**已实测通过 2026-12-07**） | 本机备齐 JDK 21、Android SDK (`platforms;android-36`, `build-tools;36.0.0`)、NDK 27+、`rustup target add aarch64-linux-android`、`@tauri-apps/cli@2.13.0`，执行 `just release android` | 已实测产出签名 `dist/android/Lyo-0.1.0-android-arm64.apk`（**37.30 MiB**，`apksigner verify` v2/v3 通过，SHA-256 与 `updates-latest.json` 一致，`.so` stripped+Deflate 且保留 `initRustls` 与 `rustls.platformverifier`） | 已完成 `Cargo.toml` release strip、`release-android.mjs` 与 `release.yml` 对齐 |
+| A2 Spike ⑤ 体积与冷启动预算（APK 体积 **37.30 MiB ≤ 40 MiB 已通过**；冷启动与查询耗时待真机） | 真机（中端 ARM64 Android 12+）冷启动实测 + 检查 APK 体积 | APK ≤ 40 MiB（已实测 37.30 MiB）；冷启动首屏可读 ≤ 1.5s、可编辑 ≤ 2.0s；打开 15KB 文档 ≤ 150ms；10k 笔记搜索 P95 ≤ 100ms；命中缓存图表 ≤ 10ms | 如真机冷启动超预算则分析 WebView 预热与首屏初始化 |
 | A3 Android WebView CSP 与离线不变量 | 真机断网启动应用，Chrome DevTools Remote Inspect 检查 Console/Network | 零 CSP violation；主帧 Loro WASM 正常加载；PlantUML 沙箱（WasmGC 或 `js-fallback`）与 Mermaid 正常渲染；零非白名单外网请求 | 视 System WebView 版本调整 `tauri.android.conf.json` CSP 或沙箱降级 |
 | A4 跨端解析渲染一致真机抽查 | 将同一篇综合笔记（标题、列表、任务复选框、表格、高亮代码、KaTeX 公式、Mermaid、PlantUML、图片、附件、Callout）同步到 macOS 与 Android，深浅色双态并排核对 | 块结构、任务对齐、表格横向滚动、语法高亮、公式排版、图表配色与图片清晰度一致，无横向溢出与截断 | 视真机渲染微调 `tokens.json` / `ui.css` / `editor.css` |
 | A5 真机 IME 矩阵实测 | 按 `tests/smoke/release-android.md` 在真机分别用 Gboard、搜狗输入法、百度输入法、三星键盘执行中文拼音连打、Markdown 快捷转换、列表回车/退格及并发同步 | 零重复字、零吞字、零光标跳飞；组合期间远端更新不打断输入；软键盘弹出时 `.lyo-mobile-format-bar` 贴合键盘顶部 | 视具体 IME 怪癖补强 `inputRules.ts` / `keymap.ts` 并补充回归用例 |

@@ -43,7 +43,7 @@ describe("F-033 GitHub Releases", () => {
         "        run: |",
         '          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"',
         "          yes | sdkmanager --licenses >/dev/null || true",
-        '          sdkmanager "platforms;android-37" "build-tools;35.0.0" "ndk;27.2.12479018"',
+        '          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018"',
         '          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"',
       ].join("\n"),
     );

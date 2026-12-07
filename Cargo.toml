@@ -57,3 +57,6 @@ indexing_slicing = "deny"
 
 [patch.crates-io]
 tauri-specta-macros = { path = "vendor/tauri-specta-macros" }
+
+[profile.release]
+strip = "symbols"
